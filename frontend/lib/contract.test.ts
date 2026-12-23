@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview } from "./contract.ts";
+
+const metric = (amount: unknown, status = "matched") => ({ amount, status, status_note: "" });
+const overview = (net: unknown) => ({
+  is_sample: false, marketplace: "all", period: { from: "2026-12-01", to: "2026-12-23" },
+  net_sales_ex_vat: net, contribution_after_marketplace_costs: metric("1.00"),
+  expected_payout: metric("1.00"), series: [], profit_to_payout_bridge: [],
+});
+
+test("accepts two-decimal strings and rejects everything else", () => {
+  assert.ok(checkOverview(overview(metric("1250.50"))));
+  for (const bad of [1250.5, "1250.505", "1E+3", "NaN", null])
+    assert.throws(() => checkOverview(overview(metric(bad))), /net_sales_ex_vat.amount/, String(bad));
+  assert.throws(() => checkOverview(overview(metric("1.00", "verified"))), /status/);
+});
+
+test("flag links stay inside the app", () => {
+  const flag = (action_href: string) => [{
+    id: "1", kind: "missing_cogs", status: "incomplete", title: "", detail: "", action_label: "", action_href,
+  }];
+  assert.ok(checkFlags(flag("/products")));
+  for (const bad of ["javascript:alert(1)", "https://x.example", "//x.example", "/\\x.example", ""])
+    assert.throws(() => checkFlags(flag(bad)), /action_href/, bad);
+});
+
+const entry = {
+  id: "1", amount: "5.00", vat_amount: null, description: "", date: "2026-12-01", category: "Rent", note: "",
+  treatment: "operating", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
+};
+
+test("an expense needs a known treatment", () => {
+  assert.ok(checkExpense(entry));
+  assert.throws(() => checkExpense({ ...entry, treatment: undefined }), /treatment/);
+});
+
+test("an expense needs a version, a scheduled flag and an exact or empty VAT amount", () => {
+  assert.ok(checkExpense({ ...entry, vat_amount: "0.25" }));
+  for (const bad of [0, 1.5, "1", null, undefined])
+    assert.throws(() => checkExpense({ ...entry, version: bad }), /version/, String(bad));
+  for (const bad of [0.25, "0.255", "", undefined])
+    assert.throws(() => checkExpense({ ...entry, vat_amount: bad }), /vat_amount/, String(bad));
+  assert.throws(() => checkExpense({ ...entry, is_scheduled: undefined }), /is_scheduled/);
+});
+
+test("the expense list needs its entries and all four totals", () => {
+  const totals = {
+    actual_operating_total: "1.00", actual_excluded_inventory_total: "0.00",
+    upcoming_operating_total: "0.00", upcoming_excluded_inventory_total: "0.00",
+  };
+  assert.ok(checkExpenseList({ expenses: [entry], totals }));
+  assert.throws(() => checkExpenseList([entry]), /expense list/);
+  assert.throws(() => checkExpenseList({ expenses: [entry] }), /totals/);
+  for (const name of Object.keys(totals))
+    assert.throws(() => checkExpenseList({ expenses: [], totals: { ...totals, [name]: 1 } }), new RegExp(name));
+});
+
+test("a session needs known roles and a CSRF token", () => {
+  const me = {
+    user: { id: "u" }, organizations: [{ id: "o", name: "Shop", role: "owner" }],
+    active_organization_id: null, csrf_token: "t",
+  };
+  assert.ok(checkMe(me));
+  assert.throws(() => checkMe({ ...me, csrf_token: undefined }), /csrf_token/);
+  assert.throws(() => checkMe({ ...me, organizations: [{ id: "o", name: "Shop", role: "admin" }] }), /role/);
+});

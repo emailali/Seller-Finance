@@ -1,0 +1,152 @@
+# Security threat model
+
+Design 3 and Gate S were approved on 2026-12-23 (D2). The database part of Design 3 is built in `database/migrations/`.
+
+## What we protect
+
+Seller sales, costs and payouts; member accounts; raw files, which may hold buyer PII; and the correctness of the
+figures. The main threat is one tenant reading or changing another's data.
+
+## Design 3: tenant isolation
+
+Three layers. Layer 3 stops a query that forgets its tenant filter, and it stops a wrong organization id from the backend,
+because the policies check membership themselves (D13). It still trusts `app.user_id`, so layer 1 must take the user id
+from a validated session and nowhere else.
+
+1. **Server-verified membership.** FastAPI validates the session, takes the user id from it, and checks
+   `organization_members`. An organization id from the client is only a request to be checked, never a fact.
+2. **Transaction-scoped context.** Every request that touches tenant data runs in one transaction that first sets the
+   user and organization.
+3. **Row-level security** under a role that cannot bypass it.
+
+```sql
+-- Illustration only
+begin;
+select set_config('app.user_id', :user_id, true);          -- true = this transaction only
+select set_config('app.organization_id', :org_id, true);
+-- queries
+commit;
+
+-- Policy, for USING and for WITH CHECK
+organization_id = (
+  select member.organization_id
+  from app.organization_members as member
+  where member.organization_id = nullif(current_setting('app.organization_id', true), '')::uuid
+    and member.user_id = nullif(current_setting('app.user_id', true), '')::uuid
+    and member.removed_at is null
+)
+```
+
+Rules:
+
+- The backend connects as `app_backend`: `login`, not the owner of any table, no `BYPASSRLS`, no superuser.
+  Supabase's `postgres` role has [administrator privileges that include bypassing RLS](https://supabase.com/docs/guides/database/postgres/roles),
+  so it is for migrations only. `service_role` and secret API keys bypass RLS as well.
+- `FORCE ROW LEVEL SECURITY` applies policies to table owners. It does not restrict a role with `BYPASSRLS`, so the
+  choice of role matters most.
+- With no context set, the setting is null, no row matches and nothing is returned. This fails closed.
+- Never use a session-level `SET` for the tenant. A pooled connection would carry it to the next request.
+- Policies use the transaction settings, not `auth.uid()`, because the backend does not connect through Supabase's API.
+- The `organization_members` policy depends on `app.user_id` alone, so membership can be checked before an
+  organization is chosen.
+- Avoid `SECURITY DEFINER` functions. Where one is needed, fix its `search_path` and test it as an attacker. There are three:
+  `member_role`, `create_organization` and `end_sessions_of_removed_member`. None takes a user or organization id, and the
+  schema check fails if a fourth appears.
+- The Supabase Data API must not expose the application schema. Revoke rights from `anon` and `authenticated`.
+- Background jobs take the organization and the member who started them from the job record, and use the same transaction
+  pattern. A job stops working if that member is removed.
+
+**Connection mode.** Supabase recommends a [direct connection for persistent servers](https://supabase.com/docs/guides/database/connecting/connecting-to-postgres),
+or the session pooler on IPv4-only networks. The pattern also works in transaction mode, but the shared pooler does
+not support prepared statements there.
+
+## Threats and controls
+
+| Threat | Control |
+| --- | --- |
+| A changed id in a URL | RLS, plus a 404 that does not reveal whether the row exists |
+| A child row linked to another tenant's parent | Composite foreign keys |
+| A removed member keeps access | Membership checked on every request, not stored in the token |
+| CSRF on cookie requests | See below |
+| XSS | React escaping, no `dangerouslySetInnerHTML`, internal links only, a full CSP before Gate S |
+| Hostile upload | See below |
+| Formula in an export | See below |
+| Duplicate or replayed save | `idempotency_key` with a request hash |
+| Lost update | Version check on edits |
+| Secret leak | Server-only secrets, scan of the built frontend and of the repository |
+| Buyer PII in logs | No cell values or request bodies in logs. An unexpected error is logged without its message, which can quote a row |
+| Password guessing | Limits per email and address, per address, and per email (`backend/README.md`), plus those of Supabase. Kept in memory, so the API must run as one process until they move to a shared store |
+| Locking someone out on purpose | 50 wrong attempts from many addresses block one email for up to 15 minutes. Accepted, because no limit at all is worse |
+| Overload by uploads and exports | Rate limits. **Not built yet** |
+| Someone creates their own organization | No API address does it. `backend/app/admin.py` needs access to the server |
+| Checking who has an account | Sign-in never tells. An owner can learn it when adding a member, and owners are known customers |
+| Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` ends all of the user's sessions |
+| A role check is forgotten | `CurrentMember` refuses every change by a viewer, and so does the database |
+| Compromised dependency | Lockfiles, `npm ci`, audit in CI |
+
+## CSRF for cookie mutations
+
+The frontend sends cookies with every request, so every POST, PUT and DELETE needs all of these:
+
+1. Session cookie: `HttpOnly`, `Secure`, `SameSite=Lax` or stricter, host-only. The app and API must share a site.
+2. A CSRF token in a custom header, tied to the session. OWASP describes the
+   [signed double-submit cookie](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+   for stateless apps and advises against the unsigned version.
+3. `Origin` must match an exact allowlist. A missing or `null` origin is always refused. This covers sign-in too, which has
+   no session and so no token.
+4. JSON content type only. CORS lists exact origins and never `*` with credentials.
+5. GET never changes anything.
+
+Built in `backend/app/request_guard.py` (3 and 4) and `backend/app/sessions.py` (1 and 2). The token is an HMAC of the session
+token under `CSRF_SECRET`, so it is signed and works for one session only. The frontend gets it from sign-in and from
+`GET /v1/auth/me`. Changing `SESSION_SECRET` or `CSRF_SECRET` signs everyone out.
+
+## Upload and ZIP-bomb limits
+
+`.xlsx` files are ZIP archives, so these limits cover them too. The file size was approved by name (D7).
+The other numbers are defaults to confirm with real sample files.
+
+| Limit | Value |
+| --- | --- |
+| File size | 20 MB, enforced while streaming, not from `Content-Length` |
+| Files per batch | 10 |
+| Total uncompressed size | 200 MB, counted while decompressing, not read from the header |
+| Compression ratio | 100 to 1 |
+| Archive entries | 1,000, with no nested archives |
+| Rows and columns | 500,000 and 200 |
+| Cell length | 32,767 characters |
+| Parse time and memory | 60 seconds and 512 MB, in a separate process |
+
+Also: accept only `.csv` and `.xlsx`, and check content as well as the extension. Reject macros, encryption, external
+links and paths containing `..`. Parse XML with external entities turned off. Never evaluate formulas. Never use the
+uploaded file name as a path.
+
+## CSV formula escaping
+
+Applies to every export, including one of quarantined lines.
+
+- Dangerous first characters, [per OWASP](https://community.owasp.org/attacks/CSV_Injection): `=`, `+`, `-`, `@`, tab,
+  carriage return, line feed, and the full-width forms of the four symbols.
+- For **text** cells that start with one: put a single quote in front, wrap in double quotes and double any quotes
+  inside. Check after leading spaces as well.
+- For **amount** cells: do not escape. A negative amount such as `-12.50` starts with `-` and must stay a number. It is
+  safe because it is written from a `Decimal`, never from user text.
+- OWASP warns that no method is safe in every spreadsheet program, and that Excel can drop the protection when a file is
+  saved again.
+
+## Gate S
+
+No production seller data until every line passes in staging, with evidence.
+
+- [ ] Two-tenant test on every table and endpoint: read, insert, update, delete and link across tenants all fail
+- [ ] The same test with the application's own checks turned off, so RLS alone must hold
+- [ ] `app_backend` shown to have no bypass, no ownership and no rights outside its schema
+- [ ] No tenant context returns no rows, and pooled connections never leak context under load
+- [ ] The Data API with a publishable key reaches nothing
+- [ ] Raw-file deletion proven in every case in `PRIVACY_POLICY_TECHNICAL.md`
+- [ ] No buyer PII in the database, logs or error reports after a synthetic file containing PII
+- [ ] CSRF, upload-limit and CSV tests pass
+- [ ] No secret in the built frontend or repository
+- [ ] Both financial test families pass
+- [ ] A backup restore was rehearsed
+- [ ] The product owner's security reviewer signed off

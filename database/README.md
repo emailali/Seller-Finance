@@ -1,0 +1,87 @@
+# Database
+
+PostgreSQL 17 on Supabase. All tables are in the `app` schema. The design is in `docs/DATABASE_DESIGN.md`, and the
+isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
+
+| Path | Holds |
+| --- | --- |
+| `migrations/` | Forward migrations, applied in file-name order |
+| `rollbacks/` | One `.down.sql` per migration. Kept apart so that no tool applies them by accident |
+| `checks/verify_schema.sql` | 25 read-only checks of the finished schema |
+| `migrate.sh` | Applies, rolls back and verifies. Needs `bash`, `psql` and `sha256sum` |
+
+## Migrations
+
+| File | Creates |
+| --- | --- |
+| `20261223000100_schema_and_roles` | `app` schema, `app_backend` role, money types, helpers |
+| `20261223000200_tenancy` | `organizations`, `organization_members`, `marketplace_accounts` |
+| `20261223000300_ingestion` | `upload_batches`, `upload_files`, `column_mappings` |
+| `20261223000400_products_and_statements` | `products`, `product_listings`, `product_costs`, `statements`, `order_lines`, `statement_lines`, `payouts`, `payout_confirmations`, `quarantined_lines` |
+| `20261223000500_expenses` | `expenses`, `expense_revisions`, `live_expenses` view |
+| `20261223000600_calculations_and_audit` | `calculation_runs`, `audit_events` |
+| `20261223000700_rls_and_grants` | Forced row-level security, policies, rights |
+| `20261223000800_membership_in_tenant_policies` | Active membership check in the tenant policies (D13) |
+| `20261223000900_sessions` | `sessions` and its policies |
+| `20261223001000_member_management` | Creating organizations, managing members, and the three roles in the database |
+
+## Apply
+
+Use the owner connection (`postgres` on Supabase) as a direct or session connection, not the transaction pooler.
+
+```bash
+export MIGRATION_DATABASE_URL='postgresql://postgres:...@.../postgres'
+./migrate.sh status
+./migrate.sh up
+./migrate.sh verify
+```
+
+Each file runs in one transaction together with its entry in `app_migrations.applied`, so a failed file leaves nothing
+behind. The entry includes a SHA-256. **Never edit an applied file:** `up` stops if one changed. Add a new file, with
+its own rollback.
+
+Use only this script for these files. The Supabase CLI keeps a separate history and would apply them again.
+
+Then, once per environment:
+
+1. Give `app_backend` a password. The migration sets none, so no secret is in the repository. In `psql`, run
+   `\password app_backend`. Store it only in the backend's `DATABASE_URL`.
+2. In the Supabase dashboard, check that `app` is **not** in the exposed schemas of the Data API.
+
+## Roll back
+
+```bash
+./migrate.sh down 1    # the last migration
+./migrate.sh down 10   # everything, including the role
+```
+
+- A rollback drops tables, so it is for local and empty databases. It refuses to run once an organization exists.
+- It is blocked when `APP_ENV=production`.
+- Once there is data, write a new forward migration instead, and take a backup before you apply it.
+- `app_backend` is shared by the whole cluster. Dropping it fails if another database there still uses it.
+
+## Try it locally
+
+```bash
+docker run -d --name ledger-db -e POSTGRES_PASSWORD=local_only -p 127.0.0.1:54321:5432 supabase/postgres:17.6.1.063
+export MIGRATION_DATABASE_URL='postgresql://postgres:local_only@127.0.0.1:54321/postgres'
+./migrate.sh up && ./migrate.sh verify
+```
+
+## What the backend must do
+
+The database cannot do these for it:
+
+- **Take `app.user_id` from a validated session only.** The policies check that this user is an active member of
+  `app.organization_id`, but they cannot know whether the user id itself is genuine.
+- **Ignore removed members.** `organization_members` returns a user's removed memberships too. Filter on
+  `removed_at is null`.
+- **Give a clear answer about roles.** The database stops a viewer from writing and anyone but an owner from managing
+  members, but only with a technical error or by changing no rows.
+- **Set the context in every transaction** with `set_config(..., true)`. Expense writes fail without `app.user_id`.
+- **Quantize money before saving.** PostgreSQL rounds extra decimals silently: `1.005` becomes `1.01` in an expense.
+- **Update expenses with a version:** `set version = version + 1 ... where id = ... and version = <the one read>`. No
+  updated row means that someone else changed it.
+- **Read expenses from `app.live_expenses`** and leave `is_scheduled` rows out of every actual total.
+
+`app_backend` creates an organization only through `app.create_organization(name)`, which makes the current user its owner.

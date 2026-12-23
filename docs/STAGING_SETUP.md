@@ -1,0 +1,104 @@
+# Staging setup (Day 10)
+
+What the owner prepares, and what the build does with it. Facts about other services were checked on 2026-12-23.
+Staging holds **synthetic data only**. No real seller file may be uploaded before Gate S passes.
+
+Never put a password or key in a chat, an issue or a file in this repository. Each one is typed only where it is used.
+
+## Proposed hosting
+
+| Part | Proposal | Reason |
+| --- | --- | --- |
+| Database and passwords | Supabase, Frankfurt (`eu-central-1`) | Supabase [has no Middle East region](https://supabase.com/docs/guides/platform/regions) |
+| API and frontend | Two web services on Render, Frankfurt | [Same city](https://render.com/docs/regions) as the database, and one host for both |
+
+This is only the staging choice. The location for real seller data needs its own decision before production.
+
+## What the owner prepares
+
+1. **GitHub**: connect the account, and choose an owner and a name for a private repository.
+2. **Supabase**: a new project used only for staging, on PostgreSQL 17, in Frankfurt.
+   - Keep the database password in a password manager.
+   - [Turn off new sign-ups](https://supabase.com/docs/guides/auth/general-configuration) in the Auth settings.
+   - Turn on [**Enable IP address forwarding**](https://supabase.com/docs/guides/auth/rate-limits/ip-forwarding) under
+     Authentication > Rate Limits. Otherwise Supabase counts every sign-in against the address of the API.
+   - Leave `app` out of the exposed schemas of the Data API.
+   - Create two or three test users with invented data. Their passwords are set in the dashboard, so no email has to be sent.
+   - A free project [pauses after about a week without use](https://supabase.com/docs/guides/platform/free-project-pausing).
+3. **Domain**: `app.ledgerpulse.org` for the app and `api.ledgerpulse.org` for the API, and access to its
+   DNS. The session cookie is `SameSite=Lax`, so the app and the API must share a site (D10). Two addresses under
+   `onrender.com` do not, because it is on the public suffix list.
+4. **Render**: an account with a payment method. Free services
+   [stop after 15 minutes without traffic](https://render.com/docs/faq) and take about a minute to start again.
+   Always-on ones start at [$7 a month each](https://render.com/hosting/nodejs). The API needs a paid one, because the
+   [shell](https://render.com/docs/ssh) that runs the administrator command is not part of the free plan.
+
+An email sender is not needed for staging. Invitations by email will need one, because the built-in sender
+[only writes to the project's own team](https://supabase.com/docs/guides/auth/auth-smtp), two messages an hour.
+
+## What to enter, and where
+
+Percent-encode special characters in a password inside a URL, for example `@` as `%40`.
+
+**GitHub**, repository > Settings > Secrets and variables > Actions > New repository secret
+
+| Name | Value |
+| --- | --- |
+| `MIGRATION_DATABASE_URL` | **Secret.** `postgresql://postgres.<project ref>:<database password>@<pooler host>:5432/postgres?sslmode=require` |
+
+It is never given to Render: the API refuses to start with it.
+
+**Render, API service**, Environment
+
+| Name | Value |
+| --- | --- |
+| `DATABASE_URL` | **Secret.** `postgresql://app_backend.<project ref>:<app_backend password>@<pooler host>:5432/postgres?sslmode=require` |
+| `SUPABASE_SECRET_KEY` | **Secret.** Supabase > Project Settings > API Keys. Starts with `sb_secret_` |
+| `SESSION_SECRET` | **Secret.** Random, from `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `CSRF_SECRET` | **Secret.** A second, different one |
+| `SUPABASE_URL` | `https://<project ref>.supabase.co`, with nothing after it |
+| `APP_ENV` | `staging` |
+| `ALLOWED_ORIGINS` | `https://app.ledgerpulse.org`, with no slash at the end |
+| `CLIENT_IP_HEADER` | `CF-Connecting-IP`. To be proven on staging before anyone relies on it |
+| `PYTHON_VERSION` | `3.13.18` ([all three numbers](https://render.com/docs/python-version) are needed) |
+
+**Render, frontend service**, Environment
+
+| Name | Value |
+| --- | --- |
+| `NEXT_PUBLIC_API_BASE_URL` | `https://api.ledgerpulse.org`. Public, and read when the app is built |
+| `NODE_VERSION` | `22` |
+
+Do not set `DEV_LOGIN_PASSWORD`, `NEXT_PUBLIC_USE_SAMPLE_DATA` or any Supabase key on the frontend.
+
+**Service settings**
+
+| | API | Frontend |
+| --- | --- | --- |
+| Root directory | `backend` | `frontend` |
+| Build | `pip install -r requirements.txt` | `npm ci && npm run build` |
+| Start | `uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT` | `npm start` |
+| Health check | `/health` | `/` |
+| Instances | 1, with one process, because the sign-in limits are in memory | 1 |
+
+Render [has no outgoing IPv6](https://render.com/articles/how-to-connect-a-render-service-to-supabase-postgres), and the direct
+Supabase address is IPv6 only without an add-on. So use the
+[session pooler](https://supabase.com/docs/guides/database/connecting-to-postgres), port 5432, and copy its host from **Connect**
+in the dashboard. The backend has not been tested through the transaction pooler, port 6543.
+
+`app_backend` exists only after the first migration, and has no password until the owner sets one (see
+`database/README.md`). So the order is: repository, migrations, that password, then the API and the frontend.
+
+## Steps of the deploy
+
+The sign-in code, its limits and the administrator command are built and tested locally. What is left:
+
+1. Push to `emailali/Seller-Finance`, and see CI pass.
+2. Run the workflow **Migrate the staging database** with `up`. It needs the `MIGRATION_DATABASE_URL` secret.
+3. The owner sets the `app_backend` password and enters `DATABASE_URL`.
+4. Deploy the API and the frontend, and connect the two addresses.
+5. In the Render shell of the API, create two organizations with invented names:
+   `python -m app.admin create-organization --name "Test A" --owner-email <a test user>`
+6. Check sign-in, the separation of the two organizations, and that a visitor cannot fake `CF-Connecting-IP`. Render passes on an
+   `X-Forwarded-For` that visitors wrote themselves, according to [a report by a user](https://community.render.com/t/accessing-client-ips-in-a-node-express-app/36282),
+   which is why the API refuses that header.

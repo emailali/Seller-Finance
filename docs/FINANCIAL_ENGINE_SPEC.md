@@ -1,0 +1,120 @@
+# Financial engine specification
+
+## Decimal rules (approved)
+
+- All money uses Python `Decimal` with precision 28 and `ROUND_HALF_UP`. No `float`, anywhere.
+- Precision 28 means 28 significant digits, not decimal places.
+
+Implementation rules:
+
+1. Build Decimals from strings only. Turn on the `FloatOperation` trap so mixing in a float raises an error.
+2. Run every calculation inside an explicit `localcontext`. Setting the context once at startup is not enough,
+   because other threads start from their own default.
+3. Do not round inside a calculation. Quantize to `0.01` once, at the edge: a stored result or an API response.
+4. If a rate is applied per line and the lines must add up to a total, define which one is rounded and book the
+   difference explicitly. Never spread it silently.
+5. Format for the API as fixed-point text with two decimals, such as `"1250.50"`. Never send a JSON number,
+   `"1E+3"` or `"-0.00"`.
+6. Read spreadsheets without passing through a float. Many readers return a float for a numeric cell. Read the
+   stored text, or reject values whose scale is not plausible.
+
+`ROUND_HALF_UP` rounds ties away from zero: `0.005` gives `0.01` and `-0.005` gives `-0.01`. The frontend's
+`rateOfFils` does the same.
+
+## Figures
+
+Definitions follow the sample engine in `frontend/lib/mock-api.ts`. Refunds reduce net sales (D4).
+
+| Figure | Definition | Caution |
+| --- | --- | --- |
+| Net Sales (Ex-VAT) | Sales without VAT, less refunded sales | |
+| Marketplace costs | Commission, fulfilment, advertising and other fees, without VAT | |
+| Contribution after Marketplace Costs | Net sales less marketplace costs | Before COGS and expenses. Never "profit" on its own |
+| Expected payout | Contribution + VAT collected - VAT on fees - reserve held + reserve released | Cash, not profit |
+| Operating expenses | Live `operating` expenses, not scheduled | Excludes inventory |
+
+The bridge from contribution to payout is an explanation. It is always labelled "Explanation only — not proof of
+profit". The frontend's `profit_to_payout_bridge` field keeps its name.
+
+## VAT fields
+
+Each sale, refund and fee line stores three amounts and says where the VAT came from:
+
+| Field | Meaning |
+| --- | --- |
+| `amount_ex_vat` | Net amount |
+| `vat_amount` | VAT |
+| `amount_inc_vat` | Gross amount. Must equal the other two added together |
+| `vat_rate` | For example `0.05`. Zero-rated and exempt are different treatments, not only a rate of zero |
+| `vat_treatment` | `standard`, `zero_rated`, `exempt`, `out_of_scope` or `unknown` |
+| `vat_source` | `statement` or `derived` |
+
+- A VAT amount on the statement is used as it is, never recalculated.
+- If only a gross amount exists at the standard 5% rate: net = gross / 1.05 rounded to `0.01`, and
+  VAT = gross - net. The two then always add up. The figure is `estimated`.
+- If the treatment is `unknown`, no VAT is guessed. The line is flagged and the figure is `incomplete`.
+- The app does not prepare a VAT return.
+
+## Test Family 1: statement and payout balance
+
+Asks: **did we account for every dirham the marketplace reported?** It runs on real batches at Validate and again on
+every Rebuild.
+
+| Test | Passes when |
+| --- | --- |
+| Statement balance | Opening balance + all lines, quarantined included = closing balance and payout |
+| Stated totals | Our sum for each section = the total printed in the file |
+| Line completeness | Rows read = rows classified + quarantined + deliberately ignored |
+| VAT arithmetic | Net + VAT = gross on every line |
+| Payout match | Statement payout = bank amount, when a member confirmed it |
+
+Tolerance is `0.00`. A difference is shown as a discrepancy, never absorbed.
+
+**Limit:** a statement can balance while the profit figure is wrong. If a fee is classified as a refund, the total does
+not change. So passing Family 1 allows the label "Matched to statement". It says nothing about profit.
+
+## Test Family 2: profit-error injection
+
+Asks: **if we got something wrong, would we notice?** It runs in CI on synthetic data. Each test plants one known
+error in a correct dataset and must see the named check fail or the figure change by the exact amount.
+
+| Planted error | Must be caught by |
+| --- | --- |
+| Drop a fee line | Statement balance |
+| Duplicate a line, or upload the same file twice | Line completeness, duplicate check |
+| Flip the sign of a refund | Statement balance |
+| Classify a commission as a refund | Classification test. Family 1 still passes |
+| Count VAT as revenue | Net sales differs by exactly the VAT |
+| Treat a reserve as a cost | Contribution changes when it must not |
+| Move a line across a month end in UTC instead of UAE time | Period test |
+| Log stock as an operating expense | Expense treatment test |
+| Include a scheduled or deleted expense | Expense total test |
+| Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown |
+| Pass an amount through a float | `FloatOperation` trap |
+
+An injected error that nothing detects is a failed build. Every production bug in a figure adds a row here.
+
+## Quarantine rules
+
+A line is quarantined when its type is unknown, its amount or date cannot be read, its currency is not AED, or its
+VAT does not add up.
+
+- It is in no reported figure, but it **is** in the statement balance, so the gap stays visible.
+- While lines are quarantined, every figure they could affect is at best `incomplete`.
+- A line leaves quarantine only through a new rule version followed by a Rebuild, or a member's recorded decision.
+- Nothing is guessed. A similar fee name is a suggestion for a person, not a classification.
+
+## Statuses
+
+The API sends one of five values per figure, exactly as in `frontend/lib/contract.ts`. If several apply, the first
+in this order wins (D6):
+
+| Order | Status | When |
+| --- | --- | --- |
+| 1 | `discrepancy` | A balance test failed |
+| 2 | `incomplete` | Data is known to be missing: quarantine, absent statement, unknown VAT |
+| 3 | `estimated` | Any part is derived or not final |
+| 4 | `matched` | Every line comes from a statement and Family 1 passes |
+| 5 | `complete` | All expected input is present, but there is no statement to match against |
+
+Statuses are set for each figure on its own. A matched net sales figure does not make the contribution matched.

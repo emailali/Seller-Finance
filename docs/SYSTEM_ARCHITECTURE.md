@@ -1,0 +1,132 @@
+# System architecture
+
+**How to read these docs.** The product owner approved them on 2026-12-23. `IMPLEMENTATION_TRACKER.md` lists the
+decisions made (D1 to D12) and what is still open.
+
+## Scope
+
+Approved for v1: sellers upload Amazon.ae and Noon statement files, and the app reconciles sales, fees,
+refunds and payouts in AED. Off-platform expenses are entered by hand.
+
+Not in v1: Stripe, Amazon SP-API, Amazon Ads API and Noon API.
+
+The product never calls marketplace-derived contribution "verified net profit". It is
+"Contribution after Marketplace Costs", shown before COGS.
+
+## Components
+
+| Part | Technology | Responsibility | Must never |
+| --- | --- | --- | --- |
+| `frontend/` | Next.js | Show figures and collect input | Compute a report total, or hold a secret |
+| `backend/` | Python, FastAPI, Pydantic | Sessions, membership, ingestion, all financial math | Use a float for money, or trust a tenant id from the client |
+| `database/` | Supabase PostgreSQL | Storage, tenant isolation, constraints | Be queried directly by the browser |
+
+```
+Browser --cookie session--> FastAPI --app_backend role, one transaction per request--> PostgreSQL
+                               |
+                               +--> temporary raw-file storage (deletion must be enforced)
+```
+
+The browser never talks to Supabase. The expense drawer adds expense amounts in the browser with exact
+integers. That is safe only while `GET /v1/expenses` returns every entry (contradiction C7).
+
+## Ingestion pipeline (approved stages)
+
+Upload -> Inspect -> Identify -> Map -> Validate -> Preview -> Confirm -> Process
+
+| Stage | Does | Stops when | Writes financial records |
+| --- | --- | --- | --- |
+| 1. Upload | Streams the file to temporary storage under size limits and takes its SHA-256 | Too large, or the wrong type | No |
+| 2. Inspect | Opens it under resource limits. Reads sheets, encoding, headers and row count | ZIP bomb, macro, encryption, or unreadable | No |
+| 3. Identify | Finds marketplace, report type and statement period from the headers | Unknown report, or the hash was already processed | No |
+| 4. Map | Maps columns to an allowlist. Anything not on it, buyer PII included, is dropped here | A required column is missing | No |
+| 5. Validate | Parses dates and Decimals, classifies each line, runs the balance tests | Totals cannot be parsed. Unknown lines go to quarantine | No |
+| 6. Preview | Shows period, totals, quarantined lines, dropped columns and duplicates | | No |
+| 7. Confirm | A member accepts exactly what was previewed | The preview has changed or expired | No |
+| 8. Process | Writes everything in one transaction and starts a calculation run | Any error rolls everything back | **Yes** |
+
+Rules:
+
+- Batch states: `uploaded`, `inspected`, `identified`, `mapped`, `validated`, `previewed`, `confirmed`,
+  `processing`, `processed`, `failed`, `cancelled`, `expired`. A batch only moves forward.
+- Confirm carries a fingerprint of the preview. If a re-run would give different lines, the server refuses.
+- Process is idempotent: confirming twice gives one result.
+- Every end state, including `failed`, `cancelled` and `expired`, triggers raw-file cleanup.
+
+## Rebuild and Enrich are separate operations
+
+Approved: the two are kept apart. The definitions below were approved as D5.
+
+| | Rebuild | Enrich |
+| --- | --- | --- |
+| Purpose | Recalculate reports from records already stored | Add facts the statements do not contain |
+| Input | Normalized statement, order and payout lines | COGS, bank confirmations, expenses, listing matches |
+| Changes statement facts | Never | Never |
+| Result | A new calculation run. The previous one is kept | New rows, then reports are marked stale until a rebuild |
+| Can improve a status to `matched` | Yes, if the balance tests pass | Only for the payout, through a bank confirmation |
+
+**Consequence of temporary raw files:** Rebuild cannot re-read a file that has been deleted. A parser fix
+reaches old data only through quarantined lines or a new upload. The upload screen must say so.
+
+## Time
+
+- The business day is `Asia/Dubai`. Periods are inclusive calendar dates, as in `frontend/lib/period.ts`.
+- Timestamps are stored as `timestamptz`. The UAE date is derived, never taken from the server's local time.
+- A scheduled expense is one dated after today in the UAE. It is computed at read time, never stored.
+
+## API surface
+
+The frontend already calls these. Request and response shapes are in `frontend/lib/types.ts` and are checked at
+runtime by `frontend/lib/contract.ts`.
+
+| Method and path | Notes |
+| --- | --- |
+| GET `/v1/overview?from&to&marketplace` | |
+| GET `/v1/advisor/flags?marketplace` | |
+| GET, POST `/v1/expenses` | GET returns every live entry. Optional `from` and `to` narrow the actual totals only |
+| PUT, DELETE `/v1/expenses/{id}` | 409 while a live reversal exists. DELETE is soft and answers 204 |
+| POST `/v1/expenses/{id}/reverse` | Optional body `{"date"}`. Needs an `Idempotency-Key` |
+| POST `/v1/expenses/{id}/restore` | 409 if a reversal no longer fits its original |
+| DELETE `/v1/expenses/samples` | See C10 |
+
+The backend has no overview or advisor routes until Day 23. The frontend treats their 404 as "not available yet" and shows
+no figure in their place.
+
+Nothing exists yet in the frontend for uploads, payouts, fees, products or
+edit history.
+
+## Contract contradictions
+
+Found by comparing `frontend/lib/contract.ts`, `api.ts` and `types.ts` with the approved backend rules.
+
+| # | Contradiction | Resolution | Needed by |
+| --- | --- | --- | --- |
+| C1 | The backend needs an `idempotency_key`. The frontend never sends one | Done: each form attempt and each reversal has one key, and a retry sends the same key and details | Done |
+| C2 | Cookie mutations need CSRF protection. The frontend sends cookies and no token | Done: `api.ts` sends `X-CSRF-Token` with every change | Done |
+| C3 | A stored `is_scheduled` goes stale at midnight, and PostgreSQL does not allow the current date in a generated column | Compute it in the query. The frontend works from the date and ignores extra fields, so nothing breaks | Day 2 |
+| C4 | Pydantic writes `Decimal("1E+3")` as `"1E+3"` and keeps extra decimals. The contract rejects both. The comment in `api.ts` saying no encoder is needed is wrong | Done: `Money` and `MoneyInput` in `backend/app/money.py` | Day 4 |
+| C5 | FastAPI's 422 `detail` is a list. `api.ts` shows only a text `detail`, so the reason is lost | Done: `backend/app/errors.py` returns a text `detail` for every error | Day 4 |
+| C6 | No sign-in, organization choice or 401 handling exists, but membership must be verified | Done: sign-in, organization chooser, and a return to sign-in on 401 that keeps a half-typed entry | Done |
+| C7 | The browser adds up the whole expense list. A paged list would show a wrong total with no warning | Done: every total on screen comes from the server. `from` and `to` narrow the actual totals | Done |
+| C8 | Statuses, flag kinds and categories are closed lists. One unknown value rejects the whole response | Release frontend support before the backend sends a new value | Every change |
+| C9 | Net sales are ex-VAT, but expenses do not say whether they include VAT | Settled (D3): `amount` is the amount paid, with an optional `vat_amount` that a person enters | Done |
+| C10 | The contract requires `is_sample`, and `api.ts` can delete samples. A real database must hold no samples | No column. The API returns `false`, so the frontend never offers to delete samples and the backend has no such route | Done |
+| C11 | PUT has no version, so the last of two editors silently wins | Done: an edit sends its `version`. On 409 the typed text stays, and the person can load the saved entry | Done |
+| C12 | Uploads have no types or endpoints | Agree the contract before building the screen | Uploads |
+| C13 | `api.ts` expects `GET /v1/expenses` to be a plain list. With totals, it is `{"expenses": [...], "totals": {...}}`, which `contract.ts` rejects | Done: `listExpenses` reads the new shape | Done |
+
+What already matches: two-decimal strings, `ROUND_HALF_UP` (the frontend also rounds half away from zero), soft
+delete with restore, reversal locking, the nine categories, the two treatments and the UAE-date rule.
+
+## Phase 2 integration seams
+
+No Phase 2 code, credentials or empty tables in v1. Only these seams are kept:
+
+| Seam | v1 | Phase 2 |
+| --- | --- | --- |
+| Source adapter: produces typed lines from an input | File parsers | Amazon SP-API, Noon API |
+| `source_type` on `upload_batches` | Always `file` | Adds API sources |
+| Cost enrichment | Manual COGS and expenses | Amazon Ads API |
+| Entitlement check: one function called before Process | Always allows | Stripe |
+
+An API source must enter at Map and pass Validate, Preview and Confirm like a file.

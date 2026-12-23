@@ -1,0 +1,160 @@
+import { checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview } from "./contract";
+import { mockApi } from "./mock-api";
+import type { Period } from "./period";
+import type {
+  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Marketplace, Me, OverviewResponse,
+} from "./types";
+
+export interface ReportQuery extends Period {
+  marketplace: Marketplace;
+}
+
+/**
+ * Everything the pages need from the backend.
+ *
+ * Amounts are decimal strings in both directions. The backend's Money type
+ * always sends two decimals, and `contract.ts` checks every answer.
+ *
+ * `key` is an idempotency key. Create one for each thing a person does, and
+ * pass the same key and details on every retry, so nothing is saved twice.
+ */
+export interface FinanceApi {
+  /** Null while the server has no reports yet. */
+  getOverview(query: ReportQuery): Promise<OverviewResponse | null>;
+  /** Null while the server has no reports yet. */
+  listAdvisorFlags(marketplace: Marketplace): Promise<AdvisorFlag[] | null>;
+  /** Always every entry. `period` narrows the actual totals only. */
+  listExpenses(period?: Period): Promise<ExpenseList>;
+  createExpense(input: ExpenseInput, key: string): Promise<Expense>;
+  /** Fails with 409 if the entry is no longer at `version`. */
+  updateExpense(id: string, input: ExpenseInput, version: number): Promise<Expense>;
+  /** Soft delete. Deleting a reversal makes the original entry count again. */
+  deleteExpense(id: string): Promise<void>;
+  /** Undoes a delete. The entry keeps its id, dates and sample label. */
+  restoreExpense(id: string): Promise<Expense>;
+  /** Adds an equal and opposite entry on `date`. The original stays for audit. */
+  reverseExpense(id: string, date: string, key: string): Promise<Expense>;
+  deleteSampleExpenses(): Promise<void>;
+}
+
+export interface SessionApi {
+  /** Null when nobody is signed in. */
+  me(): Promise<Me | null>;
+  signIn(email: string, password: string): Promise<Me>;
+  signOut(): Promise<void>;
+  chooseOrganization(id: string): Promise<Me>;
+  /** Calls `listener` when the server says that the session is over. Returns a function that stops it. */
+  onSessionEnded(listener: () => void): () => void;
+}
+
+/** `status` is 0 when no answer arrived, so the server may or may not have done the work. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST" | "PUT" | "DELETE";
+  body?: unknown;
+  key?: string;
+}
+
+export function createHttpApi(baseUrl: string): FinanceApi & SessionApi {
+  // Kept in memory only. After a page load, `me` asks for it again.
+  let csrfToken: string | null = null;
+  const listeners = new Set<() => void>();
+
+  async function request<T>(
+    path: string, check: (value: unknown) => T, { method = "GET", body, key }: RequestOptions = {},
+  ): Promise<T> {
+    const sentToken = csrfToken;
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (method !== "GET" && sentToken) headers["X-CSRF-Token"] = sentToken;
+    if (key) headers["Idempotency-Key"] = key;
+
+    const response = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`, {
+      method, headers, credentials: "include",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => {
+      throw new ApiError("The server did not answer. Check your connection and try again.", 0);
+    });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      const detail = typeof problem?.detail === "string" ? problem.detail : response.statusText;
+      // A late answer to an old session must not end a newer one.
+      if (response.status === 401 && sentToken && sentToken === csrfToken) {
+        csrfToken = null;
+        for (const listener of listeners) listener();
+      }
+      throw new ApiError(detail || "The request failed.", response.status);
+    }
+    return check(response.status === 204 ? undefined : await response.json());
+  }
+  const nothing = () => undefined;
+  const expense = (id: string) => `/v1/expenses/${encodeURIComponent(id)}`;
+  const orNullOn = (status: number) => (cause: unknown) => {
+    if (cause instanceof ApiError && cause.status === status) return null;
+    throw cause;
+  };
+  const remember = (me: Me) => {
+    csrfToken = me.csrf_token;
+    return me;
+  };
+
+  return {
+    // Report routes arrive with the financial engine. Until then the server answers 404.
+    getOverview: ({ from, to, marketplace }) =>
+      request(`/v1/overview?${new URLSearchParams({ from, to, marketplace })}`, checkOverview).catch(orNullOn(404)),
+    listAdvisorFlags: (marketplace) =>
+      request(`/v1/advisor/flags?${new URLSearchParams({ marketplace })}`, checkFlags).catch(orNullOn(404)),
+    listExpenses: (period) =>
+      request(
+        period ? `/v1/expenses?${new URLSearchParams({ from: period.from, to: period.to })}` : "/v1/expenses",
+        checkExpenseList,
+      ),
+    createExpense: (input, key) => request("/v1/expenses", checkExpense, { method: "POST", body: input, key }),
+    updateExpense: (id, input, version) =>
+      request(expense(id), checkExpense, { method: "PUT", body: { ...input, version } }),
+    deleteExpense: (id) => request(expense(id), nothing, { method: "DELETE" }),
+    restoreExpense: (id) => request(`${expense(id)}/restore`, checkExpense, { method: "POST" }),
+    reverseExpense: (id, date, key) =>
+      request(`${expense(id)}/reverse`, checkExpense, { method: "POST", body: { date }, key }),
+    // The server holds no sample entries, so there is nothing to ask it for.
+    deleteSampleExpenses: async () => {},
+
+    me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
+    signIn: (email, password) =>
+      request("/v1/auth/login", checkMe, { method: "POST", body: { email, password } }).then(remember),
+    async signOut() {
+      // 401 means that the session was already over.
+      await request("/v1/auth/logout", nothing, { method: "POST" }).catch(orNullOn(401));
+      csrfToken = null;
+    },
+    chooseOrganization: (id) =>
+      request("/v1/auth/organization", checkMe, { method: "PUT", body: { organization_id: id } }).then(remember),
+    onSessionEnded(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+// Fail closed: a deploy that forgot the URL must not quietly serve sample figures.
+if (!baseUrl && process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_USE_SAMPLE_DATA !== "true")
+  throw new Error("Set NEXT_PUBLIC_API_BASE_URL, or NEXT_PUBLIC_USE_SAMPLE_DATA=true for a demo build.");
+
+/** True while the app runs on sample data held in this browser. */
+export const isMockApi = !baseUrl;
+
+const httpApi = baseUrl ? createHttpApi(baseUrl) : null;
+
+/** Set NEXT_PUBLIC_API_BASE_URL to switch from sample data to FastAPI. */
+export const api: FinanceApi = httpApi ?? mockApi;
+
+/** Null on sample data, which has no sign-in. */
+export const sessionApi: SessionApi | null = httpApi;

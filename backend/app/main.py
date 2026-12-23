@@ -1,0 +1,71 @@
+"""Builds the API. Run with: uvicorn app.main:create_app --factory"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import auth, expenses, health, organizations
+from app.database import Database
+from app.errors import ErrorBody, install_error_handlers
+from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
+from app.request_guard import RequestGuardMiddleware
+from app.sessions import CSRF_HEADER, Sessions
+from app.settings import Settings, load_settings
+from app.sign_in_limits import SignInLimits
+
+
+def _build_sessions(settings: Settings, database: Database | None) -> Sessions | None:
+    if not (database and settings.session_secret and settings.csrf_secret):
+        return None  # only possible in development
+    return Sessions(database, settings.session_secret, settings.csrf_secret, settings.session_hours)
+
+
+def _never_cached(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def create_app(settings: Settings | None = None, identity_provider: IdentityProvider | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    database = Database(settings.database_url) if settings.database_url else None
+    provider = identity_provider or build_identity_provider(settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if database:
+            database.open()
+        yield
+        if database:
+            await run_in_threadpool(database.close)
+        if isinstance(provider, SupabaseIdentityProvider):
+            await run_in_threadpool(provider.close)
+
+    app = FastAPI(
+        title="Seller finance API",
+        lifespan=lifespan,
+        # The API description is for developers. It is off wherever other people can reach it.
+        openapi_url="/openapi.json" if settings.is_development else None,
+        responses={422: {"model": ErrorBody, "description": "The request is not valid"}},
+    )
+    app.state.settings = settings
+    app.state.database = database
+    app.state.sessions = _build_sessions(settings, database)
+    app.state.identity_provider = provider
+    app.state.sign_in_limits = SignInLimits()
+
+    app.add_middleware(RequestGuardMiddleware, allowed_origins=settings.allowed_origins)
+    install_error_handlers(app)
+    # Added last, so it wraps everything above and every error keeps its CORS headers.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.allowed_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
+    )
+    app.include_router(health.router)
+    for module in (auth, organizations, expenses):
+        app.include_router(module.router, dependencies=[Depends(_never_cached)])
+    return app

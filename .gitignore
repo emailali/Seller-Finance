@@ -1,0 +1,24 @@
+# Secrets: only *.example files are ever committed
+.env
+.env.*
+!.env.example
+
+# Python (backend/)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Supabase CLI local state
+**/supabase/.temp/
+**/supabase/.branches/
+
+# Real marketplace files never belong in the repository
+*.xlsx
+*.xls
+*.csv
+!tests/fixtures/synthetic/**
+
+.DS_Store

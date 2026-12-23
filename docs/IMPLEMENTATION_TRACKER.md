@@ -1,0 +1,124 @@
+# Implementation tracker
+
+Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
+
+## Complete
+
+- [x] Frontend shell: design system, navigation, Overview, expense drawer
+- [x] Frontend audit: critical and high findings fixed, with regression tests
+- [x] Future-dated expenses: tagged Scheduled / Future, separate upcoming subtotal, left out of actuals until the UAE date
+- [x] Day 1: monorepo and documents. 28 of 28 frontend tests pass from `frontend/`
+- [x] Day 2: migrations for the 19 tables, `app_backend` and row-level security. Applied, rolled back and attacked on
+  PostgreSQL 17.6 (Supabase image) and plain PostgreSQL 17
+- [x] Day 3: tenant policies also check active membership (D13), 525 database tests in `tests/db/`, and a CI workflow. The
+  workflow has not run on GitHub yet, because the first push is planned for Day 10
+- [x] Day 4: FastAPI skeleton in `backend/` with settings, connection pool, `/health`, `/ready`, the money type (C4) and the
+  error format (C5). 206 tests in `tests/backend/`
+- [x] Day 5: sign-in, server-side sessions, CSRF protection (C2), organizations, members and the three roles (C6), with
+  two migrations and the `sessions` table. 352 tests in `tests/backend/` and 575 in `tests/db/`
+- [x] Day 6: expense list with totals, create with an idempotency key (C1), and update with a version (C11). Every change is
+  in the history. 471 tests in `tests/backend/`
+- [x] Day 7: expense delete, restore and reverse, with the scheduled rule tested on both sides of midnight in the UAE.
+  519 tests in `tests/backend/`
+- [x] Day 8: the frontend works with the real backend: sign-in, organization choice, period totals from the server, versions,
+  idempotency keys, CSRF token and VAT. 59 frontend tests and 526 tests in `tests/backend/`
+- [x] Day 9: 22 contract tests run the frontend's own API client and `contract.ts` against the live API on PostgreSQL 17,
+  including a genuine 500. They have their own CI job
+- [x] Day 10 code: sign-in through Supabase Auth, member emails (D15), sign-in limits, and organizations created only with an
+  administrator command (D14). Tried locally against the Supabase Auth server built from its source, not yet against a
+  hosted project
+
+## Open decisions
+
+None. The next ones to expect are the upload contract (C12) on Day 11.
+
+## Decisions made
+
+All approved by the product owner on 2026-12-23.
+
+| # | Decision |
+| --- | --- |
+| D1 | The 19 tables in `DATABASE_DESIGN.md` |
+| D2 | Design 3 and Gate S in `SECURITY_THREAT_MODEL.md` |
+| D3 | Expenses record the amount paid, plus an optional `vat_amount` that is never inferred |
+| D4 | Refunds reduce net sales. Fees kept on refunds are costs |
+| D5 | Rebuild and Enrich as in `SYSTEM_ARCHITECTURE.md` |
+| D6 | Status order as in `FINANCIAL_ENGINE_SPEC.md` |
+| D7 | Uploads: 20 MB, and a 24-hour limit for raw files |
+| D8 | Keep marketplace order references, with no other buyer data |
+| D9 | When an account closes: export, then keep records for the legal period. Ask a tax adviser |
+| D10 | Backend-issued `HttpOnly` cookie session, app and API on one site |
+| D11 | Roles: owner, accountant, viewer |
+| D12 | The 30-day plan below |
+| D13 | Tenant policies also require an active membership for `app.user_id`. Background jobs act as a member |
+| D14 | Organizations are invite-only in v1, set up by hand after payment. Supabase sign-ups stay off, and Stripe waits for Phase 2 |
+| D15 | The member list shows emails read from Supabase Auth at display time. No `app` table stores them |
+| D16 | A sign-in lasts 12 hours. `SESSION_HOURS` changes it, up to 7 days |
+| D17 | Supabase Auth checks the email and password, and the backend issues its own session cookie |
+| D18 | A 20th table, `sessions`, so that a session can be ended at once |
+
+## Days 1 to 30
+
+**Foundation**
+- [x] Day 1: monorepo and documents
+- [x] Day 2: database migrations, composite keys, roles, RLS
+- [x] Day 3: two-tenant isolation tests in CI
+- [x] Day 4: FastAPI skeleton, settings, health check, error format (C5), money type (C4)
+- [x] Day 5: sessions, membership check, transaction context, CSRF (C2, C6), and how
+  owners and members are created
+
+**Expenses end to end**
+- [x] Day 6: expense create, list and update with idempotency, versions and history (C1, C11)
+- [x] Day 7: soft delete, restore, reverse, scheduled rule
+- [x] Day 8: frontend: idempotency key, version, CSRF header, sign-in, organization choice, VAT amount, and the new shape
+  of the expense list (C13)
+- [x] Day 9: contract tests between `frontend/lib/contract.ts` and the API
+- [x] Day 10, code: Supabase Auth provider, member emails (D15), limits on sign-in, organizations closed to users (D14)
+- [ ] Day 10, deploy (**next**, needs the accounts in `STAGING_SETUP.md`): create the GitHub repository, first CI run, migrations
+  workflow, staging deploy with synthetic data. Check there that a visitor cannot fake `CLIENT_IP_HEADER`
+- [ ] Before the first invited customer (no day yet): a page to set and reset a password, and an email sender. Until then, accounts and
+  their passwords are made in the Supabase dashboard
+
+**Ingestion**
+- [ ] Day 11: upload contract (C12), streaming upload, limits
+- [ ] Day 12: Inspect in a sandboxed process, hostile-file tests
+- [ ] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
+- [ ] Day 14: Identify and Map for Noon
+- [ ] Day 15: Validate and quarantine
+- [ ] Day 16: Preview, Confirm, Process
+- [ ] Day 17: raw-file deletion, sweeper, failure tests. The sweeper needs a safe way to find overdue files in
+  every organization, because `app_backend` sees one organization at a time and only as a member (D13)
+- [ ] Day 18: upload screen
+
+**Financial engine**
+- [ ] Day 19: Decimal core and VAT fields
+- [ ] Day 20: Family 1 balance tests
+- [ ] Day 21: Family 2 injection tests
+- [ ] Day 22: Rebuild and calculation runs
+- [ ] Day 23: Overview and flags from real calculations
+
+**Screens and enrichment**
+- [ ] Day 24: Payouts and bank confirmation
+- [ ] Day 25: Fees and refunds
+- [ ] Day 26: Products and COGS
+- [ ] Day 27: exports with formula escaping
+
+**Release**
+- [ ] Day 28: security review, full CSP, load test
+- [ ] Day 29: Gate S in staging
+- [ ] Day 30: fixes, sign-off, production decision
+
+Days 13 and 14 need sample files or column lists for both marketplaces, with all buyer data removed.
+
+## Open from the frontend audit
+
+- [x] Duplicate saves after a lost reply (Day 6 and Day 8)
+- [ ] Advisor buttons lead to placeholder pages (Days 24 to 26)
+- [ ] Filters show on placeholder pages, and sample statuses never change (when the pages are built)
+
+## Rules for every task
+
+1. Do not regenerate working frontend files. `npm test` in `frontend/` must stay green.
+2. A bug fix comes with a test that fails without it.
+3. Update this file in the same change.
+4. Do not claim in the UI what the backend does not enforce.

@@ -1,0 +1,173 @@
+# Database design
+
+Approved on 2026-12-23 (D1) and built in `database/migrations/`. The 20th table, `sessions`,
+was approved the same day (D18). To apply or roll back, see `database/README.md`.
+
+## Rules for every table
+
+1. **Tenant key.** Every table except `organizations` and `sessions` has `organization_id uuid not null`. A session belongs
+   to a user, so its organization is empty until one is chosen.
+2. **Composite foreign keys.** Every parent has `unique (organization_id, id)`. A child refers to
+   `(organization_id, parent_id)`, so a row can never point into another organization.
+3. **Row-level security** is enabled and forced on every table. See `SECURITY_THREAT_MODEL.md`.
+4. **Money** is `numeric`, never `real`, `double precision` or `money`. Statement amounts keep the scale in the
+   file: `numeric(18,4)`. Expense amounts are `numeric(14,2)`, which fits the frontend's 12-digit limit.
+5. **Currency** is `char(3)` with a check for `AED` in v1.
+6. **Times** are `timestamptz`. Business dates are `date` in UAE time.
+7. **Schema.** Tables live in a schema that the Supabase Data API does not expose: `app`.
+8. **Deletes** are restricted, not cascaded, so financial history cannot disappear with a parent row.
+
+```sql
+-- The pattern, for illustration
+unique (organization_id, id),
+foreign key (organization_id, upload_batch_id)
+  references app.upload_batches (organization_id, id) on delete restrict
+```
+
+If the child column is null, PostgreSQL skips the check. So optional links are allowed, but a link that is set
+must stay inside the organization.
+
+## The 20 tables
+
+| # | Table | Purpose | Main links |
+| --- | --- | --- | --- |
+| 1 | `organizations` | The tenant. Its own `id` is the tenant key | |
+| 2 | `organization_members` | Who belongs, with a role | organizations |
+| 3 | `marketplace_accounts` | One Amazon.ae or Noon seller account | organizations |
+| 4 | `upload_batches` | One pass through the pipeline: state, `source_type`, preview fingerprint | marketplace_accounts |
+| 5 | `upload_files` | File metadata: SHA-256, size, type, `raw_deleted_at`. Never the content | upload_batches |
+| 6 | `column_mappings` | Confirmed header mappings, by version | marketplace_accounts |
+| 7 | `statements` | One statement: period, opening and closing balance, stated total | marketplace_accounts, upload_batches |
+| 8 | `statement_lines` | Every classified money movement: sale, fee, refund, VAT, reserve, adjustment | statements, order_lines |
+| 9 | `order_lines` | Minimized sales lines: order reference, SKU, quantity, ex-VAT amount, VAT | marketplace_accounts, product_listings |
+| 10 | `payouts` | Amounts the marketplace says it paid | statements |
+| 11 | `payout_confirmations` | Bank receipt entered by a member (Enrich) | payouts |
+| 12 | `quarantined_lines` | Lines that were not understood: reason, allowlisted fields only | upload_files, statements |
+| 13 | `products` | The seller's own SKU | |
+| 14 | `product_listings` | An Amazon.ae or Noon listing joined to a product | products, marketplace_accounts |
+| 15 | `product_costs` | COGS per product with effective dates (Enrich) | products |
+| 16 | `expenses` | Off-platform expenses | expenses (reversal) |
+| 17 | `expense_revisions` | Edit history, append-only | expenses |
+| 18 | `calculation_runs` | One Rebuild: engine version, inputs, results, test outcomes | upload_batches |
+| 19 | `audit_events` | Security events: sign-in, export, delete, role change | organization_members |
+| 20 | `sessions` | Signed-in browsers: hashed token, user, chosen organization, expiry, end | organization_members |
+
+Advisor flags are computed from these tables and not stored. Fee-type rules live in versioned backend code, so a
+calculation run can name the exact rules it used.
+
+## `sessions`
+
+| Column | Rule |
+| --- | --- |
+| `user_id` | The signed-in user. A session is created only for `app.user_id` |
+| `organization_id` | The organization the person works in. Empty, or one where they are an active member |
+| `token_hash` | Keyed hash of the cookie. Unique. The raw value is never stored |
+| `csrf_token_hash` | Hash of the CSRF token of this session |
+| `created_at`, `expires_at` | At most 7 days apart. The backend uses 12 hours |
+| `revoked_at` | Set once, by sign-out or by the removal of the member. An ended session cannot change |
+
+A session is read before the user is known. So the backend presents the hash of the cookie as `app.session_token_hash`,
+and the policy shows only the matching row. The table cannot be listed. Old rows are kept until a clean-up job exists.
+
+## Members and roles
+
+- `app.create_organization(name)` creates an organization with the current user as its owner. The backend has no other way
+  to create one.
+- Only an owner can add, change or remove a member. Every active member can see the others.
+- Removal sets `removed_at` and ends the person's sessions in that organization in the same transaction.
+- An organization always keeps an active owner, even when two owners remove each other at the same moment.
+- A viewer cannot insert or update, whatever the backend does. `audit_events` is the one exception, so that a viewer's
+  sign-in is recorded.
+
+## `expenses`
+
+Field names and limits follow `frontend/lib/types.ts` and `expense-form.tsx`.
+
+| Column | Rule |
+| --- | --- |
+| `id`, `organization_id` | UUIDs |
+| `amount` | `numeric(14,2)`. The amount paid, including VAT. Above zero for a normal entry, below zero for a reversal |
+| `vat_amount` | `numeric(14,2)`, optional. Same sign as `amount` and never larger. Empty means not known. Never inferred from a rate |
+| `currency` | `AED` |
+| `description` | 1 to 200 characters |
+| `expense_date` | `date`. The API calls it `date`. Future dates are allowed |
+| `category` | Exactly: Rent, Salaries, Marketing, Packaging, Shipping outside marketplace, Utilities, Software, Professional services, Other |
+| `note` | Up to 500 characters, not null, default empty |
+| `treatment` | `operating` or `excluded_inventory`. Not null with **no default**, so it is never guessed |
+| `reversal_of` | Composite key to an expense in the same organization |
+| `idempotency_key`, `request_hash` | See below |
+| `version` | Integer, raised on every change (C11) |
+| `created_at`, `created_by`, `updated_at`, `updated_by` | |
+| `deleted_at`, `deleted_by` | Soft delete. Both set or both null |
+
+### Soft delete and edit history (approved)
+
+- DELETE sets `deleted_at`. Restore clears it and keeps the id, dates and history.
+- Lists and totals always filter `deleted_at is null`.
+- Each create, update, delete, restore and reversal adds one `expense_revisions` row in the same transaction, with
+  the full state after the change, the actor and the time. Amounts inside JSON are strings.
+- Triggers write the history and refuse any change to it, even by the table owner.
+- The application role may only insert and select on `expense_revisions`. It has no hard delete on `expenses`.
+
+### Reversals
+
+- One live reversal per entry: a partial unique index on `(organization_id, reversal_of) where deleted_at is null`.
+- A reversal copies the treatment and category and negates the amount and the VAT amount. The server sets these, and the database
+  refuses a reversal that does not match.
+- An entry with a live reversal cannot be edited, deleted or reversed. A reversal cannot be edited or reversed.
+- Restoring a reversal fails if another live reversal already exists, if the original is deleted, or if the original has
+  changed so that the reversal no longer cancels it.
+- The reversal of a scheduled entry takes that entry's own date, so it never lowers today's actuals.
+
+### Scheduled rule (approved)
+
+An entry is scheduled when its date is after today in the UAE. It joins actuals at midnight UAE time.
+
+```sql
+expense_date > (now() at time zone 'Asia/Dubai')::date as is_scheduled
+```
+
+`is_scheduled` is a column of the `app.live_expenses` view, **not a stored column** (C3). Every actual total must leave
+scheduled entries out, including totals over all dates. Upcoming operating and upcoming inventory amounts are
+separate subtotals.
+
+### Idempotency (approved)
+
+- `unique (organization_id, idempotency_key)`. Two organizations may use the same key.
+- The index also covers soft-deleted rows, so a late retry cannot create the entry again.
+- `request_hash` covers the operation and its input. The same key and hash return the existing entry. The same key
+  with a different hash returns 409. So does a key whose entry has since been deleted.
+- It applies to create and to reverse. `upload_batches` uses the same rule for Confirm.
+
+## Upload batches
+
+`uploaded`, `inspected`, `identified`, `mapped`, `validated`, `previewed`, `confirmed`, `processing`, `processed`.
+
+A trigger allows one step forward at a time. A batch can fail from any open state, and can be cancelled or expire only
+before it is confirmed. `processed`, `failed`, `cancelled` and `expired` are final. The preview fingerprint is required
+from `previewed` on and cannot change after it is set.
+
+## Facts and corrections
+
+Statement facts are never edited. A corrected upload sets `superseded_at` on the old statement and order lines, and the
+lines and payouts of a superseded statement no longer count. Costs and bank confirmations are corrected by voiding the
+old row and adding a new one.
+
+## Upload duplicates
+
+`upload_files` is indexed on `(organization_id, sha256)`. A file whose hash belongs to a processed batch is stopped
+at Identify. Overlapping statements with different hashes are caught by the statement's natural key: account,
+marketplace statement reference and period.
+
+## Quarantine
+
+`quarantined_lines` keeps the reason, the row number, the amount if it could be read, and allowlisted fields. It never
+keeps the full raw row, because an unknown column may contain buyer PII. The table has typed columns only. Quarantined lines are in no total.
+
+## Buyer PII
+
+No table has a buyer name, email, phone or address. Two places still need care:
+
+- **Order references** identify an order to the marketplace. They are kept because reconciliation needs them (D8).
+  The type accepts letters, digits, `-` and `_` only, so an email address or a name with a space does not fit.
+- **Free text** in expense descriptions and notes can hold names, for example of staff.

@@ -1,0 +1,9 @@
+# Direct dependencies. After a change, run in backend/:
+#   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes -o requirements.txt
+fastapi==0.168.4
+httpx2==2.18.1
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
+uvicorn==0.58.0

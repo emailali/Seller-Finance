@@ -1,0 +1,45 @@
+name: Migrate the staging database
+
+# Started by hand only: Actions > Migrate the staging database > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "status shows what is pending and changes no app table. up applies it."
+        type: choice
+        options: [status, up]
+        default: status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Migrate staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      APP_ENV: staging
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the secret
+        run: |
+          case "$MIGRATION_DATABASE_URL" in
+            "") echo "::error::Add the repository secret MIGRATION_DATABASE_URL first. See docs/STAGING_SETUP.md."; exit 1 ;;
+            postgres://postgres.*:5432/*sslmode=require* | postgresql://postgres.*:5432/*sslmode=require*) ;;
+            postgres://postgres.*:5432/*sslmode=verify-* | postgresql://postgres.*:5432/*sslmode=verify-*) ;;
+            *) echo "::error::MIGRATION_DATABASE_URL must use postgres.<project ref>, port 5432 and sslmode=require. See docs/STAGING_SETUP.md."; exit 1 ;;
+          esac
+      - name: Show what is pending
+        run: ./database/migrate.sh status
+      - name: Apply and verify the migrations
+        if: inputs.action == 'up'
+        run: ./database/migrate.sh up && ./database/migrate.sh verify

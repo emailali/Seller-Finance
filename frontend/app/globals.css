@@ -1,0 +1,157 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark, .dark *));
+
+/* ------------------------------------------------------------------
+   Charcoal + Emerald tokens
+   Tailwind v4 is configured here, in CSS. The @theme block below is
+   what used to live in tailwind.config.ts.
+
+   Status colours come in pairs: --status-* is the exact brand colour,
+   for icons, borders and tints. --status-*-ink is the same hue at a
+   step that passes 4.5:1 as text on that theme's card.
+   ------------------------------------------------------------------ */
+:root {
+  color-scheme: light;
+  --background: #f7f8f9;
+  --foreground: #14171a;
+  --card: #ffffff;
+  --card-foreground: #14171a;
+  --popover: #ffffff;
+  --popover-foreground: #14171a;
+  --subtle: #eff1f3;
+  --muted: #eff1f3;
+  --muted-foreground: #596169;
+  --border: #e2e5e9;
+  --input: #cbd0d6;
+
+  --primary: #10b981;
+  --primary-hover: #059669;
+  --primary-tint: rgba(16, 185, 129, 0.12);
+  --primary-foreground: #0c0d0e;
+  --primary-ink: #04704f;
+  --ring: #059669;
+
+  --status-matched: #10b981;
+  --status-complete: #3b82f6;
+  --status-estimated: #f59e0b;
+  --status-incomplete: #94a3b8;
+  --status-discrepancy: #f43f5e;
+  --status-matched-ink: #04704f;
+  --status-complete-ink: #1d4ed8;
+  --status-estimated-ink: #92400e;
+  --status-incomplete-ink: #475569;
+  --status-discrepancy-ink: #be123c;
+
+  /* Chart hues avoid the status colours, so amber always means "estimated". */
+  --chart-sales: #8b5cf6;
+  --chart-costs: #0284c7;
+  --chart-contribution: #059669;
+
+  --overlay: rgba(20, 23, 26, 0.32);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0c0d0e;
+  --foreground: #eceef0;
+  --card: #141618;
+  --card-foreground: #eceef0;
+  --popover: #141618;
+  --popover-foreground: #eceef0;
+  --subtle: #1c1f22;
+  --muted: #1c1f22;
+  --muted-foreground: #9ba3ab;
+  --border: #262a2e;
+  --input: #3a4046;
+
+  --primary-ink: #34d399;
+  --ring: #10b981;
+
+  --status-matched-ink: #34d399;
+  --status-complete-ink: #7fb0fa;
+  --status-estimated-ink: #fbbf24;
+  --status-incomplete-ink: #a9b6c7;
+  --status-discrepancy-ink: #fb7f93;
+
+  --chart-sales: #8b5cf6;
+  --chart-costs: #0ea5e9;
+  --chart-contribution: #10b981;
+
+  --overlay: rgba(0, 0, 0, 0.55);
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-subtle: var(--subtle);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-tint: var(--primary-tint);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-ink: var(--primary-ink);
+
+  /* Names shadcn/ui components expect. */
+  --color-secondary: var(--subtle);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--subtle);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--status-discrepancy-ink);
+
+  --color-status-matched: var(--status-matched);
+  --color-status-complete: var(--status-complete);
+  --color-status-estimated: var(--status-estimated);
+  --color-status-incomplete: var(--status-incomplete);
+  --color-status-discrepancy: var(--status-discrepancy);
+  --color-status-matched-ink: var(--status-matched-ink);
+  --color-status-complete-ink: var(--status-complete-ink);
+  --color-status-estimated-ink: var(--status-estimated-ink);
+  --color-status-incomplete-ink: var(--status-incomplete-ink);
+  --color-status-discrepancy-ink: var(--status-discrepancy-ink);
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+}
+
+/* Every amount, KPI, code, table figure and tooltip value uses this. */
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 0;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
