@@ -10,8 +10,8 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 1: monorepo and documents. 28 of 28 frontend tests pass from `frontend/`
 - [x] Day 2: migrations for the 19 tables, `app_backend` and row-level security. Applied, rolled back and attacked on
   PostgreSQL 17.6 (Supabase image) and plain PostgreSQL 17
-- [x] Day 3: tenant policies also check active membership (D13), 525 database tests in `tests/db/`, and a CI workflow. The
-  workflow has not run on GitHub yet, because the first push is planned for Day 10
+- [x] Day 3: tenant policies also check active membership (D13), 525 database tests in `tests/db/`, and a CI workflow. It
+  first ran on GitHub on Day 10
 - [x] Day 4: FastAPI skeleton in `backend/` with settings, connection pool, `/health`, `/ready`, the money type (C4) and the
   error format (C5). 206 tests in `tests/backend/`
 - [x] Day 5: sign-in, server-side sessions, CSRF protection (C2), organizations, members and the three roles (C6), with
@@ -74,8 +74,11 @@ All approved by the product owner on 2026-12-23.
   of the expense list (C13)
 - [x] Day 9: contract tests between `frontend/lib/contract.ts` and the API
 - [x] Day 10, code: Supabase Auth provider, member emails (D15), limits on sign-in, organizations closed to users (D14)
-- [ ] Day 10, deploy (**next**, needs the accounts in `STAGING_SETUP.md`): create the GitHub repository, first CI run, migrations
-  workflow, staging deploy with synthetic data. Check there that a visitor cannot fake `CLIENT_IP_HEADER`
+- [x] Day 10, GitHub: private repository, first CI run passed on 2026-12-23, and a manual workflow for the staging migrations
+- [ ] Day 10, deploy (**next**, steps in `STAGING_SETUP.md`): migrate Supabase, start both services on Render, and check with
+  synthetic data. Check there that a visitor cannot fake `CLIENT_IP_HEADER`
+- [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
+  shares nothing with staging
 - [ ] Before the first invited customer (no day yet): a page to set and reset a password, and an email sender. Until then, accounts and
   their passwords are made in the Supabase dashboard
 

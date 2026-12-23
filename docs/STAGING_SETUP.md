@@ -93,9 +93,10 @@ in the dashboard. The backend has not been tested through the transaction pooler
 
 The sign-in code, its limits and the administrator command are built and tested locally. What is left:
 
-1. Push to `emailali/Seller-Finance`, and see CI pass.
+1. Done: pushed to `emailali/Seller-Finance`, and CI passes.
 2. Run the workflow **Migrate the staging database** with `up`. It needs the `MIGRATION_DATABASE_URL` secret.
-3. The owner sets the `app_backend` password and enters `DATABASE_URL`.
+3. In the SQL Editor of Supabase, the owner gives the API its own password, then deletes the saved query. A long one with only
+   letters and digits needs no encoding in the URL: `alter role app_backend password '<new password>';`
 4. Deploy the API and the frontend, and connect the two addresses.
 5. In the Render shell of the API, create two organizations with invented names:
    `python -m app.admin create-organization --name "Test A" --owner-email <a test user>`
