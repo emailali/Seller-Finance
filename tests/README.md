@@ -12,7 +12,10 @@ API client and checks (`lib/api.ts` and `lib/contract.ts`) over HTTP, so a chang
 fails there. They live in `frontend/` because they need its packages. The only additions are the cookie and `Origin` that a
 browser would send, and a way to take away the API's right to read expenses, which causes a genuine 500.
 
-CI is set up to run all of them on every push.
+`staging/check.py` checks a deployed API with invented users. The workflow **Check staging** runs it by hand, see
+`docs/STAGING_SETUP.md`.
+
+CI is set up to run the others on every push.
 
 Run them from the repository root, one after the other, against a **local, throwaway** database. They leave rows behind and
 change the password of `app_backend`, so they refuse any host other than this computer.

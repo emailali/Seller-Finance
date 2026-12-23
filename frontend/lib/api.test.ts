@@ -30,3 +30,19 @@ test("a backend URL always wins over the sample data switch", async () => {
   env("production", "https://api.example.com", "true");
   assert.equal((await import("./api")).isMockApi, false);
 });
+
+test("a backend URL that is not a plain address stops the build", async () => {
+  for (const url of [
+    "[https://api.example.com](https://api.example.com)", "https://api.example.com/", "https://api.example.com/v1",
+    "api.example.com", "javascript:alert(1)", " https://api.example.com",
+  ]) {
+    vi.resetModules();
+    env("production", url, "");
+    await assert.rejects(import("./api"), /must be the address alone/, url);
+  }
+  for (const url of ["http://localhost:8000", "https://api.example.com"]) {
+    vi.resetModules();
+    env("production", url, "");
+    assert.equal((await import("./api")).isMockApi, false);
+  }
+});

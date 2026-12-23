@@ -1,0 +1,225 @@
+"""Checks a deployed API with invented data: sign-in, two separate organizations, roles, expenses and sign-out.
+
+It needs only Python, and three users who all have the password in CHECK_PASSWORD. The first two each own exactly one
+organization. The third belongs to none, and joins the first organization during the check. See docs/STAGING_SETUP.md.
+It deletes what it creates. Deleted entries stay in the history, as they do for everyone. Never use it on production.
+"""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from decimal import Decimal
+
+API = os.environ.get("CHECK_API_URL", "https://api.ledgerpulse.org")
+ORIGIN = os.environ.get("CHECK_ORIGIN", "https://app.ledgerpulse.org")
+DOMAIN = os.environ.get("CHECK_EMAIL_DOMAIN", "ledgerpulse.org")
+PASSWORD = os.environ.get("CHECK_PASSWORD", "")
+OWNER_A, OWNER_B, VIEWER = (f"{name}@{DOMAIN}" for name in ("check-owner-a", "check-owner-b", "check-viewer"))
+
+EXPENSES = "/v1/expenses"
+ENTRY = {
+    "amount": "105.00",
+    "vat_amount": "5.00",
+    "description": "Staging check",
+    "date": "2026-01-15",
+    "category": "Other",
+    "note": "",
+    "treatment": "operating",
+}
+failures = 0
+
+
+def check(name: str, passed: bool, seen: object = "") -> None:
+    global failures
+    failures += not passed
+    print(f"{'ok  ' if passed else 'FAIL'}  {name}" + ("" if passed else f"  (got: {str(seen)[:200]})"), flush=True)
+
+
+class Stop(Exception):
+    """The rest cannot be checked."""
+
+
+class Person:
+    def __init__(self) -> None:
+        self.cookie = ""
+        self.csrf = ""
+        self.set_cookie = ""
+
+    def call(self, method: str, path: str, body: object = None, **headers: str) -> tuple[int, object]:
+        sent = {
+            "Origin": ORIGIN,
+            "User-Agent": "seller-finance-check",
+            "Cookie": self.cookie,
+            "X-CSRF-Token": self.csrf,
+        }
+        if body is not None:
+            sent["Content-Type"] = "application/json"
+        sent |= {name.replace("_", "-"): value for name, value in headers.items()}
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(API + path, data, {k: v for k, v in sent.items() if v}, method=method)
+        try:
+            response = urllib.request.urlopen(request, timeout=30)
+        except urllib.error.HTTPError as error:
+            response = error
+        except OSError as error:
+            raise Stop(f"{API} does not answer: {error}") from None
+        with response:
+            text = response.read().decode()
+            self.set_cookie = response.headers.get("Set-Cookie") or ""
+            try:
+                return response.status, json.loads(text) if text else None
+            except ValueError:
+                return response.status, text
+
+    def sign_in(self, email: str) -> dict:
+        status, me = self.call("POST", "/v1/auth/login", {"email": email, "password": PASSWORD})
+        if status != 200:
+            raise Stop(f"{email.split('@')[0]} cannot sign in: {status} {me}")
+        self.cookie = self.set_cookie.split(";")[0]
+        self.csrf = me["csrf_token"]
+        return me
+
+    def create(self, body: dict, key: str) -> tuple[int, dict]:
+        return self.call("POST", EXPENSES, body, Idempotency_Key=key)
+
+    def listed(self) -> tuple[set, Decimal]:
+        _, body = self.call("GET", EXPENSES)
+        return {entry["id"] for entry in body["expenses"]}, Decimal(body["totals"]["actual_operating_total"])
+
+
+def owner(email: str) -> tuple[Person, str]:
+    person = Person()
+    me = person.sign_in(email)
+    organizations = me["organizations"]
+    if [item["role"] for item in organizations] != ["owner"]:
+        raise Stop(f"{email.split('@')[0]} must own exactly one organization, and has {len(organizations)}")
+    return person, organizations[0]["id"]
+
+
+def run() -> None:
+    a, organization_a = owner(OWNER_A)
+    attributes = {part.strip().lower() for part in a.set_cookie.split(";")[1:]}
+    check("the cookie is HttpOnly, Secure and SameSite=Lax", {"httponly", "secure", "samesite=lax"} <= attributes)
+    check("the cookie belongs to one host", a.cookie.startswith("__Host-") and "domain" not in a.set_cookie.lower())
+    b, organization_b = owner(OWNER_B)
+    check("the two owners have different organizations", organization_a != organization_b)
+
+    before, total_before = a.listed()
+    key = str(uuid.uuid4())
+    status, entry = a.create(ENTRY, key)
+    if status != 201:
+        raise Stop(f"an expense cannot be saved: {status} {entry}")
+    path = f"{EXPENSES}/{entry['id']}"
+    try:
+        expenses(a, entry, key, before, total_before)
+        separation(a, b, organization_a, path)
+        viewer(a, path)
+    finally:
+        status, _ = a.call("DELETE", path)
+        check("the entry is deleted again", status == 204, status)
+    check("the total is back where it was", a.listed() == (before, total_before))
+    signing_out(a, b)
+
+
+def expenses(a: Person, entry: dict, key: str, before: set, total_before: Decimal) -> None:
+    check("amounts come back as text", (entry["amount"], entry["vat_amount"]) == ("105.00", "5.00"), entry)
+    check("it is not marked as a sample", entry["is_sample"] is False)
+    check("the total went up by the amount", a.listed() == (before | {entry["id"]}, total_before + 105), a.listed())
+    status, again = a.create(ENTRY, key)
+    check("a retry saves nothing new", (status, again) == (200, entry), status)
+    status, _ = a.create(ENTRY | {"amount": "106.00"}, key)
+    check("the same key with other details is refused", status == 409, status)
+    status, _ = a.create(ENTRY | {"amount": 105.0}, str(uuid.uuid4()))
+    check("an amount that is a JSON number is refused", status == 422, status)
+    path = f"{EXPENSES}/{entry['id']}"
+    status, changed = a.call("PUT", path, ENTRY | {"note": "Edited", "version": entry["version"]})
+    check("an edit is saved", (status, changed["note"]) == (200, "Edited"), changed)
+    status, _ = a.call("PUT", path, ENTRY | {"version": entry["version"]})
+    check("an edit of an old version is refused", status == 409, status)
+    status, reversal = a.call("POST", f"{path}/reverse", {}, Idempotency_Key=str(uuid.uuid4()))
+    check("a reversal cancels the entry", (status, reversal["amount"]) == (201, "-105.00"), reversal)
+    check("the total shows the reversal", a.listed()[1] == total_before)
+    status, _ = a.call("DELETE", f"{EXPENSES}/{reversal['id']}")
+    check("the reversal is deleted again", status == 204, status)
+
+
+def separation(a: Person, b: Person, organization_a: str, path: str) -> None:
+    entry_id = path.rsplit("/", 1)[1]
+    check("B does not see the entry of A", entry_id not in b.listed()[0])
+    unknown = f"{EXPENSES}/{uuid.uuid4()}"
+    for name, method, suffix, body in (
+        ("edit", "PUT", "", ENTRY | {"version": 2}),
+        ("delete", "DELETE", "", None),
+        ("restore", "POST", "/restore", None),
+        ("reverse", "POST", "/reverse", {}),
+    ):
+        extra = {"Idempotency_Key": str(uuid.uuid4())} if name == "reverse" else {}
+        theirs = b.call(method, path + suffix, body, **extra)
+        missing = b.call(method, unknown + suffix, body, **extra)
+        check(f"B cannot {name} it, and cannot tell that it exists", theirs[0] == 404 and theirs == missing, theirs)
+    status, _ = b.call("PUT", "/v1/auth/organization", {"organization_id": organization_a})
+    check("B cannot switch to the organization of A", status == 404, status)
+    seen = b.call("GET", f"{EXPENSES}?organization_id={organization_a}", X_Organization_Id=organization_a)[1]
+    check("naming the organization of A changes nothing", entry_id not in str(seen))
+    emails = {member["email"] for member in b.call("GET", "/v1/members")[1]}
+    check("B sees only the members of B, with their email", emails == {OWNER_B}, len(emails))
+    status, _ = a.call("POST", EXPENSES, ENTRY, Idempotency_Key=str(uuid.uuid4()), X_CSRF_Token="wrong")
+    check("a change without the right CSRF token is refused", status == 403, status)
+    status, _ = a.call("POST", EXPENSES, ENTRY, Idempotency_Key=str(uuid.uuid4()), Origin="https://evil.example")
+    check("a change from another website is refused", status == 403, status)
+    status, _ = a.call("POST", "/v1/organizations", {"name": "Mine"})
+    check("an owner cannot create an organization", status == 404, status)
+
+
+def viewer(a: Person, path: str) -> None:
+    status, member = a.call("POST", "/v1/members", {"email": VIEWER, "role": "viewer"})
+    if status != 201:
+        check("a viewer can be added", False, (status, member))
+        return
+    try:
+        person = Person()
+        me = person.sign_in(VIEWER)
+        check("the viewer joins the organization of A only", [o["role"] for o in me["organizations"]] == ["viewer"], me)
+        check("the viewer sees the entry", path.rsplit("/", 1)[1] in person.listed()[0])
+        status, _ = person.create(ENTRY, str(uuid.uuid4()))
+        check("the viewer cannot add an entry", status == 403, status)
+        status, _ = person.call("DELETE", path)
+        check("the viewer cannot delete the entry", status == 403, status)
+        status, _ = person.call("POST", "/v1/members", {"email": OWNER_B, "role": "viewer"})
+        check("the viewer cannot add members", status == 403, status)
+    finally:
+        status, _ = a.call("DELETE", f"/v1/members/{member['user_id']}")
+        check("the viewer is removed", status == 204, status)
+    status, _ = person.call("GET", EXPENSES)
+    check("a removed member is out at once", status == 401, status)
+
+
+def signing_out(a: Person, b: Person) -> None:
+    status, _ = a.call("POST", "/v1/auth/logout")
+    check("signing out works", status == 204, status)
+    status, _ = a.call("GET", "/v1/auth/me")
+    check("the old cookie no longer works", status == 401, status)
+    laptop = Person()
+    laptop.sign_in(OWNER_B)
+    b.call("POST", "/v1/auth/logout-everywhere")
+    status, _ = laptop.call("GET", "/v1/auth/me")
+    check("signing out everywhere ends the other session", status == 401, status)
+
+
+def main() -> int:
+    if not PASSWORD:
+        print("Set CHECK_PASSWORD first. See docs/STAGING_SETUP.md.")
+        return 1
+    try:
+        run()
+    except Stop as reason:
+        check(f"stopped early: {reason}", False)
+    print(f"\n{failures} failed" if failures else "\nall checks passed")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

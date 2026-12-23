@@ -94,12 +94,29 @@ in the dashboard. The backend has not been tested through the transaction pooler
 The sign-in code, its limits and the administrator command are built and tested locally. What is left:
 
 1. Done: pushed to `emailali/Seller-Finance`, and CI passes.
-2. Run the workflow **Migrate the staging database** with `up`. It needs the `MIGRATION_DATABASE_URL` secret.
-3. In the SQL Editor of Supabase, the owner gives the API its own password, then deletes the saved query. A long one with only
+2. Done: ran the workflow **Migrate the staging database** with `up`. It needs the `MIGRATION_DATABASE_URL` secret.
+3. Done: in the SQL Editor of Supabase, the owner gives the API its own password, then deletes the saved query. A long one with only
    letters and digits needs no encoding in the URL: `alter role app_backend password '<new password>';`
-4. Deploy the API and the frontend, and connect the two addresses.
-5. In the Render shell of the API, create two organizations with invented names:
-   `python -m app.admin create-organization --name "Test A" --owner-email <a test user>`
-6. Check sign-in, the separation of the two organizations, and that a visitor cannot fake `CF-Connecting-IP`. Render passes on an
-   `X-Forwarded-For` that visitors wrote themselves, according to [a report by a user](https://community.render.com/t/accessing-client-ips-in-a-node-express-app/36282),
-   which is why the API refuses that header.
+4. Done, except one value: the API and the frontend are deployed on their addresses. `NEXT_PUBLIC_API_BASE_URL` was saved as a
+   Markdown link, so the app could not open. The build now refuses that.
+5. Prepare the signed-in check:
+   - In Supabase > Authentication > Users, add `check-owner-a@ledgerpulse.org`, `check-owner-b@ledgerpulse.org` and
+     `check-viewer@ledgerpulse.org`, already confirmed, all with one long password that is used nowhere else.
+   - Save that password as the GitHub Actions secret `STAGING_CHECK_PASSWORD`.
+   - In the Render shell of the API, in the `backend` folder, give the two owners an organization each:
+     `python -m app.admin create-organization --name "Check A" --owner-email check-owner-a@ledgerpulse.org`
+     `python -m app.admin create-organization --name "Check B" --owner-email check-owner-b@ledgerpulse.org`
+6. Run the workflow **Check staging**. It signs in as all three, saves and deletes an invented expense, and tries to cross from one
+   organization to the other. It can run again after every deploy.
+
+## Checked live on 2026-12-23, without an account
+
+- Both addresses answer over HTTPS. `/ready` passes, so the API reaches the database as `app_backend` and cannot bypass row-level
+  security.
+- Another website is refused, a form post is refused, and the API description is off. The app's files hold no key.
+- The sixth wrong password from one address gets 429, and a second address is counted apart. Invented `X-Forwarded-For`,
+  `True-Client-IP`, `X-Real-IP` and `Forwarded` headers change nothing, and Cloudflare itself refuses a request that brings its own
+  `CF-Connecting-IP`.
+- **Open:** about 50 wrong sign-ins from many addresses within two minutes made sign-in answer 503 for a while. That fits
+  Supabase counting everyone against the address of the API, so check **Enable IP address forwarding**, then test again.
+- **Open, small:** no `Strict-Transport-Security` header yet. Add it before Gate S.

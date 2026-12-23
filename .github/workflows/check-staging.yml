@@ -1,0 +1,26 @@
+name: Check staging
+
+# Started by hand: Actions > Check staging > Run workflow. Uses invented users and data only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-staging
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Sign-in, separation and expenses
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHECK_PASSWORD: ${{ secrets.STAGING_CHECK_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 tests/staging/check.py

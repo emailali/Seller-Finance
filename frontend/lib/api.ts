@@ -148,6 +148,10 @@ const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 if (!baseUrl && process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_USE_SAMPLE_DATA !== "true")
   throw new Error("Set NEXT_PUBLIC_API_BASE_URL, or NEXT_PUBLIC_USE_SAMPLE_DATA=true for a demo build.");
 
+// Anything else, such as an address copied with brackets around it, would be called as a page of this app.
+if (baseUrl && !(URL.canParse(baseUrl) && new URL(baseUrl).origin === baseUrl))
+  throw new Error("NEXT_PUBLIC_API_BASE_URL must be the address alone, such as https://api.example.com, with no slash at the end.");
+
 /** True while the app runs on sample data held in this browser. */
 export const isMockApi = !baseUrl;
 
