@@ -129,8 +129,9 @@ The full contract is in `docs/SYSTEM_ARCHITECTURE.md`.
   stored only while its upload is locked and open, so cancelling never leaves one behind.
 - **While it arrives,** the file is in a temporary file without a name, which disappears with the process.
 - **One process only:** the limit on files at the same time is in memory, like the sign-in limits.
-- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, a file is deleted only when its upload is
-  cancelled, refused or saved.
+- **Deletion:** a file is deleted when its upload is cancelled, refused or saved, and at the latest after `RAW_FILE_MAX_AGE_HOURS`.
+  `app/cleanup.py` runs in a thread of the API every 5 minutes and tries failed deletions again. `GET /health/cleanup` answers 503 if
+  it is late. The rules are in `docs/PRIVACY_POLICY_TECHNICAL.md`.
 - **Opening a file** happens in `inspect_worker.py`, a process with no environment, network, files or other programs, 256 MB of
   memory and 60 seconds. That needs seccomp, a Linux feature. If the server does not have it, the API answers 503 and opens nothing.
   On a Mac or Windows computer in development, the process runs without these limits.

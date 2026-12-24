@@ -103,9 +103,10 @@ select pg_temp.expect_none('public and API roles have no rights in app', array(
   select p.proname::text from pg_proc p
     where p.pronamespace = 'app'::regnamespace
       and (p.proacl is null or exists (select from aclexplode(p.proacl) a where a.grantee = 0))));
-select pg_temp.expect_none('only the three reviewed functions are security definer', array(
+select pg_temp.expect_none('only the eight reviewed functions are security definer', array(
   select proname::text from pg_proc where pronamespace = 'app'::regnamespace and prosecdef
-    and proname not in ('member_role', 'create_organization', 'end_sessions_of_removed_member')));
+    and proname not in ('member_role', 'create_organization', 'end_sessions_of_removed_member', 'expire_overdue_uploads',
+      'raw_files_to_delete', 'raw_file_is_deleted', 'unexpected_raw_files', 'raw_files_are_late')));
 select pg_temp.expect_none('every function fixes its search_path', array(
   select proname::text from pg_proc where pronamespace = 'app'::regnamespace
     and not coalesce(array_to_string(proconfig, ',') ~ 'search_path=', false)));

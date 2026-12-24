@@ -2,8 +2,9 @@
 
 It needs only Python, and three users who all have the password in CHECK_PASSWORD. The first two each own exactly one
 organization. The third belongs to none, and joins the first organization during the check. See docs/STAGING_SETUP.md.
-It deletes what it creates, except one saved statement, which each new check replaces. Deleted entries stay in the
-history, as they do for everyone. Never use it on production.
+It deletes what it creates, except one saved statement, which each new check replaces, and one upload that is left open
+to see that its file is deleted after 24 hours. Deleted entries stay in the history, as they do for everyone.
+Never use it on production.
 """
 
 import hashlib
@@ -15,6 +16,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 API = os.environ.get("CHECK_API_URL", "https://api.ledgerpulse.org")
@@ -134,6 +136,7 @@ def run() -> None:
         separation(a, b, organization_a, path)
         viewer(a, path)
         uploads(a, b)
+        overdue_files(a)
         hostile_file(a)
         report(a, b)
         noon_payouts(a)
@@ -254,6 +257,27 @@ def uploads(a: Person, b: Person) -> None:
         check("the upload is cancelled", status == 200 and ended["state"] == "cancelled", (status, ended))
         gone = status == 200 and bool(ended["files"]) and all(item["raw_deleted_at"] for item in ended["files"])
         check("the store confirms that the file is deleted", gone, ended)
+
+
+def overdue_files(a: Person) -> None:
+    """Leaves one upload open on purpose. A check on a later day sees whether its file was deleted after 24 hours."""
+    status, body = a.call("GET", "/health/cleanup")
+    check("the automatic deletion is running", status == 200, (status, body))
+    status, listed = a.call("GET", UPLOADS)
+    if status != 200:
+        check("the uploads can be listed", False, (status, listed))
+        return
+    now = datetime.now(UTC)
+    waiting = [file for upload in listed["uploads"] for file in upload["files"] if not file["raw_deleted_at"]]
+    late = [file for file in waiting if datetime.fromisoformat(file["raw_expires_at"]) < now - timedelta(minutes=15)]
+    check("no file waits longer than its limit", not late, late)
+    expired = [upload for upload in listed["uploads"] if upload["state"] == "expired" and upload["files"]]
+    print(f"      {len(expired)} abandoned uploads of earlier checks have expired, and their files are deleted")
+    if not waiting:
+        status, upload = a.call("POST", UPLOADS)
+        path = f"{UPLOADS}/{upload['id']}/files?file_type=csv" if status == 201 else UPLOADS
+        status, file = a.call("POST", path, b"order_ref,amount\nINVENTED-LEFT-BEHIND,1.00\n")
+        check("a file is left behind for a later check", status == 201, (status, file))
 
 
 def hostile_file(a: Person) -> None:

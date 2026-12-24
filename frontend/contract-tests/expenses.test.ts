@@ -218,7 +218,7 @@ test("an unexpected failure gives a reference and no detail of the cause", async
 
 /** Has no caller in the frontend yet, so `contract.ts` has nothing to check. Move a line out when it gets one. */
 const NOT_IN_THE_FRONTEND = [
-  "GET /health", "GET /ready", "POST /v1/auth/logout-everywhere",
+  "GET /health", "GET /ready", "GET /health/cleanup", "POST /v1/auth/logout-everywhere",
   "GET /v1/members", "POST /v1/members", "DELETE /v1/members/{id}",
 ];
 test("no endpoint was added without a decision about its contract test", async () => {

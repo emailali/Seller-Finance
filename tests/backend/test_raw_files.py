@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
@@ -187,6 +188,40 @@ def test_the_local_folder(tmp_path, caplog):
     (tmp_path / KEY).mkdir()
     with caplog.at_level(logging.ERROR), pytest.raises(RawFilesUnavailable):
         store.delete(KEY)
+
+
+def test_the_local_list(tmp_path, caplog):
+    store = LocalRawFiles(tmp_path / "raw")
+    assert list(store.list()) == []
+    store.put(KEY, io.BytesIO(b"x"), 1)
+    (tmp_path / "raw" / KEY).with_name("notes.txt").write_text("x")
+    ((key, changed_at),) = store.list()
+    assert key == KEY
+    assert abs(datetime.now(UTC) - changed_at) < timedelta(minutes=1)
+    assert "did not make" in caplog.text and "notes" not in caplog.text
+
+
+def page(*keys, cursor=None):
+    entries = [{"id": "x", "name": key, "updated_at": "2026-12-24T11:46:58.609Z", "metadata": {}} for key in keys]
+    more = {"hasNext": True, "nextCursor": cursor} if cursor else {"hasNext": False}
+    return ok({"folders": [], "objects": entries} | more)
+
+
+def test_the_supabase_list_goes_through_all_pages():
+    supabase = Supabase(page(KEY, cursor="abc"), page(KEY[:-1] + "b", "by-hand.csv"))
+    found = list(supabase.store.list())
+    assert found == [(key, datetime(2026, 12, 24, 11, 46, 58, 609000, UTC)) for key in (KEY, KEY[:-1] + "b")]
+    assert supabase.calls == ["POST /storage/v1/object/list-v2/raw-uploads"] * 2
+    assert [json.loads(body) for _, body, _ in supabase.asked] == [{"limit": 1000}, {"limit": 1000, "cursor": "abc"}]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [ok([]), ok({"objects": []}), ok({"objects": [{"name": KEY}], "hasNext": False}), problem("InternalError", 500)],
+)
+def test_a_list_that_cannot_be_read_is_not_an_empty_list(answer):
+    with pytest.raises(RawFilesUnavailable):
+        list(Supabase(answer).store.list())
 
 
 def test_supabase_is_used_whenever_it_is_set(environment):

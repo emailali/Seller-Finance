@@ -280,7 +280,8 @@ async def _take_file(
         with tempfile.TemporaryFile() as received:
             size, sha256 = await _receive(request, received)
             _check_content(file_type, received)
-            return await run_in_threadpool(_save, member, upload_id, file_type, size, sha256, received, store)
+            hours = request.app.state.settings.raw_file_max_age_hours
+            return await run_in_threadpool(_save, member, upload_id, file_type, size, sha256, received, store, hours)
 
 
 @router.post("/{upload_id}/cancel")
@@ -463,7 +464,7 @@ def _open_all(
 
 
 def delete_raw_files(member: Member, upload_id: UUID, store: RawFileStore) -> None:
-    """For an upload that has ended. A file that the store cannot confirm keeps an empty raw_deleted_at."""
+    """For an upload that has ended. If the store cannot confirm it, cleanup.py tries again."""
     with member.transaction() as connection:
         files = connection.execute(
             """select id, storage_key from app.upload_files
@@ -580,8 +581,9 @@ def _save(
     sha256: str,
     received: BinaryIO,
     store: RawFileStore,
+    max_age_hours: int,
 ) -> tuple[UploadFile, bool]:
-    row, storage_key, is_new = _register(member, upload_id, file_type, size, sha256)
+    row, storage_key, is_new = _register(member, upload_id, file_type, size, sha256, max_age_hours)
 
     # Cancel waits for this lock. So a file is never stored after its upload has ended.
     with member.transaction() as connection:
@@ -600,7 +602,7 @@ def _save(
 
 
 def _register(
-    member: Member, upload_id: UUID, file_type: FileType, size: int, sha256: str
+    member: Member, upload_id: UUID, file_type: FileType, size: int, sha256: str, max_age_hours: int
 ) -> tuple[dict[str, Any], str, bool]:
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
         _lock_limits(connection, member.organization_id)
@@ -622,9 +624,9 @@ def _register(
         storage_key = f"{member.organization_id}/{uuid4().hex}"
         row = cursor.execute(
             f"""insert into app.upload_files
-                  (organization_id, upload_batch_id, sha256, size_bytes, file_type, storage_key)
-                values (%s, %s, %s, %s, %s, %s) returning {_FILE_COLUMNS}""",
-            [member.organization_id, upload_id, sha256, size, file_type, storage_key],
+                  (organization_id, upload_batch_id, sha256, size_bytes, file_type, storage_key, raw_expires_at)
+                values (%s, %s, %s, %s, %s, %s, now() + make_interval(hours => %s)) returning {_FILE_COLUMNS}""",
+            [member.organization_id, upload_id, sha256, size, file_type, storage_key, max_age_hours],
         ).fetchone()
     if row is None:
         raise RuntimeError("An uploaded file could not be recorded")

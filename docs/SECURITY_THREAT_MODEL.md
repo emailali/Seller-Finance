@@ -49,11 +49,12 @@ Rules:
 - Policies use the transaction settings, not `auth.uid()`, because the backend does not connect through Supabase's API.
 - The `organization_members` policy depends on `app.user_id` alone, so membership can be checked before an
   organization is chosen.
-- Avoid `SECURITY DEFINER` functions. Where one is needed, fix its `search_path` and test it as an attacker. There are three:
-  `member_role`, `create_organization` and `end_sessions_of_removed_member`. None takes a user or organization id, and the
-  schema check fails if a fourth appears.
+- Avoid `SECURITY DEFINER` functions. Where one is needed, fix its `search_path` and test it as an attacker. There are eight:
+  `member_role`, `create_organization` and `end_sessions_of_removed_member`, and five for the raw-file cleanup (migration 15). None takes
+  a user or organization id, and the schema check fails if another appears. The five give back only ids, storage keys and counts of files
+  that must be deleted. They reach no amount, name or report.
 - The Supabase Data API must not expose the application schema. Revoke rights from `anon` and `authenticated`.
-- Background jobs take the organization and the member who started them from the job record, and use the same transaction
+- The raw-file cleanup works for nobody, so it sees no row of any table. Any other background job takes the organization and the member who started it from the job record, and use the same transaction
   pattern. A job stops working if that member is removed.
 
 **Connection mode.** Supabase recommends a [direct connection for persistent servers](https://supabase.com/docs/guides/database/connecting/connecting-to-postgres),
@@ -80,6 +81,7 @@ not support prepared statements there.
 | Overload by uploads | Limits on size, number, time and files at once, listed in `SYSTEM_ARCHITECTURE.md` |
 | Overload by exports | Rate limits. **Not built yet** |
 | The raw-file bucket is made public by mistake | Checked before every file. The API then stores nothing |
+| A raw file is forgotten | The cleanup deletes it after 24 hours, looks through the bucket itself, and `/health/cleanup` reports a delay |
 | Someone creates their own organization | No API address does it. `backend/app/admin.py` needs access to the server |
 | Checking who has an account | Sign-in never tells. An owner can learn it when adding a member, and owners are known customers |
 | Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` ends all of the user's sessions |

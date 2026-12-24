@@ -39,6 +39,7 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 16: Preview, Confirm and Process. Only what a member confirmed is saved, once, and all of it or nothing. The parser converts
   every row it understands and holds the rest for review with the reason (rule of 2026-12-24)
   Works on staging, where migration 14 is applied
+- [x] Day 17: raw files are deleted when their upload ends and at the latest after 24 hours, for every organization and after any crash
 
 ## Open checks on a live export
 
@@ -52,7 +53,7 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 17. These were chosen on Days 11 to 16 and can still change:
+None block Day 18. These were chosen on Days 11 to 17 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
@@ -61,6 +62,7 @@ None block Day 17. These were chosen on Days 11 to 16 and can still change:
 - The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
   payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
 - A date such as 01/02/2026 is read only if other dates in the same file prove the order. Otherwise the row is held
+- When the oldest file of an upload is 24 hours old, the whole upload ends, also if other files are newer
 - A newer import of the same statement or order line replaces the older one. The preview says so first
 - A row on the last day of an earlier Noon export is held, because it may already be saved
 - A statement that does not balance can go on to Preview, with its difference shown
@@ -115,6 +117,8 @@ All approved by the product owner on 2026-12-23.
   The five questions are under "Open checks on a live export".
   The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
+- [ ] Before Gate S: an uptime monitor on `/health/cleanup`, so that somebody hears about a late deletion. And see on staging that a file
+  left open by **Check staging** is gone after 24 hours
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
   shares nothing with staging
 - [ ] Before the first invited customer (no day yet): a page to set and reset a password, and an email sender. Until then, accounts and
@@ -127,8 +131,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 14: Identify and Map for Noon
 - [x] Day 15: Validate and quarantine
 - [x] Day 16: Preview, Confirm, Process, and holding unclear rows instead of ending an upload
-- [ ] Day 17: raw-file deletion, sweeper, failure tests. The sweeper needs a safe way to find overdue files in
-  every organization, because `app_backend` sees one organization at a time and only as a member (D13)
+- [x] Day 17: raw-file deletion after 24 hours, retries, a look through the bucket, and failure tests
 - [ ] Day 18: upload screen. It shows what was converted next to what is held for review, with the reasons
 
 **Financial engine**

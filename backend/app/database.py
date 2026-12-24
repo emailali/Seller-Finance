@@ -82,6 +82,13 @@ class Database:
             yield connection
 
     @contextmanager
+    def cleanup_transaction(self) -> Iterator[Connection]:
+        """For cleanup.py only. It works for nobody, so row-level security shows it no rows at all."""
+        with self._pool.connection() as connection, connection.transaction():
+            set_context(connection, None, None)
+            yield connection
+
+    @contextmanager
     def _transaction(self, user_id: UUID, organization_id: UUID | None) -> Iterator[Connection]:
         if not isinstance(user_id, UUID) or not isinstance(organization_id, UUID | None):
             raise TypeError("user_id and organization_id must be UUIDs")

@@ -8,8 +8,8 @@ For engineers. It describes required behaviour and what exists today. It is not 
 | --- | --- |
 | Uploads exist | In the API, with no screen yet. Synthetic files only until Gate S |
 | A cancelled or refused upload deletes its raw files | Yes, tested. `raw_deleted_at` is set only after the store confirms |
-| Raw files are deleted after 24 hours | **No.** Nothing does it until Day 17 |
-| Raw files are deleted after processing | Tried at once after saving, and `raw_deleted_at` says whether it worked. Nothing tries again until Day 17. **Do not claim it yet** |
+| Raw files are deleted after 24 hours | Yes, tested. The cleanup runs every 5 minutes, so a file can wait a few minutes longer |
+| Raw files are deleted after processing | Yes, tested. At once, and the cleanup tries again if the store did not confirm it |
 | Expenses are stored on a server | Yes. Only a demo build keeps them in the browser |
 | Tenants are isolated | Built and tested, also on staging. Gate S is still open |
 
@@ -28,14 +28,37 @@ Gate S.
 | Backups | Excluded | Included |
 | Purpose | Read once, up to Process | Reports and Rebuild |
 
-## Raw-file lifecycle (required, partly built)
+## Raw-file lifecycle (required, built)
 
-Built on Days 11 to 16: rule 1, rule 2 for `cancelled`, `failed` and `processed`, and rule 4. The store is a private bucket in Supabase Storage. The API refuses to use
+Built on Days 11 to 17: all six rules. The store is a private bucket in Supabase Storage. The API refuses to use
 it when it is public or [keeps versions](https://supabase.com/blog/storage-versioning), because a versioned bucket keeps every
 deleted file. Supabase's database backups
 [do not include stored files](https://supabase.com/docs/guides/platform/backups).
 
-For Day 17: also list the bucket itself, not only the rows, so that a file without a matching row is found.
+### The cleanup (`backend/app/cleanup.py`, migration 15)
+
+It runs in the API, at the start and then every 5 minutes, and does three things:
+
+1. **Ends overdue uploads.** When the oldest file of an open upload reaches its limit, the upload becomes `expired`. One without
+   files ends after 24 hours. An upload that is saving something at that moment is taken in the next run.
+2. **Deletes the files of every upload that has ended**, and marks each one after the store confirmed it. What fails is tried again
+   in the next run, for as long as it takes.
+3. **Looks at the bucket itself once an hour.** A file that no waiting upload knows is deleted after an hour. That covers a
+   file that arrived after its own deletion, and one that a restored database backup has forgotten.
+
+`GET /health/cleanup` answers 503 when a file is more than an hour over its limit, or when no run has finished for an hour. An uptime
+monitor on that address is the alert of rule 6. **To do before Gate S:** set one up.
+
+Known limit: the cleanup lives in the API. While the API is off, nothing is deleted. It catches up when it starts.
+
+| Case | Test in `tests/backend/test_cleanup.py` |
+| --- | --- |
+| Success | `test_a_crash_between_the_end_and_the_deletion[save]`, and `test_importing.py` for the normal way |
+| Parser error | the same test with `[refuse]`, and `test_inspection.py` |
+| Killed worker | `test_a_killed_api_is_cleaned_up_by_the_next_one` ends the real server with SIGKILL |
+| Cancelled batch | the same test with `[cancel]` |
+| Abandoned preview | `test_an_abandoned_preview` |
+| Store down, or one file that cannot be deleted | `test_a_store_that_is_down_is_asked_again`, `test_one_file_that_cannot_be_deleted_does_not_block_the_others` |
 
 1. Store under a random name, encrypted, with no public URL.
 2. Delete when the batch ends for any reason: `processed`, `failed`, `cancelled` or `expired`.

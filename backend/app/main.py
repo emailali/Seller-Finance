@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import (
     auth,
+    cleanup,
     expenses,
     health,
     identification,
@@ -53,7 +54,11 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if database:
             database.open()
+        if app.state.cleanup:
+            app.state.cleanup.start()
         yield
+        if app.state.cleanup:
+            await run_in_threadpool(app.state.cleanup.stop)
         if database:
             await run_in_threadpool(database.close)
         if isinstance(provider, SupabaseIdentityProvider):
@@ -74,6 +79,7 @@ def create_app(
     app.state.identity_provider = provider
     app.state.sign_in_limits = SignInLimits()
     app.state.raw_files = store
+    app.state.cleanup = cleanup.Cleanup(database, store) if database else None
     app.state.upload_slots = uploads.UploadSlots()
     app.state.inspection_places = threading.BoundedSemaphore(uploads.INSPECTIONS_AT_ONCE)
 
@@ -88,6 +94,7 @@ def create_app(
         allow_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
     )
     app.include_router(health.router)
+    app.include_router(cleanup.router)
     for module in (auth, organizations, expenses, marketplace_accounts, uploads, identification, validation, importing):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -50,6 +51,10 @@ class RawFileStore(Protocol):
         """Returns once the file is gone, also when it was never there. Raises RawFilesUnavailable."""
         ...
 
+    def list(self) -> Iterator[tuple[str, datetime]]:
+        """The key of every stored file, and when it was last written. Raises RawFilesUnavailable."""
+        ...
+
 
 def _chunks(file: BinaryIO) -> Iterator[bytes]:
     file.seek(0)
@@ -64,6 +69,14 @@ def _copy(chunks: Iterable[bytes], target: BinaryIO) -> None:
         left -= len(chunk)
         if left <= 0:
             return
+
+
+def _is_ours(key: str) -> bool:
+    """Something that a person put there by hand is reported and left alone."""
+    if _KEY.fullmatch(key):
+        return True
+    logger.warning("The raw-file store holds a file that this app did not make")
+    return False
 
 
 class LocalRawFiles:
@@ -104,6 +117,15 @@ class LocalRawFiles:
         except OSError as error:
             logger.error("A raw file could not be deleted: %s", type(error).__name__)
             raise RawFilesUnavailable from None
+
+    def list(self) -> Iterator[tuple[str, datetime]]:
+        for path in sorted(self._folder.glob("*/*")):
+            key = path.relative_to(self._folder).as_posix()
+            if _is_ours(key):
+                try:
+                    yield key, datetime.fromtimestamp(path.stat().st_mtime, UTC)
+                except FileNotFoundError:
+                    continue
 
 
 class SupabaseRawFiles:
@@ -159,6 +181,21 @@ class SupabaseRawFiles:
         ):
             logger.error("Supabase Storage did not confirm a deletion")
             raise RawFilesUnavailable
+
+    def list(self) -> Iterator[tuple[str, datetime]]:
+        """A bucket that does not exist yet has an empty list."""
+        cursor: dict[str, str] = {}
+        while True:
+            page = _expect_ok(self._send("POST", f"/object/list-v2/{BUCKET}", json={"limit": 1000} | cursor))
+            try:
+                found = [(str(item["name"]), datetime.fromisoformat(item["updated_at"])) for item in page["objects"]]
+                cursor = {"cursor": str(page["nextCursor"])} if page["hasNext"] else {}
+            except (KeyError, TypeError, ValueError):
+                logger.error("Supabase Storage sent a list that cannot be read")
+                raise RawFilesUnavailable from None
+            yield from ((key, changed_at) for key, changed_at in found if _is_ours(key))
+            if not cursor:
+                return
 
     def _require_safe_bucket(self) -> None:
         response = self._send("GET", f"/bucket/{BUCKET}")

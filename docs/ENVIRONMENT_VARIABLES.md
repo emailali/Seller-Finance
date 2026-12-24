@@ -37,7 +37,7 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `ALLOWED_ORIGINS` | Exact frontend origins, separated by commas. `https` only outside development | Yes | No |
 | `SESSION_HOURS` | How long a sign-in lasts, 1 to 168. Default 12 | No | No |
 | `DEV_LOGIN_PASSWORD` | Lets any email sign in with this password. Refused outside development and together with `SUPABASE_URL` | No | **Yes** |
-| `RAW_FILE_MAX_AGE_HOURS` | Limit for the sweeper, 1 to 24. Default 24 | No | No |
+| `RAW_FILE_MAX_AGE_HOURS` | How long an uploaded file may wait, 1 to 24. Default 24. A change is for new files only | No | No |
 | `SUPABASE_URL` | Project address alone, such as `https://abc.supabase.co` | Yes | No |
 | `SUPABASE_SECRET_KEY` | Checks passwords, finds people and reads member emails. Must start with `sb_secret_`. Bypasses RLS | Yes | **Yes** |
 | `CLIENT_IP_HEADER` | Header in which the proxy names the visitor, for the sign-in limits. `X-Forwarded-For` is refused, because visitors can write it themselves | Yes | No |
