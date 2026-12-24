@@ -53,6 +53,28 @@ Rules:
 - Process is idempotent: confirming twice gives one result.
 - Every end state, including `failed`, `cancelled` and `expired`, triggers raw-file cleanup.
 
+## Upload contract (C12)
+
+1. `POST /v1/uploads` starts an upload and returns it. It is a batch in the state `uploaded`.
+2. `POST /v1/uploads/{id}/files?file_type=csv|xlsx`, once per file. The body is the file itself, sent as `application/octet-stream`.
+3. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+
+```
+Upload      id, state, failure_code | null, created_at, files[]
+UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null
+UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
+```
+
+- **File name:** never sent or stored, because it can hold a person's name. The screen can keep it in the browser and match the
+  file by `sha256`.
+- **Retries:** sending the same file to the same upload again answers 200 with the first one, and stores it again if it was cut
+  off. No `Idempotency-Key` is needed.
+- **`raw_deleted_at`:** null means that the raw file may still exist. The screen must not say that a file is gone before it is set.
+- **Limits:** 20 MB a file, 10 files an upload, 10 open uploads and 200 MB of waiting files an organization, 2 files at the same time
+  an organization and 4 in total. A file is cut off after 20 seconds of silence or 5 minutes. After a refusal the API reads up to 30 MB more, so that
+  the browser gets the reason and not a broken connection.
+- **Sizes and counts** are JSON numbers. They are never money.
+
 ## Rebuild and Enrich are separate operations
 
 Approved: the two are kept apart. The definitions below were approved as D5.
@@ -92,7 +114,7 @@ runtime by `frontend/lib/contract.ts`.
 The backend has no overview or advisor routes until Day 23. The frontend treats their 404 as "not available yet" and shows
 no figure in their place.
 
-Nothing exists yet in the frontend for uploads, payouts, fees, products or
+The frontend has the client and checks for uploads, and no screen. Nothing exists yet for payouts, fees, products or
 edit history.
 
 ## Contract contradictions
@@ -112,7 +134,7 @@ Found by comparing `frontend/lib/contract.ts`, `api.ts` and `types.ts` with the 
 | C9 | Net sales are ex-VAT, but expenses do not say whether they include VAT | Settled (D3): `amount` is the amount paid, with an optional `vat_amount` that a person enters | Done |
 | C10 | The contract requires `is_sample`, and `api.ts` can delete samples. A real database must hold no samples | No column. The API returns `false`, so the frontend never offers to delete samples and the backend has no such route | Done |
 | C11 | PUT has no version, so the last of two editors silently wins | Done: an edit sends its `version`. On 409 the typed text stays, and the person can load the saved entry | Done |
-| C12 | Uploads have no types or endpoints | Agree the contract before building the screen | Uploads |
+| C12 | Uploads have no types or endpoints | Done: see "Upload contract". The types, checks and client are in `frontend/lib/`. The screen comes on Day 18 | Done |
 | C13 | `api.ts` expects `GET /v1/expenses` to be a plain list. With totals, it is `{"expenses": [...], "totals": {...}}`, which `contract.ts` rejects | Done: `listExpenses` reads the new shape | Done |
 
 What already matches: two-decimal strings, `ROUND_HALF_UP` (the frontend also rounds half away from zero), soft

@@ -25,12 +25,16 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 9: 22 contract tests run the frontend's own API client and `contract.ts` against the live API on PostgreSQL 17,
   including a genuine 500. They have their own CI job
 - [x] Day 10 code: sign-in through Supabase Auth, member emails (D15), sign-in limits, and organizations created only with an
-  administrator command (D14). Tried locally against the Supabase Auth server built from its source, not yet against a
-  hosted project
+  administrator command (D14). Works on staging
+- [x] Day 11: the upload contract (C12), streaming upload with limits, private storage, and cancelling with a confirmed deletion.
+  Tried locally against Supabase's own storage server
 
 ## Open decisions
 
-None. The next ones to expect are the upload contract (C12) on Day 11.
+None block Day 12. These were chosen on Day 11 and can still change:
+
+- Raw files wait in a private Supabase Storage bucket, which the API makes itself
+- An organization can have 10 open uploads and 200 MB of waiting files
 
 ## Decisions made
 
@@ -84,7 +88,7 @@ All approved by the product owner on 2026-12-23.
   their passwords are made in the Supabase dashboard
 
 **Ingestion**
-- [ ] Day 11: upload contract (C12), streaming upload, limits
+- [x] Day 11: upload contract (C12), streaming upload, limits
 - [ ] Day 12: Inspect in a sandboxed process, hostile-file tests
 - [ ] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
 - [ ] Day 14: Identify and Map for Noon

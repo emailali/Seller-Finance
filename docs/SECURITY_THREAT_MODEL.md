@@ -77,7 +77,9 @@ not support prepared statements there.
 | Buyer PII in logs | No cell values or request bodies in logs. An unexpected error is logged without its message, which can quote a row |
 | Password guessing | Limits per email and address, per address, and per email (`backend/README.md`), plus those of Supabase. Kept in memory, so the API must run as one process until they move to a shared store |
 | Locking someone out on purpose | 50 wrong attempts from many addresses block one email for up to 15 minutes. Accepted, because no limit at all is worse |
-| Overload by uploads and exports | Rate limits. **Not built yet** |
+| Overload by uploads | Limits on size, number, time and files at once, listed in `SYSTEM_ARCHITECTURE.md` |
+| Overload by exports | Rate limits. **Not built yet** |
+| The raw-file bucket is made public by mistake | Checked before every file. The API then stores nothing |
 | Someone creates their own organization | No API address does it. `backend/app/admin.py` needs access to the server |
 | Checking who has an account | Sign-in never tells. An owner can learn it when adding a member, and owners are known customers |
 | Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` ends all of the user's sessions |
@@ -94,7 +96,7 @@ The frontend sends cookies with every request, so every POST, PUT and DELETE nee
    for stateless apps and advises against the unsigned version.
 3. `Origin` must match an exact allowlist. A missing or `null` origin is always refused. This covers sign-in too, which has
    no session and so no token.
-4. JSON content type only. CORS lists exact origins and never `*` with credentials.
+4. JSON content type only. The one address that takes files needs `application/octet-stream`, which a form cannot send either. CORS lists exact origins and never `*` with credentials.
 5. GET never changes anything.
 
 Built in `backend/app/request_guard.py` (3 and 4) and `backend/app/sessions.py` (1 and 2). The token is an HMAC of the session
@@ -105,6 +107,8 @@ token under `CSRF_SECRET`, so it is signed and works for one session only. The f
 
 `.xlsx` files are ZIP archives, so these limits cover them too. The file size was approved by name (D7).
 The other numbers are defaults to confirm with real sample files.
+
+File size, files per batch and a first look at the type are built (Day 11). The rest belongs to Inspect (Day 12).
 
 | Limit | Value |
 | --- | --- |

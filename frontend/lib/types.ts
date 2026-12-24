@@ -114,3 +114,39 @@ export interface Me {
   active_organization_id: string | null;
   csrf_token: string;
 }
+
+export const UPLOAD_FILE_TYPES = ["csv", "xlsx"] as const;
+export type UploadFileType = (typeof UPLOAD_FILE_TYPES)[number];
+
+/** An upload only moves forward. The last four are final. */
+export const UPLOAD_STATES = [
+  "uploaded", "inspected", "identified", "mapped", "validated", "previewed", "confirmed", "processing",
+  "processed", "failed", "cancelled", "expired",
+] as const;
+export type UploadState = (typeof UPLOAD_STATES)[number];
+
+/** The server never learns the file's name, because it can hold a person's name. */
+export interface UploadFile {
+  id: string;
+  file_type: UploadFileType;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+  raw_expires_at: string;
+  /** When the file store confirmed the deletion. Null means that the raw file may still exist. */
+  raw_deleted_at: string | null;
+}
+
+export interface Upload {
+  id: string;
+  /** Takes files only while it is "uploaded". */
+  state: UploadState;
+  failure_code: string | null;
+  created_at: string;
+  files: UploadFile[];
+}
+
+export interface UploadList {
+  uploads: Upload[];
+  limits: { max_file_bytes: number; max_files: number; file_types: UploadFileType[] };
+}

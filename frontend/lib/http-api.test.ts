@@ -142,3 +142,27 @@ test("signing out reports a failure, because the session is still open", async (
   answer(401, { detail: "Please sign in." });
   await client.signOut();
 });
+
+test("a file is sent as it is, with the CSRF token", async () => {
+  const client = await signedIn();
+  const file = new Blob(["a,b"], { type: "text/csv" });
+  answer(201, {
+    id: "f", file_type: "csv", size_bytes: 3, sha256: "a".repeat(64), created_at: "", raw_expires_at: "",
+    raw_deleted_at: null,
+  });
+  await client.addUploadFile("u 1", file, "csv");
+  const [url, options] = fetchMock.mock.calls.at(-1)!;
+  assert.equal(url, "https://api.test/v1/uploads/u%201/files?file_type=csv");
+  assert.equal(options?.body, file);
+  assert.deepEqual(options?.headers, { "Content-Type": "application/octet-stream", "X-CSRF-Token": "token-1" });
+});
+
+test("a file that the person stopped is not reported as a server problem", async () => {
+  const client = await signedIn();
+  const stop = new AbortController();
+  fetchMock.mockImplementationOnce(async () => {
+    stop.abort();
+    throw stop.signal.reason;
+  });
+  await assert.rejects(client.addUploadFile("u", new Blob(["a"]), "csv", stop.signal), { name: "AbortError" });
+});

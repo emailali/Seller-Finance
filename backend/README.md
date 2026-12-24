@@ -1,7 +1,7 @@
 # Backend
 
-FastAPI service for Python 3.12 or later. It has sign-in, organizations, members and expenses. There are no
-reports yet.
+FastAPI service for Python 3.12 or later. It has sign-in, organizations, members, expenses and file uploads.
+Uploaded files are not read yet, and there are no reports.
 
 | File | Holds |
 | --- | --- |
@@ -11,12 +11,13 @@ reports yet.
 | `app/money.py` | `Money`, `MoneyInput` and `money_context` |
 | `app/errors.py` | `AppError` and the `{"detail": "..."}` error format |
 | `app/health.py` | `/health` and `/ready` |
-| `app/request_guard.py` | `Origin` and JSON checks on every change |
+| `app/request_guard.py` | `Origin` and content-type checks on every change |
 | `app/sessions.py` | Sessions, CSRF token, and the `CurrentSession`, `CurrentMember` and `CurrentOwner` guards |
 | `app/identity.py` | Supabase Auth: passwords, finding a person, member emails. Also a stand-in for local work |
 | `app/sign_in_limits.py` | Limits on password guessing |
 | `app/admin.py` | The command that creates an organization |
-| `app/auth.py`, `app/organizations.py`, `app/expenses.py` | Endpoints |
+| `app/auth.py`, `app/organizations.py`, `app/expenses.py`, `app/uploads.py` | Endpoints |
+| `app/raw_files.py` | Where uploaded files wait: a private Supabase bucket, or a local folder |
 | `app/requests.py` | What every request body has in common |
 | `app/audit.py` | Writes to `audit_events` |
 
@@ -79,8 +80,14 @@ the question. If the owner has no other organization, it opens at their next sig
 | `DELETE /v1/expenses/{id}` | Owner, accountant | Hides an entry and keeps it with its history. Answers 204 |
 | `POST /v1/expenses/{id}/restore` | Owner, accountant | Brings a deleted entry back as it was |
 | `POST /v1/expenses/{id}/reverse` | Owner, accountant | Adds an entry that cancels this one. Needs an `Idempotency-Key` header. Takes an optional `date` |
+| `GET /v1/uploads` | Member | `uploads`, open ones first and at most 50, and `limits` |
+| `GET /v1/uploads/{id}` | Member | One upload with its files |
+| `POST /v1/uploads` | Owner, accountant | Starts an upload |
+| `POST /v1/uploads/{id}/files?file_type=csv` | Owner, accountant | Adds one file, `csv` or `xlsx`. The body is the file itself |
+| `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 
-Every change needs three things: an allowed `Origin`, JSON if there is a body, and the `X-CSRF-Token` header. Sign-in needs
+Every change needs three things: an allowed `Origin`, JSON if there is a body (or a file, at the one address that takes files),
+and the `X-CSRF-Token` header. Sign-in needs
 the first two. A person with one organization goes straight to it, and with several has to choose.
 
 ### Expenses
@@ -100,15 +107,31 @@ the first two. A person with one organization goes straight to it, and with seve
 - **Lock order:** to lock a reversal and its original, lock the reversal first, as the database triggers do. The other
   order can deadlock.
 
+### Uploads
+
+The full contract is in `docs/SYSTEM_ARCHITECTURE.md`.
+
+- **Store:** with `SUPABASE_URL` set, files go to the private bucket `raw-uploads`, which the API makes on first use. Before each file
+  it checks that the bucket is private and keeps no versions, and refuses the file otherwise. Without Supabase, files go to a
+  folder for temporary files on this computer.
+- **Order:** a file has a row before it is stored. A row gets `raw_deleted_at` only after the store confirms the deletion. A file is
+  stored only while its upload is locked and open, so cancelling never leaves one behind.
+- **While it arrives,** the file is in a temporary file without a name, which disappears with the process.
+- **One process only:** the limit on files at the same time is in memory, like the sign-in limits.
+- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, only cancelling deletes it.
+
 | Status | Meaning |
 | --- | --- |
 | 401 | Not signed in, or the session ended |
 | 403 | Wrong origin, old CSRF token, or the role does not allow it |
 | 404 | Not found, deleted, or in another organization |
 | 409 | No organization chosen yet, or the change conflicts with the current state |
-| 415 | Not JSON |
-| 429 | Too many sign-in attempts |
-| 503 | Supabase Auth or the database did not answer |
+| 408 | A file arrived too slowly |
+| 413 | A file over 20 MB |
+| 415 | Not JSON, or not a plain file at the address for files |
+| 422 | A value or a file that is not valid |
+| 429 | Too many sign-in attempts, or files at the same time |
+| 503 | Supabase Auth, the file store or the database did not answer |
 
 ## Rules for new endpoints
 
@@ -121,4 +144,5 @@ the first two. A person with one organization goes straight to it, and with seve
   request.
 - **Expected problems:** raise `AppError("A sentence for the person.", status)`. Anything else becomes a 500 with a
   reference number, and the log gets the location and type of the error but not its message, which may hold private data.
-- Write endpoints that use the database with `def`, not `async def`, because the pool is synchronous.
+- Write endpoints that use the database with `def`, not `async def`, because the pool is synchronous. `add_file` is the exception,
+  because it reads the body as it arrives. It uses the database in a worker thread.

@@ -3,7 +3,7 @@
 `db/` tests the database as `app_backend`, the only role the API will use. It covers tenant isolation on all 20 tables,
 foreign keys, rights, sessions, members and roles, expense rules, races between two transactions, and upload rules.
 
-`backend/` tests the API: sign-in, sessions, CSRF, members, roles, expenses, settings, money, errors, health checks and the tenant
+`backend/` tests the API: sign-in, sessions, CSRF, members, roles, expenses, uploads, settings, money, errors, health checks and the tenant
 transaction helpers. Tests that need a
 database are skipped when `TEST_DATABASE_URL` is not set.
 

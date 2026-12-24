@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview } from "./contract.ts";
+import {
+  checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview, checkUpload, checkUploadList,
+} from "./contract.ts";
 
 const metric = (amount: unknown, status = "matched") => ({ amount, status, status_note: "" });
 const overview = (net: unknown) => ({
@@ -64,4 +66,27 @@ test("a session needs known roles and a CSRF token", () => {
   assert.ok(checkMe(me));
   assert.throws(() => checkMe({ ...me, csrf_token: undefined }), /csrf_token/);
   assert.throws(() => checkMe({ ...me, organizations: [{ id: "o", name: "Shop", role: "admin" }] }), /role/);
+});
+
+test("an upload needs a known state, whole sizes and an answer about its raw files", () => {
+  const file = {
+    id: "f", file_type: "csv", size_bytes: 27, sha256: "a".repeat(64), created_at: "", raw_expires_at: "",
+    raw_deleted_at: null,
+  };
+  const upload = (changes: object) => ({
+    id: "u", state: "uploaded", failure_code: null, created_at: "", files: [{ ...file, ...changes }],
+  });
+  assert.ok(checkUpload(upload({})));
+  const wrong: [object, RegExp][] = [
+    [{ raw_deleted_at: undefined }, /raw_deleted_at/], [{ raw_deleted_at: true }, /raw_deleted_at/],
+    [{ size_bytes: "27" }, /size_bytes/], [{ size_bytes: 0 }, /size_bytes/], [{ sha256: "abc" }, /sha256/],
+    [{ file_type: "pdf" }, /file_type/],
+  ];
+  for (const [changes, field] of wrong) assert.throws(() => checkUpload(upload(changes)), field);
+  assert.throws(() => checkUpload({ ...upload({}), state: "done" }), /state/);
+
+  const limits = { max_file_bytes: 1, max_files: 1, file_types: ["csv"] };
+  assert.ok(checkUploadList({ uploads: [upload({})], limits }));
+  assert.throws(() => checkUploadList({ uploads: [], limits: { ...limits, max_file_bytes: null } }), /max_file_bytes/);
+  assert.throws(() => checkUploadList({ uploads: [] }), /limits/);
 });

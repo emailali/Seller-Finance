@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { beforeAll, test } from "vitest";
+import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
+import { UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
+import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
+
+const UPLOAD = ["created_at", "failure_code", "files", "id", "state"];
+const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "sha256", "size_bytes"];
+const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
+const UNKNOWN = "00000000-0000-4000-8000-000000000000";
+const csv = (text = "order_ref,amount\nA-1,10.00\n") => new Blob([text], { type: "text/csv" });
+
+/** Checks the body on the wire, because the client hands over what it parsed. */
+function checkWire(value: unknown): Upload {
+  const upload = checkUpload(value);
+  assert.deepEqual(Object.keys(upload).sort(), UPLOAD);
+  assert.match(upload.created_at, TIME);
+  for (const file of upload.files) {
+    assert.deepEqual(Object.keys(file).sort(), FILE);
+    for (const time of [file.created_at, file.raw_expires_at, file.raw_deleted_at ?? file.created_at])
+      assert.match(time, TIME);
+  }
+  return upload;
+}
+
+let owner: Browser;
+beforeAll(async () => {
+  owner = await newOwner();
+});
+
+test("start, add files, read back and cancel", async () => {
+  const started = await owner.run((api) => api.startUpload());
+  assert.equal(owner.last.status, 201);
+  assert.deepEqual(checkWire(owner.last.json).files, []);
+  assert.equal(started.state, "uploaded");
+
+  const file = await owner.run((api) => api.addUploadFile(started.id, csv(), "csv"));
+  assert.equal(owner.last.status, 201);
+  assert.equal(file.sha256, createHash("sha256").update(await csv().text()).digest("hex"));
+  assert.deepEqual([file.size_bytes, file.raw_deleted_at], [csv().size, null]);
+  assert.equal(Date.parse(file.raw_expires_at) - Date.parse(file.created_at), 24 * 60 * 60 * 1000);
+
+  const again = await owner.run((api) => api.addUploadFile(started.id, csv(), "csv"));
+  assert.deepEqual([owner.last.status, checkUploadFile(again)], [200, file]);
+
+  assert.deepEqual((await owner.run((api) => api.getUpload(started.id))).files, [file]);
+  checkWire(owner.last.json);
+  await owner.run((api) => api.listUploads());
+  const { uploads, limits } = checkUploadList(owner.last.json);
+  assert.deepEqual(checkWire(uploads[0]).files, [file]);
+  assert.deepEqual(limits, { max_file_bytes: 20971520, max_files: 10, file_types: [...UPLOAD_FILE_TYPES] });
+
+  const cancelled = await owner.run((api) => api.cancelUpload(started.id));
+  checkWire(owner.last.json);
+  assert.equal(cancelled.state, "cancelled");
+  assert.ok(cancelled.files[0].raw_deleted_at);
+  await owner.refused(409, /no longer takes files/, (api) => api.addUploadFile(started.id, csv(), "csv"));
+});
+
+test("files that are refused", async () => {
+  const { id } = await owner.run((api) => api.startUpload());
+  await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, csv(), "xlsx"));
+  await owner.refused(422, /empty/, (api) => api.addUploadFile(id, new Blob([]), "csv"));
+  await owner.refused(422, /^File type must be one of/, (api) => api.addUploadFile(id, csv(), "xls" as "csv"));
+  await owner.refused(404, /not found/, (api) => api.addUploadFile(UNKNOWN, csv(), "csv"));
+  const wrong = await owner.raw("POST", `/v1/uploads/${id}/files?file_type=csv`, { a: 1 });
+  checkError(wrong, 415, /octet-stream/);
+  assert.deepEqual((await owner.run((api) => api.getUpload(id))).files, []);
+});
+
+test("20 MB arrives whole over real HTTP, and one byte more is refused", async () => {
+  const { id } = await owner.run((api) => api.startUpload());
+  const biggest = new Blob([new Uint8Array(20 * 1024 * 1024).fill(97)]);
+  const file = await owner.run((api) => api.addUploadFile(id, biggest, "csv"));
+  assert.equal(file.size_bytes, biggest.size);
+  assert.equal(file.sha256, createHash("sha256").update(new Uint8Array(await biggest.arrayBuffer())).digest("hex"));
+  // Several sizes, because a server that answers too early breaks the connection before the reason is read.
+  for (const extra of [1, 1024, 5 * 1024 * 1024]) {
+    const tooLarge = new Blob([biggest, new Uint8Array(extra).fill(97)]);
+    await owner.refused(413, /larger than 20 MB/, (api) => api.addUploadFile(id, tooLarge, "csv"));
+  }
+  await owner.refused(404, /not found/, (api) => api.addUploadFile(UNKNOWN, biggest, "csv"));
+  await owner.run((api) => api.cancelUpload(id));
+});
+
+test("a file that the person stops leaves nothing", async () => {
+  const { id } = await owner.run((api) => api.startUpload());
+  const stop = new AbortController();
+  // A real connection that breaks halfway.
+  const body = new ReadableStream({
+    async pull(controller) {
+      controller.enqueue(new Uint8Array(1024).fill(97));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+  });
+  setTimeout(() => stop.abort(), 200);
+  await assert.rejects(owner.send(`${API_URL}/v1/uploads/${id}/files?file_type=csv`, {
+    method: "POST", body, signal: stop.signal, duplex: "half",
+    headers: { "Content-Type": "application/octet-stream", "X-CSRF-Token": (await owner.run((api) => api.me()))!.csrf_token },
+  } as RequestInit), /abort/i);
+  assert.deepEqual((await owner.run((api) => api.getUpload(id))).files, []);
+  await owner.run((api) => api.addUploadFile(id, csv(), "csv"));
+  await owner.run((api) => api.cancelUpload(id));
+});
+
+test("a viewer reads, and another organization sees nothing", async () => {
+  const { id } = await owner.run((api) => api.startUpload());
+  const viewer = await join(owner, "viewer");
+  assert.equal((await viewer.run((api) => api.getUpload(id))).id, id);
+  await viewer.refused(403, /view this but not change/, (api) => api.startUpload());
+  await viewer.refused(403, /view this but not change/, (api) => api.addUploadFile(id, csv(), "csv"));
+  const stranger = await newOwner("Other Trading");
+  for (const call of [
+    (api: Browser["api"]) => api.getUpload(id),
+    (api: Browser["api"]) => api.addUploadFile(id, csv(), "csv"),
+    (api: Browser["api"]) => api.cancelUpload(id),
+  ]) await stranger.refused(404, /not found/, call);
+  assert.deepEqual((await stranger.run((api) => api.listUploads())).uploads, []);
+});
+
+test("both sides know the same states and file types", async () => {
+  const { schemas } = (await (await fetch(`${API_URL}/openapi.json`)).json()).components;
+  assert.deepEqual(schemas.Upload.properties.state.enum, [...UPLOAD_STATES]);
+  assert.deepEqual(schemas.UploadFile.properties.file_type.enum, [...UPLOAD_FILE_TYPES]);
+});
+
+test("a browser may send a file, and only from the app", async () => {
+  const ask = (origin: string) => fetch(`${API_URL}/v1/uploads/${UNKNOWN}/files`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: origin, "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type,x-csrf-token",
+    },
+  });
+  assert.equal((await ask(ORIGIN)).headers.get("access-control-allow-origin"), ORIGIN);
+  assert.equal((await ask("https://evil.example")).headers.get("access-control-allow-origin"), null);
+});

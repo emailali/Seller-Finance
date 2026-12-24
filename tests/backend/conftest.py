@@ -9,6 +9,7 @@ from app.admin import create_organization
 from app.database import Database
 from app.identity import Identity, IdentityUnavailable
 from app.main import create_app
+from app.raw_files import LocalRawFiles
 from app.settings import Settings, load_settings
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -115,7 +116,13 @@ def provider() -> FakeIdentityProvider:
 
 
 @pytest.fixture
-def api(environment, database_url, provider):
+def raw_folder(tmp_path):
+    """Where uploaded files are kept during one test."""
+    return tmp_path / "raw"
+
+
+@pytest.fixture
+def api(environment, database_url, provider, raw_folder):
     environment(
         APP_ENV="development",
         DATABASE_URL=database_url,
@@ -123,7 +130,7 @@ def api(environment, database_url, provider):
         CSRF_SECRET="csrf-secret-for-tests-only-0123456789abc",
         ALLOWED_ORIGINS=ORIGIN,
     )
-    app = create_app(load_settings(env_file=None), provider)
+    app = create_app(load_settings(env_file=None), provider, LocalRawFiles(raw_folder))
     app.state.database.open()
     yield app
     app.state.database.close()

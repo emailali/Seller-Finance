@@ -1,8 +1,11 @@
-import { checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview } from "./contract";
+import {
+  checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
+} from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Marketplace, Me, OverviewResponse,
+  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Marketplace, Me, OverviewResponse, Upload, UploadFile,
+  UploadFileType, UploadList,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -47,6 +50,18 @@ export interface SessionApi {
   onSessionEnded(listener: () => void): () => void;
 }
 
+/** Statement files. There is no sample version, because sample data has no server to send a file to. */
+export interface UploadsApi {
+  /** Open uploads first, and the limits to check a file against before sending it. */
+  listUploads(): Promise<UploadList>;
+  getUpload(id: string): Promise<Upload>;
+  startUpload(): Promise<Upload>;
+  /** Sending the same file again is safe. `signal` stops a file halfway, and the server then keeps nothing of it. */
+  addUploadFile(id: string, file: Blob, type: UploadFileType, signal?: AbortSignal): Promise<UploadFile>;
+  /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
+  cancelUpload(id: string): Promise<Upload>;
+}
+
 /** `status` is 0 when no answer arrived, so the server may or may not have done the work. */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -58,27 +73,32 @@ export class ApiError extends Error {
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
+  /** Sent as it is, instead of a JSON body. */
+  file?: Blob;
+  signal?: AbortSignal;
   key?: string;
 }
 
-export function createHttpApi(baseUrl: string): FinanceApi & SessionApi {
+export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi {
   // Kept in memory only. After a page load, `me` asks for it again.
   let csrfToken: string | null = null;
   const listeners = new Set<() => void>();
 
   async function request<T>(
-    path: string, check: (value: unknown) => T, { method = "GET", body, key }: RequestOptions = {},
+    path: string, check: (value: unknown) => T, { method = "GET", body, file, signal, key }: RequestOptions = {},
   ): Promise<T> {
     const sentToken = csrfToken;
     const headers: Record<string, string> = {};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (file) headers["Content-Type"] = "application/octet-stream";
+    else if (body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET" && sentToken) headers["X-CSRF-Token"] = sentToken;
     if (key) headers["Idempotency-Key"] = key;
 
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`, {
-      method, headers, credentials: "include",
-      body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers, credentials: "include", signal,
+      body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
     }).catch(() => {
+      signal?.throwIfAborted();
       throw new ApiError("The server did not answer. Check your connection and try again.", 0);
     });
     if (!response.ok) {
@@ -95,6 +115,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi {
   }
   const nothing = () => undefined;
   const expense = (id: string) => `/v1/expenses/${encodeURIComponent(id)}`;
+  const upload = (id: string) => `/v1/uploads/${encodeURIComponent(id)}`;
   const orNullOn = (status: number) => (cause: unknown) => {
     if (cause instanceof ApiError && cause.status === status) return null;
     throw cause;
@@ -124,6 +145,13 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi {
       request(`${expense(id)}/reverse`, checkExpense, { method: "POST", body: { date }, key }),
     // The server holds no sample entries, so there is nothing to ask it for.
     deleteSampleExpenses: async () => {},
+
+    listUploads: () => request("/v1/uploads", checkUploadList),
+    getUpload: (id) => request(upload(id), checkUpload),
+    startUpload: () => request("/v1/uploads", checkUpload, { method: "POST" }),
+    addUploadFile: (id, file, type, signal) =>
+      request(`${upload(id)}/files?file_type=${type}`, checkUploadFile, { method: "POST", file, signal }),
+    cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
@@ -162,3 +190,6 @@ export const api: FinanceApi = httpApi ?? mockApi;
 
 /** Null on sample data, which has no sign-in. */
 export const sessionApi: SessionApi | null = httpApi;
+
+/** Null on sample data. */
+export const uploadsApi: UploadsApi | null = httpApi;

@@ -7,10 +7,11 @@ from fastapi import Depends, FastAPI, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import auth, expenses, health, organizations
+from app import auth, expenses, health, organizations, uploads
 from app.database import Database
 from app.errors import ErrorBody, install_error_handlers
 from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
+from app.raw_files import RawFileStore, SupabaseRawFiles, build_raw_file_store
 from app.request_guard import RequestGuardMiddleware
 from app.sessions import CSRF_HEADER, Sessions
 from app.settings import Settings, load_settings
@@ -27,10 +28,15 @@ def _never_cached(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
-def create_app(settings: Settings | None = None, identity_provider: IdentityProvider | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    identity_provider: IdentityProvider | None = None,
+    raw_files: RawFileStore | None = None,
+) -> FastAPI:
     settings = settings or load_settings()
     database = Database(settings.database_url) if settings.database_url else None
     provider = identity_provider or build_identity_provider(settings)
+    store = raw_files or build_raw_file_store(settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -41,6 +47,8 @@ def create_app(settings: Settings | None = None, identity_provider: IdentityProv
             await run_in_threadpool(database.close)
         if isinstance(provider, SupabaseIdentityProvider):
             await run_in_threadpool(provider.close)
+        if isinstance(store, SupabaseRawFiles):
+            await run_in_threadpool(store.close)
 
     app = FastAPI(
         title="Seller finance API",
@@ -54,6 +62,8 @@ def create_app(settings: Settings | None = None, identity_provider: IdentityProv
     app.state.sessions = _build_sessions(settings, database)
     app.state.identity_provider = provider
     app.state.sign_in_limits = SignInLimits()
+    app.state.raw_files = store
+    app.state.upload_slots = uploads.UploadSlots()
 
     app.add_middleware(RequestGuardMiddleware, allowed_origins=settings.allowed_origins)
     install_error_handlers(app)
@@ -66,6 +76,6 @@ def create_app(settings: Settings | None = None, identity_provider: IdentityProv
         allow_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
     )
     app.include_router(health.router)
-    for module in (auth, organizations, expenses):
+    for module in (auth, organizations, expenses, uploads):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

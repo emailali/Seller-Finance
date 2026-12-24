@@ -224,12 +224,14 @@ const NOT_IN_THE_FRONTEND = [
 test("no endpoint was added without a decision about its contract test", async () => {
   const { paths } = await (await fetch(`${API_URL}/openapi.json`)).json();
   const described = Object.entries(paths as Record<string, object>).flatMap(([path, methods]) =>
-    Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{\w+\}/, "{id}")}`));
+    Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{\w+\}/g, "{id}")}`));
   const known = [
     ...NOT_IN_THE_FRONTEND,
     "POST /v1/auth/login", "GET /v1/auth/me", "POST /v1/auth/logout", "PUT /v1/auth/organization",
     "GET /v1/expenses", "POST /v1/expenses", "PUT /v1/expenses/{id}", "DELETE /v1/expenses/{id}",
     "POST /v1/expenses/{id}/restore", "POST /v1/expenses/{id}/reverse",
+    "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
+    "POST /v1/uploads/{id}/cancel",
   ];
   assert.deepEqual(described.sort(), known.sort());
 });

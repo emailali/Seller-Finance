@@ -1,7 +1,7 @@
 import { toFils } from "./money.ts";
 import {
-  EXPENSE_CATEGORIES, type AdvisorFlag, type DataStatus, type Expense, type ExpenseList, type Me,
-  type OverviewResponse,
+  EXPENSE_CATEGORIES, UPLOAD_FILE_TYPES, UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
+  type ExpenseList, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
 } from "./types.ts";
 
 /**
@@ -43,6 +43,10 @@ function oneOf(value: unknown, allowed: readonly string[], field: string) {
 }
 function day(value: unknown, field: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(field);
+}
+/** A count or a size. Never an amount of money. */
+function count(value: unknown, field: string) {
+  if (!Number.isSafeInteger(value) || (value as number) < 1) fail(field);
 }
 /** A decimal string with at most two significant decimals. Never a JSON number. */
 function amount(value: unknown, field: string) {
@@ -105,7 +109,7 @@ export function checkExpense(value: unknown): Expense {
   oneOf(entry.treatment, TREATMENTS, "expense.treatment");
   flag(entry.is_sample, "expense.is_sample");
   flag(entry.is_scheduled, "expense.is_scheduled");
-  if (!Number.isSafeInteger(entry.version) || (entry.version as number) < 1) fail("expense.version");
+  count(entry.version, "expense.version");
   if (entry.reversal_of !== null) text(entry.reversal_of, "expense.reversal_of");
   return value as Expense;
 }
@@ -132,4 +136,33 @@ export function checkMe(value: unknown): Me {
   if (body.active_organization_id !== null) text(body.active_organization_id, "active_organization_id");
   text(body.csrf_token, "csrf_token");
   return value as Me;
+}
+
+export function checkUploadFile(value: unknown): UploadFile {
+  const file = object(value, "file");
+  for (const key of ["id", "created_at", "raw_expires_at"]) text(file[key], `file.${key}`);
+  oneOf(file.file_type, UPLOAD_FILE_TYPES, "file.file_type");
+  count(file.size_bytes, "file.size_bytes");
+  if (typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256)) fail("file.sha256");
+  // A missing value must not read as "not deleted yet" or as "deleted".
+  if (file.raw_deleted_at !== null) text(file.raw_deleted_at, "file.raw_deleted_at");
+  return value as UploadFile;
+}
+
+export function checkUpload(value: unknown): Upload {
+  const upload = object(value, "upload");
+  for (const key of ["id", "created_at"]) text(upload[key], `upload.${key}`);
+  oneOf(upload.state, UPLOAD_STATES, "upload.state");
+  if (upload.failure_code !== null) text(upload.failure_code, "upload.failure_code");
+  list(upload.files, "upload.files").forEach(checkUploadFile);
+  return value as Upload;
+}
+
+export function checkUploadList(value: unknown): UploadList {
+  const body = object(value, "upload list");
+  list(body.uploads, "uploads").forEach(checkUpload);
+  const limits = object(body.limits, "limits");
+  for (const key of ["max_file_bytes", "max_files"]) count(limits[key], `limits.${key}`);
+  for (const type of list(limits.file_types, "limits.file_types")) oneOf(type, UPLOAD_FILE_TYPES, "limits.file_types");
+  return value as UploadList;
 }

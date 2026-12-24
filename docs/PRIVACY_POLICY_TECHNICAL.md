@@ -6,10 +6,12 @@ For engineers. It describes required behaviour and what exists today. It is not 
 
 | Statement | State |
 | --- | --- |
-| Uploads exist | No |
+| Uploads exist | In the API, with no screen yet. Synthetic files only until Gate S |
+| A cancelled upload deletes its raw files | Yes, tested. `raw_deleted_at` is set only after the store confirms |
+| Raw files are deleted after 24 hours | **No.** Nothing does it until Day 17 |
 | Raw files are deleted after processing | **Not enforced. Do not claim it** |
-| Expenses are stored on a server | No. The demo keeps them in the browser |
-| Tenants are isolated | Not built, not tested |
+| Expenses are stored on a server | Yes. Only a demo build keeps them in the browser |
+| Tenants are isolated | Built and tested, also on staging. Gate S is still open |
 
 **Hard rule (approved).** No screen, document or message may say raw files are removed until the backend enforces it
 and the tests below pass. Until then, use planned wording.
@@ -26,7 +28,14 @@ Gate S.
 | Backups | Excluded | Included |
 | Purpose | Read once, up to Process | Reports and Rebuild |
 
-## Raw-file lifecycle (required, not built)
+## Raw-file lifecycle (required, partly built)
+
+Built on Day 11: rule 1, rule 2 for `cancelled`, and rule 4. The store is a private bucket in Supabase Storage. The API refuses to use
+it when it is public or [keeps versions](https://supabase.com/blog/storage-versioning), because a versioned bucket keeps every
+deleted file. Supabase's database backups
+[do not include stored files](https://supabase.com/docs/guides/platform/backups).
+
+For Day 17: also list the bucket itself, not only the rows, so that a file without a matching row is found.
 
 1. Store under a random name, encrypted, with no public URL.
 2. Delete when the batch ends for any reason: `processed`, `failed`, `cancelled` or `expired`.

@@ -1,10 +1,11 @@
-"""Checks a deployed API with invented data: sign-in, two separate organizations, roles, expenses and sign-out.
+"""Checks a deployed API with invented data: sign-in, two separate organizations, roles, expenses, uploads and sign-out.
 
 It needs only Python, and three users who all have the password in CHECK_PASSWORD. The first two each own exactly one
 organization. The third belongs to none, and joins the first organization during the check. See docs/STAGING_SETUP.md.
 It deletes what it creates. Deleted entries stay in the history, as they do for everyone. Never use it on production.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -20,6 +21,7 @@ PASSWORD = os.environ.get("CHECK_PASSWORD", "")
 OWNER_A, OWNER_B, VIEWER = (f"{name}@{DOMAIN}" for name in ("check-owner-a", "check-owner-b", "check-viewer"))
 
 EXPENSES = "/v1/expenses"
+UPLOADS = "/v1/uploads"
 ENTRY = {
     "amount": "105.00",
     "vat_amount": "5.00",
@@ -56,9 +58,9 @@ class Person:
             "X-CSRF-Token": self.csrf,
         }
         if body is not None:
-            sent["Content-Type"] = "application/json"
+            sent["Content-Type"] = "application/octet-stream" if isinstance(body, bytes) else "application/json"
         sent |= {name.replace("_", "-"): value for name, value in headers.items()}
-        data = None if body is None else json.dumps(body).encode()
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
         request = urllib.request.Request(API + path, data, {k: v for k, v in sent.items() if v}, method=method)
         try:
             response = urllib.request.urlopen(request, timeout=30)
@@ -117,6 +119,7 @@ def run() -> None:
         expenses(a, entry, key, before, total_before)
         separation(a, b, organization_a, path)
         viewer(a, path)
+        uploads(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -195,6 +198,38 @@ def viewer(a: Person, path: str) -> None:
         check("the viewer is removed", status == 204, status)
     status, _ = person.call("GET", EXPENSES)
     check("a removed member is out at once", status == 401, status)
+
+
+def uploads(a: Person, b: Person) -> None:
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("an upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    content = b"order_ref,amount\nINVENTED-1,10.00\n"
+    try:
+        status, file = a.call("POST", f"{path}/files?file_type=csv", content)
+        check("a file is stored", status == 201, (status, file))
+        if status == 201:
+            check("it arrived unchanged", file["sha256"] == hashlib.sha256(content).hexdigest(), file)
+            check(
+                "sending it again adds nothing", a.call("POST", f"{path}/files?file_type=csv", content) == (200, file)
+            )
+        status, _ = a.call("POST", f"{path}/files?file_type=xlsx", content)
+        check("a file of another type is refused", status == 422, status)
+        status, _ = a.call("POST", f"{path}/files?file_type=csv", b"a" * (20 * 1024 * 1024 + 1))
+        check("a file over 20 MB is refused", status == 413, status)
+        missing = b.call("GET", f"{UPLOADS}/{uuid.uuid4()}")
+        check("B cannot see the upload", missing[0] == 404 and b.call("GET", path) == missing)
+        status, _ = b.call("POST", f"{path}/files?file_type=csv", content)
+        check("B cannot add a file to it", status == 404, status)
+        status, _ = b.call("POST", f"{path}/cancel")
+        check("B cannot cancel it", status == 404, status)
+    finally:
+        status, ended = a.call("POST", f"{path}/cancel")
+        check("the upload is cancelled", status == 200 and ended["state"] == "cancelled", (status, ended))
+        gone = status == 200 and bool(ended["files"]) and all(item["raw_deleted_at"] for item in ended["files"])
+        check("the store confirms that the file is deleted", gone, ended)
 
 
 def signing_out(a: Person, b: Person) -> None:

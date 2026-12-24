@@ -258,9 +258,11 @@ def test_every_endpoint_needs_a_session(api):
     client = TestClient(api, base_url="https://testserver", headers={"Origin": ORIGIN})
     checked = 0
     for path, methods in description["paths"].items():
-        for method in methods:
+        for method, details in methods.items():
             if (method.upper(), path) not in public:
-                response = client.request(method, re.sub(r"{\w+}", str(uuid.uuid4()), path))
+                takes_a_file = "application/octet-stream" in details.get("requestBody", {}).get("content", {})
+                headers = {"Content-Type": "application/octet-stream"} if takes_a_file else {}
+                response = client.request(method, re.sub(r"{\w+}", str(uuid.uuid4()), path), headers=headers)
                 refused(response, 401, "sign in")
                 checked += 1
-    assert checked >= 11
+    assert checked >= 16

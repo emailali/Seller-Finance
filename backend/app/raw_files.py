@@ -1,0 +1,168 @@
+"""Where uploaded files wait until they have been read. Never the database, and never a public address.
+
+A raw file can hold buyer data. Nothing here logs a file's content, and `delete` returns only when the store has
+confirmed that the file is gone.
+"""
+
+import logging
+import os
+import re
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, BinaryIO, Protocol
+
+import httpx2
+from pydantic import SecretStr
+
+from app.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+BUCKET = "raw-uploads"
+MAX_FILE_BYTES = 20 * 1024 * 1024
+_CHUNK = 256 * 1024
+_KEY = re.compile(r"[0-9a-f-]{36}/[0-9a-f]{32}")
+_ERROR_CODE = re.compile(r"[A-Za-z0-9_]{1,60}")
+
+
+class RawFilesUnavailable(Exception):
+    """The store did not confirm. After `put` or `delete`, assume that the file may exist."""
+
+
+class RawFileStore(Protocol):
+    def put(self, key: str, file: BinaryIO, size: int) -> None:
+        """Saves the file from its start, and replaces one with the same key. Raises RawFilesUnavailable."""
+        ...
+
+    def delete(self, key: str) -> None:
+        """Returns once the file is gone, also when it was never there. Raises RawFilesUnavailable."""
+        ...
+
+
+def _chunks(file: BinaryIO) -> Iterator[bytes]:
+    file.seek(0)
+    while chunk := file.read(_CHUNK):
+        yield chunk
+
+
+class LocalRawFiles:
+    """A private folder on this computer, for development and tests."""
+
+    def __init__(self, folder: Path) -> None:
+        self._folder = folder
+
+    def _path(self, key: str) -> Path:
+        if not _KEY.fullmatch(key):
+            raise ValueError("Not a raw file key")
+        return self._folder / key
+
+    def put(self, key: str, file: BinaryIO, size: int) -> None:
+        path = self._path(key)
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as saved:
+                for chunk in _chunks(file):
+                    saved.write(chunk)
+        except OSError as error:
+            logger.error("A raw file could not be saved: %s", type(error).__name__)
+            raise RawFilesUnavailable from None
+
+    def delete(self, key: str) -> None:
+        try:
+            self._path(key).unlink(missing_ok=True)
+        except OSError as error:
+            logger.error("A raw file could not be deleted: %s", type(error).__name__)
+            raise RawFilesUnavailable from None
+
+
+class SupabaseRawFiles:
+    """A private bucket in Supabase Storage, reached with the secret key from this server only.
+
+    The bucket is made on first use. It is looked at again before every upload, because the dashboard can make a bucket
+    public, or turn on versioning, which keeps a copy of every deleted file.
+    """
+
+    def __init__(self, url: str, secret_key: SecretStr, transport: httpx2.BaseTransport | None = None) -> None:
+        self._client = httpx2.Client(
+            base_url=f"{url}/storage/v1",
+            headers={"apikey": secret_key.get_secret_value(), "User-Agent": "seller-finance-api"},
+            timeout=httpx2.Timeout(30, connect=3),
+            transport=transport,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def put(self, key: str, file: BinaryIO, size: int) -> None:
+        self._require_safe_bucket()
+        response = self._send(
+            "POST",
+            f"/object/{BUCKET}/{key}",
+            content=_chunks(file),
+            headers={"Content-Type": "application/octet-stream", "Content-Length": str(size), "x-upsert": "true"},
+        )
+        _expect_ok(response)
+
+    def delete(self, key: str) -> None:
+        response = self._send("DELETE", f"/object/{BUCKET}", json={"prefixes": [key]})
+        if _error_code(response) == "NoSuchBucket":
+            return
+        removed = _expect_ok(response)
+        # An empty list means that there was no such file. A hidden or kept version is not a deletion.
+        if not isinstance(removed, list) or any(
+            not isinstance(item, dict) or item.get("is_delete_marker") or item.get("is_versioned") for item in removed
+        ):
+            logger.error("Supabase Storage did not confirm a deletion")
+            raise RawFilesUnavailable
+
+    def _require_safe_bucket(self) -> None:
+        response = self._send("GET", f"/bucket/{BUCKET}")
+        if _error_code(response) == "NoSuchBucket":
+            settings = {"public": False, "versioning_status": "DISABLED", "file_size_limit": MAX_FILE_BYTES}
+            created = self._send("POST", "/bucket", json={"id": BUCKET, "name": BUCKET} | settings)
+            if _error_code(created) != "BucketAlreadyExists":  # another upload was first
+                _expect_ok(created)
+            response = self._send("GET", f"/bucket/{BUCKET}")
+        bucket = _expect_ok(response)
+        if not isinstance(bucket, dict) or bucket.get("public") is not False:
+            logger.error("The bucket %s is not private, so nothing is uploaded to it", BUCKET)
+            raise RawFilesUnavailable
+        if bucket.get("versioning_status", "DISABLED") != "DISABLED":
+            logger.error("The bucket %s keeps versions of deleted files, so nothing is uploaded to it", BUCKET)
+            raise RawFilesUnavailable
+
+    def _send(self, method: str, path: str, **options: Any) -> httpx2.Response:
+        try:
+            return self._client.request(method, path, **options)
+        except httpx2.HTTPError as error:
+            logger.error("Supabase Storage did not answer: %s", type(error).__name__)
+            raise RawFilesUnavailable from None
+
+
+def _error_code(response: httpx2.Response) -> str | None:
+    """None for a success. Storage answers most problems with status 400 and names them in the body."""
+    if response.status_code == 200:
+        return None
+    try:
+        code = str(response.json().get("code"))
+    except (ValueError, AttributeError):
+        code = ""
+    return code if _ERROR_CODE.fullmatch(code) else "no_code"
+
+
+def _expect_ok(response: httpx2.Response) -> Any:
+    code = _error_code(response)
+    if code is None:
+        try:
+            return response.json()
+        except ValueError:
+            code = "not_json"
+    logger.error("Supabase Storage answered %s %s", response.status_code, code)
+    raise RawFilesUnavailable
+
+
+def build_raw_file_store(settings: Settings) -> RawFileStore:
+    if settings.supabase_url and settings.supabase_secret_key:
+        return SupabaseRawFiles(settings.supabase_url, settings.supabase_secret_key)
+    return LocalRawFiles(Path(tempfile.gettempdir()) / "seller-finance-raw-files")  # only possible in development

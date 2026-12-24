@@ -4,12 +4,18 @@ The CSRF token itself is checked in sessions.py, where the session is known. Tog
 no session yet.
 """
 
+import re
+
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.errors import answer
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# The one address that takes a file. A web form cannot send this content type either, so another website still needs a
+# permission from CORS that it does not get.
+_FILE_ADDRESS = re.compile(r"/v1/uploads/[^/]+/files")
 
 
 class RequestGuardMiddleware:
@@ -24,7 +30,11 @@ class RequestGuardMiddleware:
             if len(origins) != 1 or origins[0] not in self.allowed_origins:
                 await answer(403, "This request did not come from the app.")(scope, receive, send)
                 return
-            if not _is_json_or_empty(headers):
+            if scope["method"] == "POST" and _FILE_ADDRESS.fullmatch(scope["path"]):
+                if headers.getlist("content-type") != ["application/octet-stream"]:
+                    await answer(415, "Send the file as application/octet-stream.")(scope, receive, send)
+                    return
+            elif not _is_json_or_empty(headers):
                 await answer(415, "Send the request as JSON.")(scope, receive, send)
                 return
         await self.app(scope, receive, send)
