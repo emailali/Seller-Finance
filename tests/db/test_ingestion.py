@@ -191,7 +191,7 @@ def test_quarantine_has_only_the_allowed_columns(owner):
         "select column_name from information_schema.columns where table_schema = 'app' and table_name = 'quarantined_lines'"
     ).fetchall()
     assert {row[0] for row in columns} == {
-        "id", "organization_id", "upload_file_id", "statement_id", "row_number", "reason",
+        "id", "organization_id", "upload_file_id", "statement_id", "sheet_number", "row_number", "reason",
         "order_ref", "marketplace_sku", "fee_name", "posted_on", "amount", "currency_text", "created_at",
         "resolution", "resolved_rule_version", "resolved_by", "resolved_at",
     }  # fmt: skip
