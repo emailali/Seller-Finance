@@ -222,10 +222,17 @@ error in a correct dataset and must see the named check fail or the figure chang
 | Move a line across a month end in UTC instead of UAE time | Period test |
 | Log stock as an operating expense | Expense treatment test |
 | Include a scheduled or deleted expense | Expense total test |
-| Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown |
+| Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown (not built yet) |
 | Pass an amount through a float | `FloatOperation` trap |
+| Guess the meaning of an unknown label | Figures test. The row must stay held |
+| Leave held rows out of the balance | Statement balance |
+| Lose, repeat or change a line between the preview and the save | Read-back inside Confirm. Nothing is saved |
 
 An injected error that nothing detects is a failed build. Every production bug in a figure adds a row here.
+
+The tests are in `tests/backend/test_profit_errors.py`. They save one month from both marketplaces, worked out by hand, and compare every
+figure of the engine and of the Analytics page with it. **Not covered yet:** the missing COGS flag. It comes with Day 23, and product costs with
+Day 26. Until then a test only makes sure that no answer of the API is called a profit.
 
 ## Quarantine rules
 

@@ -162,15 +162,15 @@ All approved by the product owner on 2026-12-23.
 **Financial engine**
 - [x] Day 19: Decimal core and VAT fields
 - [x] Day 20: Family 1 balance tests, and the Analytics page
-- [ ] Day 21: Family 2 injection tests
+- [x] Day 21: Family 2 injection tests (`tests/backend/test_profit_errors.py`). 19 errors planted in the code itself were all caught too
 - [ ] Day 22: Rebuild and calculation runs. Decide too how held rows are cleared up after the app learns a new label: the raw file is gone,
   and Identify refuses a file whose report was saved before
-- [ ] Day 23: Overview and flags from real calculations
+- [ ] Day 23: Overview and flags from real calculations, with the Family 2 test of the missing COGS flag
 
 **Screens and enrichment**
 - [ ] Day 24: Payouts and bank confirmation
 - [ ] Day 25: Fees and refunds
-- [ ] Day 26: Products and COGS
+- [ ] Day 26: Products and COGS, with the Family 2 test that removes a product cost
 - [ ] Day 27: exports with formula escaping
 
 **Release**
