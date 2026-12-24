@@ -82,7 +82,7 @@ export function Overview() {
           <Card>
             <h2 className="font-semibold">Sales and payout figures are not available yet</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              They need statement uploads, which are not built yet. No estimate is shown in their place.
+              The reports that use your uploads are still being built. No estimate is shown in their place.
             </p>
           </Card>
         </div>

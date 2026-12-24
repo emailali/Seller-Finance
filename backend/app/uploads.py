@@ -33,6 +33,7 @@ from app.errors import AppError
 from app.inspect_worker import MAX_SECONDS
 from app.inspection import PROBLEMS, Findings, InspectionUnavailable, Problem, Sheet, inspect_file
 from app.raw_files import MAX_FILE_BYTES, RawFileMissing, RawFileStore, RawFilesUnavailable
+from app.reports import ReportType
 from app.sessions import CurrentMember, Member
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class Upload(BaseModel):
     id: UUID
     state: State
     failure_code: str | None
+    report_type: ReportType | None  # known from Identify on
     created_at: UtcTime
     files: list[UploadFile]
 
@@ -155,7 +157,7 @@ _FILE_COLUMNS = "id, file_type, size_bytes, sha256, created_at, raw_expires_at, 
 
 def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID | None = None) -> list[Upload]:
     batches = cursor.execute(
-        """select id, state, failure_code, created_at from app.upload_batches
+        """select id, state, failure_code, report_type, created_at from app.upload_batches
            where organization_id = %s and (%s::uuid is null or id = %s)
            order by state = any(%s), created_at desc, id limit %s""",
         [organization_id, upload_id, upload_id, FINAL_STATES, SHOWN],
@@ -231,7 +233,7 @@ def start_upload(member: CurrentMember) -> Upload:
             raise AppError(f"You already have {MAX_OPEN_UPLOADS} open uploads. Cancel one first.", 409)
         batch = cursor.execute(
             """insert into app.upload_batches (organization_id, created_by) values (%s, %s)
-               returning id, state, failure_code, created_at""",
+               returning id, state, failure_code, report_type, created_at""",
             [member.organization_id, member.user_id],
         ).fetchone()
     if batch is None:

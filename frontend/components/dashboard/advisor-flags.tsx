@@ -41,7 +41,7 @@ export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
         </div>
       ) : !flags ? (
         <p className="mt-4 text-sm text-muted-foreground">
-          {loading ? "Loading flags…" : "Not available yet. Flags need statement uploads, which are not built yet."}
+          {loading ? "Loading flags…" : "Not available yet. The checks that use your uploads are still being built."}
         </p>
       ) : flags.length === 0 ? (
         <p className="mt-4 text-sm text-muted-foreground">Nothing needs your review.</p>

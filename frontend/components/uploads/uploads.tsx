@@ -1,0 +1,426 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSession } from "@/components/session/session-provider";
+import { Card } from "@/components/shared/card";
+import { TactileButton } from "@/components/shared/tactile-button";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useAsync } from "@/hooks/use-async";
+import { ApiError, uploadsApi, type UploadsApi } from "@/lib/api";
+import { MARKETPLACE_LABEL, type MarketplaceAccount, type ReportType, type Upload } from "@/lib/types";
+import {
+  failureLabel, rawFilesDeleted, readUpload, REPORT, type Choice, type Outcome, type Problems, type Step,
+} from "@/lib/uploads";
+import { AccountPicker } from "./account-picker";
+import { FilePicker, type ChosenFile } from "./file-picker";
+import { Progress } from "./progress";
+import { UploadHistory } from "./upload-history";
+import { PreviewView, ResultView } from "./upload-preview";
+import { ViewTitle } from "./view-title";
+
+type View =
+  | { at: "start" }
+  | { at: "working"; id: string | null; step: Step; detail: string | null }
+  | Exclude<Outcome, { at: "preview" }>
+  /** The key belongs to this preview, so every retry of Confirm sends the same one. */
+  | (Extract<Outcome, { at: "preview" }> & { key: string; isSaving: boolean; error: string | null })
+  /** Something went wrong on the way. The upload still waits on the server. */
+  | { at: "stopped"; id: string; message: string };
+
+export function Uploads() {
+  if (uploadsApi) return <LiveUploads client={uploadsApi} />;
+  return (
+    <Card className="max-w-2xl">
+      <h2 className="font-semibold">Uploads need the real backend</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        This version runs on sample data in your browser. It has no server that could read a file, so nothing can be
+        uploaded here.
+      </p>
+    </Card>
+  );
+}
+
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : "Something went wrong.");
+/** The server looked at this file and does not want it. Sending it again would not help. */
+const isRefusal = (cause: unknown) => cause instanceof ApiError && [413, 415, 422].includes(cause.status);
+
+function LiveUploads({ client }: { client: UploadsApi }) {
+  const canEdit = useSession()?.organization.role !== "viewer";
+  const load = useCallback(
+    async () => {
+      const [list, accounts] = await Promise.all([client.listUploads(), client.listMarketplaceAccounts()]);
+      return { ...list, accounts };
+    },
+    [client],
+  );
+  const { data, error: loadError, loading, retry: reload } = useAsync(load);
+
+  const [view, setView] = useState<View>({ at: "start" });
+  const [files, setFiles] = useState<ChosenFile[]>([]);
+  const [chosenAccount, setAccount] = useState("");
+  const [report, setReport] = useState<ReportType | undefined>();
+  const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
+  /** The names stay in this browser. The server knows a file by its content only. */
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  /** The upload that the chosen files are going into. */
+  const target = useRef<string | null>(null);
+  /** What is running now. Answers to anything older are ignored. */
+  const run = useRef(new AbortController());
+  /** Then the first heading takes the focus, because the button that had it is gone. */
+  const [cameBack, setCameBack] = useState(false);
+  useEffect(() => () => run.current.abort(), []);
+
+  const accounts = data?.accounts ?? [];
+  const accountId = chosenAccount || (accounts.length === 1 ? accounts[0].id : "");
+  const accountName = (id: string) => {
+    const account = accounts.find((item) => item.id === id);
+    return account ? `${MARKETPLACE_LABEL[account.marketplace]}: ${account.display_name}` : "a marketplace account";
+  };
+  const fileNames = (upload: Upload) => (id: string) => {
+    const index = upload.files.findIndex((file) => file.id === id);
+    return names.get(upload.files[index]?.sha256) ?? `File ${index + 1}`;
+  };
+
+  function begin(): AbortSignal {
+    run.current.abort();
+    run.current = new AbortController();
+    setNotice(null);
+    return run.current.signal;
+  }
+
+  function backToStart(next: typeof notice = null) {
+    begin();
+    setNotice(next);
+    setView({ at: "start" });
+    setReport(undefined);
+    setCameBack(true);
+    reload();
+  }
+
+  /** The chosen files are on the server now, so the next upload starts empty. */
+  function forgetFiles() {
+    target.current = null;
+    setFiles([]);
+  }
+
+  async function read(id: string, choice: Choice | null, signal: AbortSignal) {
+    const onStep = (step: Step) => setView({ at: "working", id, step, detail: null });
+    try {
+      const outcome = await readUpload(client, id, choice, onStep, signal);
+      if (signal.aborted) return;
+      if (outcome.at === "preview") setView({ ...outcome, key: crypto.randomUUID(), isSaving: false, error: null });
+      else setView(outcome);
+    } catch (cause) {
+      if (!signal.aborted) setView({ at: "stopped", id, message: messageOf(cause) });
+    }
+  }
+
+  async function send() {
+    if (!accountId) return setNotice({ text: "Choose the marketplace account first.", isError: true });
+    if (files.length === 0) return setNotice({ text: "Choose at least one file.", isError: true });
+    const signal = begin();
+    const problems = new Map<string, string>();
+    const sent = new Set(files.filter((file) => file.isSent).map((file) => file.key));
+    const progress = (index: number) => setView({
+      at: "working", id: target.current, step: "send", detail: `File ${index + 1} of ${files.length}`,
+    });
+    let failure: string | null = null;
+    progress(0);
+    try {
+      target.current ??= (await client.startUpload()).id;
+      for (const [index, item] of files.entries()) {
+        signal.throwIfAborted();
+        if (sent.has(item.key)) continue;
+        progress(index);
+        try {
+          const { sha256 } = await client.addUploadFile(target.current, item.file, item.type, signal);
+          sent.add(item.key);
+          setNames((known) => new Map(known).set(sha256, item.file.name));
+        } catch (cause) {
+          if (!isRefusal(cause)) throw cause;
+          problems.set(item.key, messageOf(cause));
+        }
+      }
+    } catch (cause) {
+      if (signal.aborted) return;
+      failure = messageOf(cause);
+      // It may have been ended in another tab, or after 24 hours. The next try then starts a new one.
+      if (cause instanceof ApiError && (cause.status === 404 || cause.status === 409)) {
+        target.current = null;
+        sent.clear();
+      }
+    }
+    if (signal.aborted) return;
+    if (failure || problems.size > 0) {
+      setFiles((current) => current.map((item) => ({
+        ...item, isSent: sent.has(item.key), error: problems.get(item.key) ?? null,
+      })));
+      setNotice({
+        text: failure ?? "Remove the files that were not accepted, and try again. The others have arrived.",
+        isError: true,
+      });
+      setView({ at: "start" });
+      return;
+    }
+    const id = target.current!;
+    forgetFiles();
+    await read(id, { accountId, report }, signal);
+  }
+
+  async function cancel(id: string | null) {
+    begin();
+    if (id === target.current) forgetFiles();
+    if (id === null) return backToStart();
+    try {
+      const ended = await client.cancelUpload(id);
+      const deleted = rawFilesDeleted(ended);
+      backToStart({
+        text: `The upload was cancelled and nothing was saved. ${
+          ended.files.length === 0 ? "" : deleted ? "Its raw files were deleted." : "Its raw files are not deleted yet. The app keeps trying."
+        }`.trim(),
+        isError: false,
+      });
+    } catch (cause) {
+      backToStart({ text: `The upload could not be cancelled. ${messageOf(cause)}`, isError: true });
+    }
+  }
+
+  function remove(key: string) {
+    setFiles((current) => current.filter((item) => item.key !== key).map((item) => ({ ...item, isSent: false })));
+    setNotice(null);
+    // A file cannot be taken out of an upload, so the rest goes into a new one.
+    const old = target.current;
+    target.current = null;
+    if (old) void client.cancelUpload(old).then(reload, reload);
+  }
+
+  async function confirm(shown: Extract<View, { at: "preview" }>) {
+    if (shown.isSaving || !shown.preview.preview_fingerprint) return;
+    const { signal } = run.current;
+    setView({ ...shown, isSaving: true, error: null });
+    try {
+      const result = await client.confirmUpload(shown.preview.upload.id, shown.preview.preview_fingerprint, shown.key);
+      if (!signal.aborted) setView({ at: "saved", result });
+    } catch (cause) {
+      if (!signal.aborted) {
+        const lost = cause instanceof ApiError && cause.status === 0;
+        const error = lost
+          ? "The server did not answer, so it may have been saved or not. Press the button again: nothing is saved twice."
+          : messageOf(cause);
+        setView({ ...shown, isSaving: false, error });
+      }
+    }
+  }
+
+  async function addAccount(marketplace: MarketplaceAccount["marketplace"], name: string) {
+    const added = await client.addMarketplaceAccount(marketplace, name);
+    setAccount(added.id);
+    reload();
+  }
+
+  if (!data)
+    return loadError ? (
+      <Card role="alert" className="max-w-2xl">
+        <h2 className="font-semibold">The uploads could not be loaded</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{loadError}</p>
+        <Button variant="outline" className="mt-4" onClick={reload}>Try again</Button>
+      </Card>
+    ) : (
+      <div aria-busy>
+        <span className="sr-only">Loading uploads</span>
+        <div aria-hidden className="h-72 animate-pulse rounded-xl border bg-card motion-reduce:animate-none" />
+      </div>
+    );
+
+  const picker = (
+    <AccountPicker accounts={accounts} value={accountId} onChange={setAccount} onAdd={addAccount} />
+  );
+
+  switch (view.at) {
+    case "working":
+      return <Progress step={view.step} detail={view.detail} onCancel={() => void cancel(view.id)} />;
+
+    case "preview":
+      return (
+        <PreviewView
+          preview={view.preview} account={accountName(view.preview.marketplace_account_id)}
+          fileName={fileNames(view.preview.upload)} isSaving={view.isSaving} error={view.error}
+          onConfirm={() => void confirm(view)} onCancel={() => void cancel(view.preview.upload.id)}
+        />
+      );
+
+    case "saved":
+      return (
+        <ResultView
+          result={view.result} account={accountName(view.result.marketplace_account_id)}
+          fileName={fileNames(view.result.upload)} onDone={() => backToStart()}
+        />
+      );
+
+    case "ended":
+      return <Ended upload={view.upload} problems={view.problems} fileName={fileNames(view.upload)} onDone={() => backToStart()} />;
+
+    case "stopped":
+      return (
+        <Card className="max-w-2xl">
+          <ViewTitle>The upload stopped on the way</ViewTitle>
+          <p role="alert" className="mt-1 text-sm">{view.message}</p>
+          <p className="mt-1 text-sm text-muted-foreground">Nothing was saved without your confirmation. You can go on from here.</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <TactileButton
+              className="hover:bg-primary-hover"
+              onClick={() => void read(view.id, accountId ? { accountId, report } : null, begin())}
+            >
+              Try again
+            </TactileButton>
+            <Button variant="outline" onClick={() => void cancel(view.id)}>Cancel this upload</Button>
+            <Button variant="ghost" onClick={() => backToStart()}>Back to uploads</Button>
+          </div>
+        </Card>
+      );
+
+    case "choose": {
+      const marketplace = accounts.find(({ id }) => id === accountId)?.marketplace;
+      const options = (Object.keys(REPORT) as ReportType[]).filter((kind) => REPORT[kind].marketplace === marketplace);
+      // A report of the other marketplace is no choice for this account.
+      const chosen = report && options.includes(report) ? report : undefined;
+      return (
+        <Card className="max-w-2xl">
+          <ViewTitle>{view.message ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
+          {view.message && <p role="alert" className="mt-1 text-sm">{view.message}</p>}
+          <div className="mt-4 space-y-4">
+            {picker}
+            {view.message && (
+              <div>
+                <Label htmlFor="report-type" className="mb-1.5">Report to save</Label>
+                <Select value={chosen ?? ""} onValueChange={(kind) => setReport(kind as ReportType)}>
+                  <SelectTrigger id="report-type" className="w-full sm:w-80">
+                    <SelectValue placeholder="The one in the files" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {options.map((kind) => <SelectItem key={kind} value={kind}>{REPORT[kind].title}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Needed only if the files hold more than one. Each upload saves one report.
+                </p>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <TactileButton
+                className="hover:bg-primary-hover" disabled={!accountId}
+                onClick={() => void read(view.id, { accountId, report: chosen }, begin())}
+              >
+                Continue
+              </TactileButton>
+              <Button variant="outline" onClick={() => void cancel(view.id)}>Cancel this upload</Button>
+            </div>
+          </div>
+        </Card>
+      );
+    }
+
+    case "start":
+      return (
+        <div className="space-y-4">
+          {notice && (
+            <p
+              role={notice.isError ? "alert" : "status"}
+              className={
+                notice.isError
+                  ? "rounded-lg border border-status-discrepancy/40 bg-status-discrepancy/10 px-4 py-3 text-sm text-status-discrepancy-ink"
+                  : "rounded-lg border bg-card px-4 py-3 text-sm"
+              }
+            >
+              {notice.text}
+            </p>
+          )}
+          {loadError && (
+            <p role="alert" className="text-sm text-status-discrepancy-ink">
+              The list below may be out of date. {loadError}{" "}
+              <button type="button" className="underline underline-offset-4" onClick={reload}>Try again</button>
+            </p>
+          )}
+          {canEdit ? (
+            <Card aria-labelledby="new-upload-title">
+              {cameBack
+                ? <ViewTitle id="new-upload-title">Upload a report</ViewTitle>
+                : <h2 id="new-upload-title" className="text-base font-semibold">Upload a report</h2>}
+              <p className="mt-1 mb-4 max-w-prose text-sm text-muted-foreground">
+                You see what was understood and what is held for review before anything is saved. The file name stays in
+                your browser.
+              </p>
+              <div className="space-y-4">
+                {picker}
+                {accounts.length > 0 && (
+                  <>
+                    <FilePicker
+                      files={files} limits={data.limits} onRemove={remove}
+                      onAdd={(added) => {
+                        setNotice(null);
+                        setFiles((current) => [...current, ...added]);
+                      }}
+                    />
+                    <TactileButton className="hover:bg-primary-hover" onClick={() => void send()}>
+                      Read the files
+                    </TactileButton>
+                  </>
+                )}
+              </div>
+            </Card>
+          ) : (
+            <p className="text-sm text-muted-foreground">You can see uploads here. An owner or accountant can add them.</p>
+          )}
+          <div aria-busy={loading}>
+            <UploadHistory
+              uploads={data.uploads} canEdit={canEdit}
+              onContinue={(upload) => void read(upload.id, accounts.length === 1 ? { accountId } : null, begin())}
+              onCancel={(upload) => void cancel(upload.id)}
+              onShow={(upload) => void read(upload.id, null, begin())}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Rebuild is not available yet. It will calculate every report again from what was saved, never from the files.
+          </p>
+        </div>
+      );
+  }
+}
+
+interface EndedProps {
+  upload: Upload;
+  problems: Problems;
+  fileName: (id: string) => string;
+  onDone: () => void;
+}
+
+/** One bad file ends an upload, so this says which one, why, and what became of the others. */
+function Ended({ upload, problems, fileName, onDone }: EndedProps) {
+  const others = upload.files.filter((file) => !(file.id in problems));
+  const refused = Object.entries(problems);
+  return (
+    <Card className="max-w-2xl">
+      <ViewTitle>
+        {upload.state === "failed" ? "This upload was refused" : upload.state === "expired" ? "This upload has expired" : "This upload was cancelled"}
+      </ViewTitle>
+      <div role="alert" className="mt-2 text-sm">
+        {refused.length > 0 ? (
+          <ul className="space-y-1">
+            {refused.map(([id, detail]) => (
+              <li key={id} className="wrap-anywhere"><span className="font-medium">{fileName(id)}:</span> {detail}</li>
+            ))}
+          </ul>
+        ) : (
+          upload.state === "failed" && <p>The reason: {failureLabel(upload.failure_code)}.</p>
+        )}
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Nothing was saved. {rawFilesDeleted(upload) ? "The raw files were deleted." : "The raw files are not deleted yet. The app keeps trying."}
+        {refused.length > 0 && others.length > 0 && ` Please upload the other ${others.length === 1 ? "file" : `${others.length} files`} again without this one.`}
+      </p>
+      <TactileButton className="mt-4 hover:bg-primary-hover" onClick={onDone}>Back to uploads</TactileButton>
+    </Card>
+  );
+}

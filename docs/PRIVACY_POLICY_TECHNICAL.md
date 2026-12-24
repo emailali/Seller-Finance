@@ -6,7 +6,7 @@ For engineers. It describes required behaviour and what exists today. It is not 
 
 | Statement | State |
 | --- | --- |
-| Uploads exist | In the API, with no screen yet. Synthetic files only until Gate S |
+| Uploads exist | In the API and on the Uploads page. Synthetic files only until Gate S |
 | A cancelled or refused upload deletes its raw files | Yes, tested. `raw_deleted_at` is set only after the store confirms |
 | Raw files are deleted after 24 hours | Yes, tested. The cleanup runs every 5 minutes, so a file can wait a few minutes longer |
 | Raw files are deleted after processing | Yes, tested. At once, and the cleanup tries again if the store did not confirm it |

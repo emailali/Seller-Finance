@@ -7,7 +7,17 @@ from datetime import date
 from decimal import Decimal as D
 
 from app import importing
-from test_identification import NOON_NOTED, NOON_PAYOUTS, NOON_STATEMENT, ORDERS, SETTLEMENT, inspected
+from test_identification import (
+    NOON_NOTED,
+    NOON_PAYOUTS,
+    NOON_STATEMENT,
+    ORDERS,
+    SETTLEMENT,
+    add_account,
+    identify,
+    inspected,
+    map_columns,
+)
 from test_inspection import pack, parts
 from test_uploads import cancel, get, refused, stored
 from test_validation import FACTS, LINES, line, noon, ready, report, validate
@@ -288,15 +298,52 @@ def test_a_payout_summary_does_not_replace_the_statement(owner_browser, owner):
     assert rows(owner, "statements", statement, "statement_ref, superseded_at") == [("P-1", None)]
 
 
+def sheet(facts, lines, headers=SETTLEMENT):
+    def cells(values):
+        texts = "".join(f'<c t="inlineStr"><is><t>{value}</t></is></c>' for value in values)
+        return f"<row>{texts}</row>"
+
+    return "".join(map(cells, [headers, *([row.get(name, "") for name in headers] for row in [facts, *lines])]))
+
+
+def test_each_report_of_a_workbook_can_be_saved_with_an_upload_of_its_own(owner_browser, owner):
+    order = dict.fromkeys(ORDERS, "") | {
+        "amazon-order-id": "A-1", "purchase-date": "2026-01-15", "order-status": "Shipped", "sku": "SKU-1",
+        "quantity": "1", "currency": "AED", "item-price": "10.00", "item-tax": "0.50",
+    }  # fmt: skip
+    book = pack(
+        parts({"Money": sheet(FACTS, LINES), "Orders": sheet(order, [], ORDERS), "Notes": sheet({}, [], ["a", "b"])})
+    )
+    account = add_account(owner_browser, "amazon_ae")
+
+    def identified(kind):
+        upload = inspected(owner_browser, book, file_type="xlsx")
+        return upload, identify(owner_browser, upload, account, report_type=kind).json()["upload"]
+
+    refused(identify(owner_browser, inspected(owner_browser, book, file_type="xlsx"), account), 409, "Choose one")
+    for kind, unused in (
+        ("amazon_ae_settlement_v2", [("Orders", "amazon_ae_all_orders"), ("Notes", None)]),
+        ("amazon_ae_all_orders", [("Money", "amazon_ae_settlement_v2"), ("Notes", None)]),
+    ):
+        upload, now = identified(kind)
+        assert (now["state"], now["report_type"]) == ("identified", kind)
+        map_columns(owner_browser, upload)
+        validate(owner_browser, upload)
+        shown = preview(owner_browser, upload).json()
+        assert [(s["sheet"], s["report_type"]) for s in shown["unused_sheets"]] == unused
+        assert confirm(owner_browser, upload, shown["preview_fingerprint"]).status_code == 200
+        assert identified(kind)[1]["failure_code"] == "already_processed"
+
+
+def test_the_preview_names_the_missing_columns(owner_browser):
+    headers = [header for header in SETTLEMENT if header != "sku"]
+    _, body = previewed(owner_browser, report(headers, [FACTS, *LINES]))
+    (lacking,) = body["missing_columns"]
+    assert (lacking["sheet"], lacking["headers"]) == (None, ["sku"])
+    assert previewed(owner_browser)[1]["missing_columns"] == body["unused_sheets"] == []
+
+
 def test_the_same_row_number_on_two_sheets(owner_browser, owner):
-    def sheet(facts, lines):
-        def cells(values):
-            texts = "".join(f'<c t="inlineStr"><is><t>{value}</t></is></c>' for value in values)
-            return f"<row>{texts}</row>"
-
-        printed = [SETTLEMENT, *([row.get(name, "") for name in SETTLEMENT] for row in [facts, *lines])]
-        return "".join(map(cells, printed))
-
     second = [row | {"settlement-id": "S-2"} for row in [FACTS, *LINES, ODD]]
     book = pack(parts({"One": sheet(FACTS, [*LINES, ODD]), "Two": sheet(second[0], second[1:])}))
     upload, _ = saved(owner_browser, book, file_type="xlsx")

@@ -142,6 +142,8 @@ export interface Upload {
   /** Takes files only while it is "uploaded". */
   state: UploadState;
   failure_code: string | null;
+  /** Known once the report was identified. */
+  report_type: ReportType | null;
   created_at: string;
   files: UploadFile[];
 }
@@ -309,11 +311,21 @@ export interface Replaces {
   order_lines: number;
 }
 
+export interface SheetColumns {
+  file_id: string;
+  sheet: string | null;
+  headers: string[];
+}
+
 export interface Preview extends Validation {
   /** Send it with Confirm. Null if the upload has ended. */
   preview_fingerprint: string | null;
   replaces: Replaces;
-  dropped_columns: { file_id: string; sheet: string | null; headers: string[] }[];
+  dropped_columns: SheetColumns[];
+  /** Only sheets that lack a column. Rows that need it are held for review. */
+  missing_columns: SheetColumns[];
+  /** Nothing of these is saved. One with a report type can be saved with an upload of its own. */
+  unused_sheets: { file_id: string; sheet: string | null; report_type: ReportType | null }[];
 }
 
 /** What was saved, as it was at that moment. */

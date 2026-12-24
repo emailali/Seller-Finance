@@ -23,7 +23,7 @@ from app.expenses import IdempotencyKey, hash_of
 from app.identification import first_code, identified_as, processed_before, used_sheets
 from app.lines import RULES_VERSION
 from app.money import Money
-from app.reports import field_of
+from app.reports import ReportType, field_of, missing, recognise
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import (
@@ -57,16 +57,24 @@ class Replaces(BaseModel):
     order_lines: int
 
 
-class DroppedColumns(BaseModel):
+class SheetColumns(BaseModel):
     file_id: UUID
     sheet: str | None
     headers: list[str]
 
 
+class UnusedSheet(BaseModel):
+    file_id: UUID
+    sheet: str | None
+    report_type: ReportType | None  # a known report can be saved with an upload of its own
+
+
 class Preview(Validation):
     preview_fingerprint: str | None  # null if the upload has ended
     replaces: Replaces
-    dropped_columns: list[DroppedColumns]
+    dropped_columns: list[SheetColumns]
+    missing_columns: list[SheetColumns]  # only sheets that lack one
+    unused_sheets: list[UnusedSheet]
 
 
 class ImportResult(Reading):
@@ -102,6 +110,7 @@ def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
         account_id, kind = identified_as(connection, member.organization_id, upload_id)
         imported = imported_periods(connection, member.organization_id, account_id, kind)
     with read_everything(files, store, request, account_id, kind, imported) as (book, problems, findings):
+        used = [(file_id, sheet) for file_id, found in findings.items() for sheet in used_sheets(found, kind)]
         plan = _Plan([], Replaces(statements=[], order_lines=0), "")
         if problems:
             refuse_upload(member, upload_id, files, steps, first_code(problems), store)
@@ -123,13 +132,23 @@ def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
             preview_fingerprint=plan.fingerprint or None,
             replaces=plan.replaces,
             dropped_columns=[
-                DroppedColumns(
+                SheetColumns(
                     file_id=file_id,
                     sheet=sheet.name,
                     headers=[header for header in sheet.headers if header and not field_of(kind, header)],
                 )
+                for file_id, sheet in used
+            ],
+            missing_columns=[
+                SheetColumns(file_id=file_id, sheet=sheet.name, headers=lacking)
+                for file_id, sheet in used
+                if (lacking := missing(kind, sheet.headers))
+            ],
+            unused_sheets=[
+                UnusedSheet(file_id=file_id, sheet=sheet.name, report_type=recognise(sheet.headers))
                 for file_id, found in findings.items()
-                for sheet in used_sheets(found, kind)
+                for sheet in found.sheets
+                if sheet.rows and recognise(sheet.headers) != kind
             ],
             **book.result(),
         )
@@ -168,7 +187,7 @@ def confirm_upload(
                 if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
                     return _saved_result(connection, member, upload_id)
                 lock_step(connection, member.organization_id, upload_id, files, steps)
-                if processed_before(connection, member.organization_id, [file[2] for file in files], upload_id):
+                if processed_before(connection, member.organization_id, upload_id, files, kind):
                     raise AppError("One of these files was saved by another upload meanwhile.", 409)
                 plan = _plan(connection, member, book)
                 if plan.fingerprint != body.preview_fingerprint:

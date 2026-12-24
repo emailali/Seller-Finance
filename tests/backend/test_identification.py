@@ -436,7 +436,7 @@ def test_a_processed_file_is_not_taken_again(owner_browser, account, owner, raw_
     owner.execute("alter table app.upload_batches disable trigger user")
     try:
         owner.execute(
-            """update app.upload_batches set state = 'processed', marketplace_account_id = %s,
+            """update app.upload_batches set state = 'processed', marketplace_account_id = %s, report_type = 'amazon_ae_settlement_v2',
                preview_fingerprint = repeat('a', 64), confirmed_at = now(), confirmed_by = created_by,
                confirm_idempotency_key = 'invented-key', confirm_request_hash = repeat('b', 64) where id = %s""",
             [account, earlier],
@@ -449,8 +449,10 @@ def test_a_processed_file_is_not_taken_again(owner_browser, account, owner, raw_
     assert body["upload"]["failure_code"] == "already_processed"
     assert body["files"][0]["problem"]["code"] == "already_processed"
     assert stored(raw_folder) == before
+    assert "settlement report (V2) in this file was already saved" in body["files"][0]["problem"]["detail"]
     other = inspected(owner_browser, table(SETTLEMENT) + b"\nmore")
-    assert identify(owner_browser, other, account).json()["upload"]["state"] == "identified"
+    found = identify(owner_browser, other, account).json()["upload"]
+    assert (found["state"], found["report_type"]) == ("identified", "amazon_ae_settlement_v2")
 
 
 @pytest.mark.parametrize("kind", KEPT)

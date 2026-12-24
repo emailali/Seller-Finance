@@ -74,7 +74,7 @@ test("an upload needs a known state, whole sizes and an answer about its raw fil
     raw_deleted_at: null,
   };
   const upload = (changes: object) => ({
-    id: "u", state: "uploaded", failure_code: null, created_at: "", files: [{ ...file, ...changes }],
+    id: "u", state: "uploaded", failure_code: null, report_type: null, created_at: "", files: [{ ...file, ...changes }],
   });
   assert.ok(checkUpload(upload({})));
   const wrong: [object, RegExp][] = [
@@ -92,7 +92,7 @@ test("an upload needs a known state, whole sizes and an answer about its raw fil
 });
 
 test("an inspection never reads as fine when it does not say so", () => {
-  const upload = { id: "u", state: "inspected", failure_code: null, created_at: "", files: [] };
+  const upload = { id: "u", state: "inspected", failure_code: null, report_type: null, created_at: "", files: [] };
   const sheet = {
     name: null, is_hidden: false, rows: 0, columns: 0, header_row: null, headers: [], formula_cells: 0,
   };

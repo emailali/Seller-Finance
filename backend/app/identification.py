@@ -31,6 +31,7 @@ from app.uploads import (
     RawFiles,
     State,
     Upload,
+    WaitingFile,
     files_to_open,
     get_upload,
     lock_step,
@@ -106,16 +107,17 @@ def identify_upload(
     for file_id, found in findings.items():
         if file_id not in problems and not any(recognise(sheet.headers) for sheet in found.sheets):
             problems[file_id] = ReportFileProblem(code="unknown_report", detail=_unknown_report())
-    with member.transaction() as connection:
-        for file_id in processed_before(connection, member.organization_id, [file[2] for file in files], upload_id):
-            problems.setdefault(
-                file_id, ReportFileProblem(code="already_processed", detail="This file was already processed.")
-            )
-    if problems:
+    kind = None if problems else _choose(findings, body.report_type)
+    if kind:
+        with member.transaction() as connection:
+            for file_id in processed_before(connection, member.organization_id, upload_id, files, kind):
+                problems[file_id] = ReportFileProblem(
+                    code="already_processed", detail=f"The {REPORTS[kind].title} in this file was already saved."
+                )
+    if kind is None or problems:
         refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, body.marketplace_account_id, None, findings, problems)
 
-    kind = _choose(findings, body.report_type)
     if REPORTS[kind].marketplace != marketplace:
         raise AppError(
             f"This is the {REPORTS[kind].title}, and the chosen account is for {MARKETPLACES[marketplace]}.", 409
@@ -187,7 +189,10 @@ def _unknown_report() -> str:
     return f"No known report was found in this file. The app can read these: {known}."
 
 
-def processed_before(connection: Connection, organization_id: UUID, hashes: list[str], upload_id: UUID) -> list[UUID]:
+def processed_before(
+    connection: Connection, organization_id: UUID, upload_id: UUID, files: list[WaitingFile], kind: ReportType
+) -> list[UUID]:
+    """The files from which this report was saved before. A workbook can hold others, each for an upload of its own."""
     rows = connection.execute(
         """select here.id from app.upload_files here
            where here.organization_id = %s and here.upload_batch_id = %s and here.sha256 = any(%s) and exists (
@@ -195,9 +200,9 @@ def processed_before(connection: Connection, organization_id: UUID, hashes: list
              join app.upload_batches batch
                on batch.organization_id = earlier.organization_id and batch.id = earlier.upload_batch_id
              where earlier.organization_id = here.organization_id and earlier.sha256 = here.sha256
-               and batch.state = 'processed'
+               and batch.state = 'processed' and batch.report_type = %s
            ) order by here.created_at, here.id""",
-        [organization_id, upload_id, hashes],
+        [organization_id, upload_id, [file[2] for file in files], kind],
     ).fetchall()
     return [row[0] for row in rows]
 

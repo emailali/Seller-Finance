@@ -41,6 +41,8 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
   Works on staging, where migration 14 is applied
 - [x] Day 17: raw files are deleted when their upload ends and at the latest after 24 hours, for every organization and after any crash.
   Runs on staging, where migration 15 is applied
+- [x] Day 18: the upload screen. A member chooses an account and files, sees the converted rows next to the ones held for review, and
+  confirms. Each report of a workbook can now be saved with an upload of its own. Before, saving one report blocked the others
 
 ## Open checks on a live export
 
@@ -54,12 +56,13 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 18. These were chosen on Days 11 to 17 and can still change:
+None block Day 19. These were chosen on Days 11 to 18 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
 - One bad file ends the whole upload, as the pipeline table says. The other files then have to be sent again
 - One upload holds one type of report. A workbook with several needs one upload for each
+- The screen also takes .txt files, because Amazon gives settlements out that way. They are read as CSV
 - The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
   payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
 - A date such as 01/02/2026 is read only if other dates in the same file prove the order. Otherwise the row is held
@@ -133,13 +136,14 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 15: Validate and quarantine
 - [x] Day 16: Preview, Confirm, Process, and holding unclear rows instead of ending an upload
 - [x] Day 17: raw-file deletion after 24 hours, retries, a look through the bucket, and failure tests
-- [ ] Day 18: upload screen. It shows what was converted next to what is held for review, with the reasons
+- [x] Day 18: upload screen. It shows what was converted next to what is held for review, with the reasons
 
 **Financial engine**
 - [ ] Day 19: Decimal core and VAT fields
 - [ ] Day 20: Family 1 balance tests
 - [ ] Day 21: Family 2 injection tests
-- [ ] Day 22: Rebuild and calculation runs
+- [ ] Day 22: Rebuild and calculation runs. Decide too how held rows are cleared up after the app learns a new label: the raw file is gone,
+  and Identify refuses a file whose report was saved before
 - [ ] Day 23: Overview and flags from real calculations
 
 **Screens and enrichment**

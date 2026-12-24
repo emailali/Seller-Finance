@@ -95,6 +95,7 @@ def test_a_file_is_stored_and_described(owner_browser, raw_folder, owner):
         "id": upload,
         "state": "uploaded",
         "failure_code": None,
+        "report_type": None,
         "created_at": get(owner_browser, upload)["created_at"],
         "files": [file],
     }

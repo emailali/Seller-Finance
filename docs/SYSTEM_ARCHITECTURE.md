@@ -67,7 +67,7 @@ Rules:
 10. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
-Upload      id, state, failure_code | null, created_at, files[]
+Upload      id, state, failure_code | null, report_type | null, created_at, files[]
 UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null
 Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
@@ -83,7 +83,8 @@ Reading     marketplace_account_id, report_type, rows { read, converted, ignored
             totals[] { line_type, lines, amount }, held_amount, read_total, stated_total | null, difference | null, balance
 Validation  upload, problems { file_id: { code, detail } }, and a Reading
 Preview     a Validation, preview_fingerprint | null, replaces { statements[] { statement_ref, lines, total }, order_lines },
-            dropped_columns[] { file_id, sheet | null, headers[] }
+            dropped_columns[] and missing_columns[] { file_id, sheet | null, headers[] },
+            unused_sheets[] { file_id, sheet | null, report_type | null }
 Result      upload, confirmed_at, replaced (as `replaces`), and a Reading
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
@@ -109,6 +110,8 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon statement report, Noon payout summary | The demo workbook |
   | Noon statement detail report | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report) |
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
+- **A report that was saved before** ends the upload (`already_processed`). That is judged by file and report type together, so the other
+  reports of the same workbook can still be saved.
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
 - **What still ends an upload:** a file that cannot be opened safely (Inspect), an unknown report, a file that was saved before, no
@@ -163,7 +166,7 @@ runtime by `frontend/lib/contract.ts`.
 The backend has no overview or advisor routes until Day 23. The frontend treats their 404 as "not available yet" and shows
 no figure in their place.
 
-The frontend has the client and checks for uploads, and no screen. Nothing exists yet for payouts, fees, products or
+The frontend has an upload screen. Nothing exists yet for payouts, fees, products or
 edit history.
 
 ## Contract contradictions
@@ -183,7 +186,7 @@ Found by comparing `frontend/lib/contract.ts`, `api.ts` and `types.ts` with the 
 | C9 | Net sales are ex-VAT, but expenses do not say whether they include VAT | Settled (D3): `amount` is the amount paid, with an optional `vat_amount` that a person enters | Done |
 | C10 | The contract requires `is_sample`, and `api.ts` can delete samples. A real database must hold no samples | No column. The API returns `false`, so the frontend never offers to delete samples and the backend has no such route | Done |
 | C11 | PUT has no version, so the last of two editors silently wins | Done: an edit sends its `version`. On 409 the typed text stays, and the person can load the saved entry | Done |
-| C12 | Uploads have no types or endpoints | Done: see "Upload contract". The types, checks and client are in `frontend/lib/`. The screen comes on Day 18 | Done |
+| C12 | Uploads have no types or endpoints | Done: see "Upload contract". The types, checks and client are in `frontend/lib/`, the steps in `frontend/lib/uploads.ts` and the screen in `frontend/components/uploads/` | Done |
 | C13 | `api.ts` expects `GET /v1/expenses` to be a plain list. With totals, it is `{"expenses": [...], "totals": {...}}`, which `contract.ts` rejects | Done: `listExpenses` reads the new shape | Done |
 
 What already matches: two-decimal strings, `ROUND_HALF_UP` (the frontend also rounds half away from zero), soft

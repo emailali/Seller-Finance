@@ -5,7 +5,7 @@ import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
 import { FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
 
-const UPLOAD = ["created_at", "failure_code", "files", "id", "state"];
+const UPLOAD = ["created_at", "failure_code", "files", "id", "report_type", "state"];
 const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "sha256", "size_bytes"];
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
 const UNKNOWN = "00000000-0000-4000-8000-000000000000";
@@ -160,6 +160,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual(preview.converted, found.converted);
   assert.deepEqual(preview.replaces, { statements: [], order_lines: 0 });
   assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
+  assert.deepEqual([preview.missing_columns, preview.unused_sheets], [[], []]);
   const fingerprint = preview.preview_fingerprint ?? "";
   await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1"));
   await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1"));

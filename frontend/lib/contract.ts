@@ -156,6 +156,7 @@ export function checkUpload(value: unknown): Upload {
   for (const key of ["id", "created_at"]) text(upload[key], `upload.${key}`);
   oneOf(upload.state, UPLOAD_STATES, "upload.state");
   if (upload.failure_code !== null) text(upload.failure_code, "upload.failure_code");
+  if (upload.report_type !== null) oneOf(upload.report_type, REPORT_TYPES, "upload.report_type");
   list(upload.files, "upload.files").forEach(checkUploadFile);
   return value as Upload;
 }
@@ -346,11 +347,19 @@ export function checkPreview(value: unknown): Preview {
   const body = object(value, "preview");
   orNull(body.preview_fingerprint, text, "preview_fingerprint");
   checkReplaces(body.replaces);
-  for (const item of list(body.dropped_columns, "dropped_columns")) {
-    const dropped = object(item, "dropped_columns");
-    text(dropped.file_id, "dropped_columns.file_id");
-    orNull(dropped.sheet, text, "dropped_columns.sheet");
-    for (const header of list(dropped.headers, "dropped_columns.headers")) text(header, "dropped_columns.headers");
+  for (const key of ["dropped_columns", "missing_columns"]) {
+    for (const item of list(body[key], key)) {
+      const sheet = object(item, key);
+      text(sheet.file_id, `${key}.file_id`);
+      orNull(sheet.sheet, text, `${key}.sheet`);
+      for (const header of list(sheet.headers, `${key}.headers`)) text(header, `${key}.headers`);
+    }
+  }
+  for (const item of list(body.unused_sheets, "unused_sheets")) {
+    const sheet = object(item, "unused_sheets");
+    text(sheet.file_id, "unused_sheets.file_id");
+    orNull(sheet.sheet, text, "unused_sheets.sheet");
+    if (sheet.report_type !== null) oneOf(sheet.report_type, REPORT_TYPES, "unused_sheets.report_type");
   }
   return value as Preview;
 }
