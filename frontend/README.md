@@ -30,6 +30,7 @@ deletion as a plan, and a test checks that it does.
     components/session/     Sign-in, organization chooser, session state
     components/expenses/    ExpenseCalculatorDrawer, form, list, provider
     components/dashboard/   Overview, KPI cards, chart, bridge, advisor flags
+    components/uploads/     Upload form, preview with both sides, result, earlier uploads
     lib/api.ts              FinanceApi interface and HTTP client
     lib/mock-api.ts         Sample data behind the same interface
     lib/types.ts            Wire types

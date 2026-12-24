@@ -42,7 +42,7 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 17: raw files are deleted when their upload ends and at the latest after 24 hours, for every organization and after any crash.
   Runs on staging, where migration 15 is applied
 - [x] Day 18: the upload screen. A member chooses an account and files, sees the converted rows next to the ones held for review, and
-  confirms. Each report of a workbook can now be saved with an upload of its own. Before, saving one report blocked the others
+  confirms. Live on staging. Each report of a workbook can now be saved with an upload of its own. Before, saving one report blocked the others
 
 ## Open checks on a live export
 
