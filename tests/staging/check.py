@@ -6,12 +6,14 @@ It deletes what it creates. Deleted entries stay in the history, as they do for 
 """
 
 import hashlib
+import io
 import json
 import os
 import sys
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from decimal import Decimal
 
 API = os.environ.get("CHECK_API_URL", "https://api.ledgerpulse.org")
@@ -120,6 +122,7 @@ def run() -> None:
         separation(a, b, organization_a, path)
         viewer(a, path)
         uploads(a, b)
+        hostile_file(a)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -225,11 +228,36 @@ def uploads(a: Person, b: Person) -> None:
         check("B cannot add a file to it", status == 404, status)
         status, _ = b.call("POST", f"{path}/cancel")
         check("B cannot cancel it", status == 404, status)
+        status, _ = b.call("POST", f"{path}/inspect")
+        check("B cannot have it opened", status == 404, status)
+        status, result = a.call("POST", f"{path}/inspect")
+        opened = status == 200 and result["upload"]["state"] == "inspected"
+        check("the file is opened in the locked-down process", opened, (status, result))
+        if opened:
+            check("its header is found", result["files"][0]["sheets"][0]["headers"] == ["order_ref", "amount"], result)
     finally:
         status, ended = a.call("POST", f"{path}/cancel")
         check("the upload is cancelled", status == 200 and ended["state"] == "cancelled", (status, ended))
         gone = status == 200 and bool(ended["files"]) and all(item["raw_deleted_at"] for item in ended["files"])
         check("the store confirms that the file is deleted", gone, ended)
+
+
+def hostile_file(a: Person) -> None:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/vbaProject.bin", "invented")
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("a second upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    a.call("POST", f"{path}/files?file_type=xlsx", packed.getvalue())
+    status, result = a.call("POST", f"{path}/inspect")
+    ended = result["upload"] if status == 200 else {}
+    check("a file with macros is refused", ended.get("failure_code") == "has_macros", (status, result))
+    check("and deleted", bool(ended) and all(item["raw_deleted_at"] for item in ended["files"]), ended)
+    if ended.get("state") != "failed":
+        a.call("POST", f"{path}/cancel")
 
 
 def signing_out(a: Person, b: Person) -> None:

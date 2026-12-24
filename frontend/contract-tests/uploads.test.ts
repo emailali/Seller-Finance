@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { beforeAll, test } from "vitest";
 import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
-import { UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
+import { FILE_PROBLEMS, UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
 
 const UPLOAD = ["created_at", "failure_code", "files", "id", "state"];
@@ -56,6 +56,30 @@ test("start, add files, read back and cancel", async () => {
   assert.equal(cancelled.state, "cancelled");
   assert.ok(cancelled.files[0].raw_deleted_at);
   await owner.refused(409, /no longer takes files/, (api) => api.addUploadFile(started.id, csv(), "csv"));
+});
+
+test("inspect opens the files, and one bad file ends the upload", async () => {
+  const good = await owner.run((api) => api.startUpload());
+  const file = await owner.run((api) => api.addUploadFile(good.id, csv(), "csv"));
+  const inspection = await owner.run((api) => api.inspectUpload(good.id));
+  assert.equal(owner.last.status, 200);
+  assert.equal(checkWire(inspection.upload).state, "inspected");
+  assert.deepEqual(inspection.files, [{
+    file_id: file.id, problem: null, encoding: "utf-8", delimiter: ",",
+    sheets: [{
+      name: null, is_hidden: false, rows: 2, columns: 2, header_row: 1, headers: ["order_ref", "amount"], formula_cells: 0,
+    }],
+  }]);
+
+  const bad = await owner.run((api) => api.startUpload());
+  await owner.refused(409, /Add one first/, (api) => api.inspectUpload(bad.id));
+  await owner.run((api) => api.addUploadFile(bad.id, csv("one column\nonly"), "csv"));
+  const refusal = await owner.run((api) => api.inspectUpload(bad.id));
+  assert.deepEqual([refusal.upload.state, refusal.upload.failure_code], ["failed", "no_table"]);
+  assert.deepEqual([refusal.files[0].problem?.code, refusal.files[0].sheets], ["no_table", []]);
+  assert.match(refusal.files[0].problem!.detail, /two columns/);
+  assert.ok(refusal.upload.files[0].raw_deleted_at);
+  await owner.run((api) => api.cancelUpload(good.id));
 });
 
 test("files that are refused", async () => {
@@ -123,6 +147,7 @@ test("both sides know the same states and file types", async () => {
   const { schemas } = (await (await fetch(`${API_URL}/openapi.json`)).json()).components;
   assert.deepEqual(schemas.Upload.properties.state.enum, [...UPLOAD_STATES]);
   assert.deepEqual(schemas.UploadFile.properties.file_type.enum, [...UPLOAD_FILE_TYPES]);
+  assert.deepEqual(schemas.FileProblem.properties.code.enum, [...FILE_PROBLEMS]);
 });
 
 test("a browser may send a file, and only from the app", async () => {

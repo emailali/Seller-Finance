@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview, checkUpload, checkUploadList,
+  checkExpense, checkExpenseList, checkFlags, checkInspection, checkMe, checkOverview, checkUpload, checkUploadList,
 } from "./contract.ts";
 
 const metric = (amount: unknown, status = "matched") => ({ amount, status, status_note: "" });
@@ -89,4 +89,23 @@ test("an upload needs a known state, whole sizes and an answer about its raw fil
   assert.ok(checkUploadList({ uploads: [upload({})], limits }));
   assert.throws(() => checkUploadList({ uploads: [], limits: { ...limits, max_file_bytes: null } }), /max_file_bytes/);
   assert.throws(() => checkUploadList({ uploads: [] }), /limits/);
+});
+
+test("an inspection never reads as fine when it does not say so", () => {
+  const upload = { id: "u", state: "inspected", failure_code: null, created_at: "", files: [] };
+  const sheet = {
+    name: null, is_hidden: false, rows: 0, columns: 0, header_row: null, headers: [], formula_cells: 0,
+  };
+  const inspection = (file: object, part: object = {}) => ({
+    upload,
+    files: [{ file_id: "f", problem: null, encoding: null, delimiter: null, sheets: [{ ...sheet, ...part }], ...file }],
+  });
+  assert.ok(checkInspection(inspection({})));
+  assert.ok(checkInspection(inspection({ problem: { code: "has_macros", detail: "x" } })));
+  const wrong: [object, object, RegExp][] = [
+    [{ problem: undefined }, {}, /problem/], [{ problem: { code: "new", detail: "x" } }, {}, /code/],
+    [{ encoding: "latin" }, {}, /encoding/], [{}, { rows: -1 }, /rows/], [{}, { header_row: 0 }, /header_row/],
+    [{}, { is_hidden: undefined }, /is_hidden/], [{}, { headers: [1] }, /headers/],
+  ];
+  for (const [file, part, field] of wrong) assert.throws(() => checkInspection(inspection(file, part)), field);
 });

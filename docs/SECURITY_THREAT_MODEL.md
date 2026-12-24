@@ -108,18 +108,24 @@ token under `CSRF_SECRET`, so it is signed and works for one session only. The f
 `.xlsx` files are ZIP archives, so these limits cover them too. The file size was approved by name (D7).
 The other numbers are defaults to confirm with real sample files.
 
-File size, files per batch and a first look at the type are built (Day 11). The rest belongs to Inspect (Day 12).
+All of these are built (Days 11 and 12). They are checked again with real sample files before Gate S.
 
 | Limit | Value |
 | --- | --- |
 | File size | 20 MB, enforced while streaming, not from `Content-Length` |
 | Files per batch | 10 |
 | Total uncompressed size | 200 MB, counted while decompressing, not read from the header |
-| Compression ratio | 100 to 1 |
+| Compression ratio | 100 to 1 for each part over 1 MB |
+| Sheets | 20 |
 | Archive entries | 1,000, with no nested archives |
 | Rows and columns | 500,000 and 200 |
 | Cell length | 32,767 characters |
-| Parse time and memory | 60 seconds and 512 MB, in a separate process |
+| Parse time and memory | 60 seconds for all files of an upload, and 256 MB, in a separate process |
+
+The process that opens a file (`backend/app/inspect_worker.py`) gets no environment, so it holds no secret. Before it reads the file it
+gives up its rights through seccomp: it cannot open files, use the network, or start or signal another process. Its answer is
+checked like any other outside input. A CSV file must be UTF-8 or UTF-16, because guessing another encoding could change names
+and signs without anyone noticing.
 
 Also: accept only `.csv` and `.xlsx`, and check content as well as the extension. Reject macros, encryption, external
 links and paths containing `..`. Parse XML with external entities turned off. Never evaluate formulas. Never use the

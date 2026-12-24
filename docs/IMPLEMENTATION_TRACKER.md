@@ -27,14 +27,17 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 10 code: sign-in through Supabase Auth, member emails (D15), sign-in limits, and organizations created only with an
   administrator command (D14). Works on staging
 - [x] Day 11: the upload contract (C12), streaming upload with limits, private storage, and cancelling with a confirmed deletion.
-  Tried locally against Supabase's own storage server
+  Works on staging
+- [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones
 
 ## Open decisions
 
-None block Day 12. These were chosen on Day 11 and can still change:
+None block Day 13. These were chosen on Days 11 and 12 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
+- One bad file ends the whole upload, as the pipeline table says. The other files then have to be sent again
+- A CSV file in an older encoding is refused with the advice to save it as CSV UTF-8
 
 ## Decisions made
 
@@ -89,7 +92,7 @@ All approved by the product owner on 2026-12-23.
 
 **Ingestion**
 - [x] Day 11: upload contract (C12), streaming upload, limits
-- [ ] Day 12: Inspect in a sandboxed process, hostile-file tests
+- [x] Day 12: Inspect in a sandboxed process, hostile-file tests
 - [ ] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
 - [ ] Day 14: Identify and Map for Noon
 - [ ] Day 15: Validate and quarantine
@@ -116,7 +119,8 @@ All approved by the product owner on 2026-12-23.
 - [ ] Day 29: Gate S in staging
 - [ ] Day 30: fixes, sign-off, production decision
 
-Days 13 and 14 need sample files or column lists for both marketplaces, with all buyer data removed.
+Days 13 and 14 need the header rows of real exports. On 2026-12-24 the product owner sent the headers of a demo workbook, in which
+some Amazon settlement columns are missing. They are enough to start, not to finish.
 
 ## Open from the frontend audit
 

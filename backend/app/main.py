@@ -1,5 +1,6 @@
 """Builds the API. Run with: uvicorn app.main:create_app --factory"""
 
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -64,6 +65,7 @@ def create_app(
     app.state.sign_in_limits = SignInLimits()
     app.state.raw_files = store
     app.state.upload_slots = uploads.UploadSlots()
+    app.state.inspection_places = threading.BoundedSemaphore(uploads.INSPECTIONS_AT_ONCE)
 
     app.add_middleware(RequestGuardMiddleware, allowed_origins=settings.allowed_origins)
     install_error_handlers(app)

@@ -6,7 +6,14 @@ import logging
 
 import httpx2
 import pytest
-from app.raw_files import MAX_FILE_BYTES, LocalRawFiles, RawFilesUnavailable, SupabaseRawFiles, build_raw_file_store
+from app.raw_files import (
+    MAX_FILE_BYTES,
+    LocalRawFiles,
+    RawFileMissing,
+    RawFilesUnavailable,
+    SupabaseRawFiles,
+    build_raw_file_store,
+)
 from app.settings import load_settings
 from pydantic import SecretStr
 
@@ -139,14 +146,41 @@ def test_anything_else_is_not_a_deletion(answer):
         Supabase(answer).store.delete(KEY)
 
 
+def got(supabase: Supabase) -> bytes:
+    target = io.BytesIO()
+    supabase.store.get(KEY, target)
+    return target.getvalue()
+
+
+def test_a_file_comes_back_and_never_more_than_the_limit():
+    supabase = Supabase(httpx2.Response(200, content=b"hello"))
+    assert got(supabase) == b"hello"
+    assert supabase.calls == [f"GET /storage/v1/object/raw-uploads/{KEY}"]
+    assert len(got(Supabase(httpx2.Response(200, content=b"a" * (MAX_FILE_BYTES + 5000))))) == MAX_FILE_BYTES + 1
+
+
+@pytest.mark.parametrize("code", ["NoSuchKey", "NoSuchBucket"])
+def test_a_missing_file_is_told_apart_from_an_outage(code):
+    with pytest.raises(RawFileMissing):
+        got(Supabase(problem(code)))
+    for failure in (problem("InternalError", 500), problem("AccessDenied", 403), httpx2.ReadTimeout("x")):
+        with pytest.raises(RawFilesUnavailable):
+            got(Supabase(failure))
+
+
 def test_the_local_folder(tmp_path, caplog):
     store = LocalRawFiles(tmp_path)
     store.put(KEY, io.BytesIO(b"longer content"), 14)
     store.put(KEY, io.BytesIO(b"short"), 5)
     assert (tmp_path / KEY).read_bytes() == b"short"
+    target = io.BytesIO()
+    store.get(KEY, target)
+    assert target.getvalue() == b"short"
     store.delete(KEY)
     store.delete(KEY)
     assert not (tmp_path / KEY).exists()
+    with pytest.raises(RawFileMissing):
+        store.get(KEY, target)
     for key in ("../outside", "/etc/passwd", KEY + "/x"):
         with pytest.raises(ValueError):
             store.put(key, io.BytesIO(b"x"), 1)

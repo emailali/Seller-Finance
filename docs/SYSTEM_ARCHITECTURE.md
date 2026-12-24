@@ -57,11 +57,14 @@ Rules:
 
 1. `POST /v1/uploads` starts an upload and returns it. It is a batch in the state `uploaded`.
 2. `POST /v1/uploads/{id}/files?file_type=csv|xlsx`, once per file. The body is the file itself, sent as `application/octet-stream`.
-3. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+3. `POST /v1/uploads/{id}/inspect` opens every file. The upload becomes `inspected`, or `failed` with a `failure_code`.
+4. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
 Upload      id, state, failure_code | null, created_at, files[]
 UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null
+Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
+Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
 
@@ -73,6 +76,9 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **Limits:** 20 MB a file, 10 files an upload, 10 open uploads and 200 MB of waiting files an organization, 2 files at the same time
   an organization and 4 in total. A file is cut off after 20 seconds of silence or 5 minutes. After a refusal the API reads up to 30 MB more, so that
   the browser gets the reason and not a broken connection.
+- **One bad file ends the upload** and deletes all its raw files. The answer says which file it was and why.
+- **What Inspect finds is shown and not stored.** In a file without a header row, the first line is data and can hold a buyer's name.
+  `header_row` is a guess until Identify knows the report.
 - **Sizes and counts** are JSON numbers. They are never money.
 
 ## Rebuild and Enrich are separate operations

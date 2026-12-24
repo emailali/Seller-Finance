@@ -11,6 +11,8 @@ import asyncio
 import hashlib
 import logging
 import tempfile
+import threading
+import time
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -28,7 +30,9 @@ from starlette.requests import ClientDisconnect
 
 from app.audit import record
 from app.errors import AppError
-from app.raw_files import MAX_FILE_BYTES, RawFileStore, RawFilesUnavailable
+from app.inspect_worker import MAX_SECONDS
+from app.inspection import PROBLEMS, Findings, InspectionUnavailable, Problem, Sheet, inspect_file
+from app.raw_files import MAX_FILE_BYTES, RawFileMissing, RawFileStore, RawFilesUnavailable
 from app.sessions import CurrentMember, Member
 
 logger = logging.getLogger(__name__)
@@ -42,6 +46,8 @@ IDLE_SECONDS = 20.0
 TOTAL_SECONDS = 300.0
 DISCARD_BYTES = 30 * 1024 * 1024
 DISCARD_SECONDS = 20.0
+INSPECTIONS_AT_ONCE = 1  # each one can use 256 MB, and a small server has 512 MB
+INSPECTION_WAIT_SECONDS = 5.0
 MAX_AT_ONCE = 4  # each one holds a thread and a database connection while it is stored
 MAX_AT_ONCE_PER_ORGANIZATION = 2
 
@@ -92,6 +98,26 @@ class UploadLimits(BaseModel):
 class UploadList(BaseModel):
     uploads: list[Upload]
     limits: UploadLimits
+
+
+class FileProblem(BaseModel):
+    code: Problem
+    detail: str
+
+
+class InspectedFile(BaseModel):
+    file_id: UUID
+    problem: FileProblem | None
+    encoding: Literal["utf-8", "utf-16"] | None
+    delimiter: Literal[",", ";", "\t", "|"] | None
+    sheets: list[Sheet]
+
+
+class Inspection(BaseModel):
+    """`files` is shown once and never stored, because a file without a header has data where its header should be."""
+
+    upload: Upload
+    files: list[InspectedFile]
 
 
 class UploadSlots:
@@ -278,6 +304,113 @@ def cancel_upload(upload_id: UUID, member: CurrentMember, store: RawFiles) -> Up
             )
     delete_raw_files(member, upload_id, store)
     return get_upload(upload_id, member)
+
+
+@router.post("/{upload_id}/inspect")
+def inspect_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request: Request) -> Inspection:
+    """Step 2: opens every file. One bad file ends the upload and deletes its raw files.
+
+    Calling it again is safe, and gives the same answer while the upload is still at this step.
+    """
+    files = _files_to_inspect(member, upload_id)
+    places: threading.Semaphore = request.app.state.inspection_places
+    if not places.acquire(timeout=INSPECTION_WAIT_SECONDS):
+        raise AppError("Other files are being checked. Please try again in a moment.", 503, {"Retry-After": "10"})
+    try:
+        findings = _inspect_all(files, store, allow_no_limits=request.app.state.settings.is_development)
+    finally:
+        places.release()
+
+    problem = next((found.problem for found in findings.values() if found.problem), None)
+    with member.transaction() as connection:
+        state = _lock_upload(connection, member.organization_id, upload_id)
+        _require_inspectable(state)
+        if _waiting_files(connection, member.organization_id, upload_id) != files:
+            raise AppError("The files changed while they were being checked. Try again.", 409)
+        if problem or state == "uploaded":
+            connection.execute(
+                """update app.upload_batches set state = %s, failure_code = %s
+                   where organization_id = %s and id = %s""",
+                ["failed" if problem else "inspected", problem, member.organization_id, upload_id],
+            )
+            record(
+                connection,
+                member.organization_id,
+                member.user_id,
+                "upload.refused" if problem else "upload.inspected",
+                entity=("upload_batch", upload_id),
+                details={"problem": problem} if problem else None,
+            )
+    if problem:
+        delete_raw_files(member, upload_id, store)
+    return Inspection(
+        upload=get_upload(upload_id, member),
+        files=[
+            InspectedFile(
+                file_id=file_id,
+                problem=FileProblem(code=found.problem, detail=PROBLEMS[found.problem]) if found.problem else None,
+                encoding=found.encoding,
+                delimiter=found.delimiter,
+                sheets=found.sheets,
+            )
+            for file_id, found in findings.items()
+        ],
+    )
+
+
+# Id, type, SHA-256 and storage key
+WaitingFile = tuple[UUID, str, str, str]
+
+
+def _require_inspectable(state: str) -> None:
+    if state in _FINAL:
+        raise AppError("This upload has ended. Start a new one.", 409)
+    if state not in ("uploaded", "inspected"):
+        raise AppError("The files of this upload were already checked.", 409)
+
+
+def _waiting_files(connection: Connection, organization_id: UUID, upload_id: UUID) -> list[WaitingFile]:
+    return connection.execute(
+        """select id, file_type, sha256, storage_key from app.upload_files
+           where organization_id = %s and upload_batch_id = %s and raw_deleted_at is null and raw_expires_at > now()
+           order by created_at, id""",
+        [organization_id, upload_id],
+    ).fetchall()
+
+
+def _files_to_inspect(member: Member, upload_id: UUID) -> list[WaitingFile]:
+    with member.transaction() as connection:
+        row = connection.execute(
+            "select state from app.upload_batches where organization_id = %s and id = %s",
+            [member.organization_id, upload_id],
+        ).fetchone()
+        if row is None:
+            raise _not_found()
+        _require_inspectable(row[0])
+        files = _waiting_files(connection, member.organization_id, upload_id)
+    if not files:
+        raise AppError("This upload has no files to check. Add one first.", 409)
+    return files
+
+
+def _inspect_all(files: list[WaitingFile], store: RawFileStore, *, allow_no_limits: bool) -> dict[UUID, Findings]:
+    """All files together get the time of one, because the browser is waiting."""
+    deadline = time.monotonic() + MAX_SECONDS
+    findings = {}
+    for file_id, file_type, sha256, storage_key in files:
+        with tempfile.TemporaryFile() as copy:
+            try:
+                store.get(storage_key, copy)
+                copy.seek(0)
+                if hashlib.file_digest(copy, "sha256").hexdigest() != sha256:
+                    raise RawFileMissing
+                left = max(deadline - time.monotonic(), 0.1)
+                findings[file_id] = inspect_file(file_type, copy, left, allow_no_limits=allow_no_limits)
+            except RawFileMissing:
+                raise AppError("A file did not arrive completely. Send it again.", 409) from None
+            except (RawFilesUnavailable, InspectionUnavailable):
+                raise AppError("The files cannot be checked right now. Please try again in a moment.", 503) from None
+    return findings
 
 
 def delete_raw_files(member: Member, upload_id: UUID, store: RawFileStore) -> None:

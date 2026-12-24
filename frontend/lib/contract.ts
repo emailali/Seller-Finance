@@ -1,7 +1,7 @@
 import { toFils } from "./money.ts";
 import {
-  EXPENSE_CATEGORIES, UPLOAD_FILE_TYPES, UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
-  type ExpenseList, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
+  EXPENSE_CATEGORIES, FILE_PROBLEMS, UPLOAD_FILE_TYPES, UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
+  type ExpenseList, type Inspection, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
 } from "./types.ts";
 
 /**
@@ -45,8 +45,8 @@ function day(value: unknown, field: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(field);
 }
 /** A count or a size. Never an amount of money. */
-function count(value: unknown, field: string) {
-  if (!Number.isSafeInteger(value) || (value as number) < 1) fail(field);
+function count(value: unknown, field: string, least = 1) {
+  if (!Number.isSafeInteger(value) || (value as number) < least) fail(field);
 }
 /** A decimal string with at most two significant decimals. Never a JSON number. */
 function amount(value: unknown, field: string) {
@@ -165,4 +165,30 @@ export function checkUploadList(value: unknown): UploadList {
   for (const key of ["max_file_bytes", "max_files"]) count(limits[key], `limits.${key}`);
   for (const type of list(limits.file_types, "limits.file_types")) oneOf(type, UPLOAD_FILE_TYPES, "limits.file_types");
   return value as UploadList;
+}
+
+export function checkInspection(value: unknown): Inspection {
+  const body = object(value, "inspection");
+  checkUpload(body.upload);
+  for (const item of list(body.files, "files")) {
+    const file = object(item, "files");
+    text(file.file_id, "files.file_id");
+    // A missing value must not read as "no problem".
+    if (file.problem !== null) {
+      const problem = object(file.problem, "files.problem");
+      oneOf(problem.code, FILE_PROBLEMS, "files.problem.code");
+      text(problem.detail, "files.problem.detail");
+    }
+    if (file.encoding !== null) oneOf(file.encoding, ["utf-8", "utf-16"], "files.encoding");
+    if (file.delimiter !== null) oneOf(file.delimiter, [",", ";", "\t", "|"], "files.delimiter");
+    for (const part of list(file.sheets, "files.sheets")) {
+      const sheet = object(part, "sheets");
+      if (sheet.name !== null) text(sheet.name, "sheets.name");
+      flag(sheet.is_hidden, "sheets.is_hidden");
+      for (const key of ["rows", "columns", "formula_cells"]) count(sheet[key], `sheets.${key}`, 0);
+      if (sheet.header_row !== null) count(sheet.header_row, "sheets.header_row");
+      for (const header of list(sheet.headers, "sheets.headers")) text(header, "sheets.headers");
+    }
+  }
+  return value as Inspection;
 }

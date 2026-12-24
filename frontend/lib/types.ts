@@ -150,3 +150,37 @@ export interface UploadList {
   uploads: Upload[];
   limits: { max_file_bytes: number; max_files: number; file_types: UploadFileType[] };
 }
+
+/** Why a file was refused. `detail` is the sentence to show. */
+export const FILE_PROBLEMS = [
+  "has_password", "has_macros", "has_external_links", "has_embedded_files", "unsafe_path", "expands_too_much",
+  "too_many_parts", "too_many_sheets", "too_many_rows", "too_many_columns", "cell_too_long", "too_complex", "too_slow",
+  "unknown_encoding", "not_text", "no_table", "broken_file",
+] as const;
+
+export interface InspectedSheet {
+  /** Null for a CSV file. */
+  name: string | null;
+  is_hidden: boolean;
+  /** Rows with something in them, the header included. */
+  rows: number;
+  columns: number;
+  /** A guess: the fullest of the first rows. Null if the sheet is empty. */
+  header_row: number | null;
+  headers: string[];
+  formula_cells: number;
+}
+
+export interface InspectedFile {
+  file_id: string;
+  problem: { code: (typeof FILE_PROBLEMS)[number]; detail: string } | null;
+  encoding: "utf-8" | "utf-16" | null;
+  delimiter: "," | ";" | "\t" | "|" | null;
+  sheets: InspectedSheet[];
+}
+
+/** The server shows `files` once and does not keep it. */
+export interface Inspection {
+  upload: Upload;
+  files: InspectedFile[];
+}

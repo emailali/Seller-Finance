@@ -2,8 +2,11 @@
 
 import asyncio
 import hashlib
+import io
 import threading
+import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
@@ -536,3 +539,183 @@ def test_the_database_has_the_same_size_limit(owner_browser, owner):
     file = send(owner_browser, upload).json()
     with pytest.raises(psycopg.errors.CheckViolation):
         owner.execute("update app.upload_files set size_bytes = %s where id = %s", [MAX_FILE_BYTES + 1, file["id"]])
+
+
+# Inspect
+
+
+def inspect(person, upload: str):
+    return person.post(f"{PATH}/{upload}/inspect")
+
+
+def excel_with(name: str) -> bytes:
+    """Enough to be recognised as an Excel file with one unwanted part."""
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr(name, "x")
+    return packed.getvalue()
+
+
+def test_inspect_describes_every_file_and_moves_on(owner_browser, raw_folder):
+    upload = start(owner_browser)
+    first = send(owner_browser, upload).json()
+    second = send(owner_browser, upload, "a;b;c\n1;2;3\n".encode("utf-16")).json()
+    response = inspect(owner_browser, upload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["upload"] == get(owner_browser, upload)
+    assert (body["upload"]["state"], body["upload"]["failure_code"]) == ("inspected", None)
+    assert body["files"][0] == {
+        "file_id": first["id"],
+        "problem": None,
+        "encoding": "utf-8",
+        "delimiter": ",",
+        "sheets": [
+            {
+                "name": None,
+                "is_hidden": False,
+                "rows": 2,
+                "columns": 2,
+                "header_row": 1,
+                "headers": ["order_ref", "amount"],
+                "formula_cells": 0,
+            }
+        ],
+    }
+    assert (body["files"][1]["file_id"], body["files"][1]["encoding"]) == (second["id"], "utf-16")
+    assert len(stored(raw_folder)) == 2, "the next step still needs them"
+    assert inspect(owner_browser, upload).json() == body, "a retry after a lost answer"
+    refused(send(owner_browser, upload, b"x,y"), 409, "no longer takes files")
+
+
+def test_one_bad_file_ends_the_upload_and_deletes_every_file(owner_browser, raw_folder, owner):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    bad = send(owner_browser, upload, excel_with("xl/vbaProject.bin"), "xlsx").json()
+    body = inspect(owner_browser, upload).json()
+    assert (body["upload"]["state"], body["upload"]["failure_code"]) == ("failed", "has_macros")
+    assert all(file["raw_deleted_at"] for file in body["upload"]["files"])
+    assert stored(raw_folder) == []
+    good_file, bad_file = body["files"]
+    assert good_file["problem"] is None
+    assert (bad_file["file_id"], bad_file["problem"]["code"], bad_file["sheets"]) == (bad["id"], "has_macros", [])
+    assert "macros" in bad_file["problem"]["detail"]
+    refused(inspect(owner_browser, upload), 409, "has ended")
+    events = owner.execute("select event_type, details from app.audit_events where entity_id = %s", [upload]).fetchall()
+    assert events == [("upload.refused", {"problem": "has_macros"})]
+
+
+def test_there_must_be_a_file(owner_browser):
+    refused(inspect(owner_browser, start(owner_browser)), 409, "Add one first")
+
+
+def test_a_file_that_did_not_arrive_can_be_sent_again(owner_browser, raw_folder):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    [path] = [path for path in raw_folder.rglob("*") if path.is_file()]
+    for damage in (lambda: path.write_bytes(b"something,else"), path.unlink):
+        damage()
+        refused(inspect(owner_browser, upload), 409, "Send it again")
+        assert get(owner_browser, upload)["state"] == "uploaded"
+        assert send(owner_browser, upload).status_code == 200
+    assert inspect(owner_browser, upload).json()["upload"]["state"] == "inspected"
+
+
+@pytest.mark.parametrize("fault", [RawFilesUnavailable, uploads.InspectionUnavailable])
+def test_a_fault_on_our_side_leaves_the_upload_as_it_is(owner_browser, store, raw_folder, monkeypatch, fault):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+
+    def fail(*_, **__):
+        raise fault
+
+    if fault is RawFilesUnavailable:
+        monkeypatch.setattr(store, "get", fail)
+    else:
+        monkeypatch.setattr(uploads, "inspect_file", fail)
+    refused(inspect(owner_browser, upload), 503, "cannot be checked right now")
+    assert get(owner_browser, upload)["state"] == "uploaded"
+    assert stored(raw_folder) == [CSV]
+    monkeypatch.undo()
+    assert inspect(owner_browser, upload).status_code == 200, "its place is free again"
+
+
+@pytest.mark.parametrize("meanwhile", ["cancel", "add"])
+def test_a_change_during_the_check(owner_browser, monkeypatch, meanwhile):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    real = uploads.inspect_file
+
+    def change_then_inspect(*arguments, **options):
+        done = cancel(owner_browser, upload) if meanwhile == "cancel" else send(owner_browser, upload, b"p,q")
+        assert done.status_code in (200, 201)
+        return real(*arguments, **options)
+
+    monkeypatch.setattr(uploads, "inspect_file", change_then_inspect)
+    if meanwhile == "cancel":
+        refused(inspect(owner_browser, upload), 409, "has ended")
+        assert get(owner_browser, upload)["state"] == "cancelled"
+    else:
+        refused(inspect(owner_browser, upload), 409, "changed while")
+        monkeypatch.undo()
+        assert len(inspect(owner_browser, upload).json()["files"]) == 2
+
+
+def test_one_check_at_a_time(owner_browser, api, monkeypatch):
+    monkeypatch.setattr(uploads, "INSPECTION_WAIT_SECONDS", 0.1)
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    with api.state.inspection_places:
+        refused(inspect(owner_browser, upload), 503, "being checked")
+    assert inspect(owner_browser, upload).status_code == 200
+
+
+def test_all_files_share_the_time_of_one(owner_browser, monkeypatch):
+    upload = start(owner_browser)
+    for number in range(3):
+        send(owner_browser, upload, CSV + str(number).encode())
+    monkeypatch.setattr(uploads, "MAX_SECONDS", 1)
+    given = []
+
+    def slow(_, __, seconds, **___):
+        given.append(seconds)
+        time.sleep(0.3)
+        return uploads.Findings(problem=None)
+
+    monkeypatch.setattr(uploads, "inspect_file", slow)
+    inspect(owner_browser, upload)
+    assert given == sorted(given, reverse=True)
+    assert given[2] < 0.5
+
+
+def test_an_overdue_file_is_not_opened(owner_browser, owner):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    owner.execute(
+        """update app.upload_files
+           set created_at = now() - interval '25 hours', raw_expires_at = now() - interval '1 hour'
+           where upload_batch_id = %s""",
+        [upload],
+    )
+    refused(inspect(owner_browser, upload), 409, "no files to check")
+
+
+def test_who_may_inspect(owner_browser, join, browser, new_organization):
+    upload = start(owner_browser)
+    send(owner_browser, upload)
+    refused(inspect(join("viewer"), upload), 403, "view this but not change")
+    stranger = browser()
+    new_organization("Other shop", "stranger@example.com")
+    stranger.sign_in("stranger@example.com")
+    assert inspect(stranger, upload).json() == inspect(stranger, str(uuid.uuid4())).json()
+    refused(inspect(stranger, upload), 404)
+    assert get(owner_browser, upload)["state"] == "uploaded"
+
+
+def test_the_headers_are_not_stored(owner_browser, owner):
+    """Without a header row, the first line of a file is data."""
+    upload = start(owner_browser)
+    send(owner_browser, upload, "Fatima Example,0501234567\nOmar Example,0507654321\n".encode())
+    assert "Fatima Example" in inspect(owner_browser, upload).text
+    for table in ("upload_batches", "upload_files", "audit_events"):
+        assert "Fatima" not in str(owner.execute(f"select t::text from app.{table} t").fetchall())

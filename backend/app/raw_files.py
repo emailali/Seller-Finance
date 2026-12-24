@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -30,9 +30,20 @@ class RawFilesUnavailable(Exception):
     """The store did not confirm. After `put` or `delete`, assume that the file may exist."""
 
 
+class RawFileMissing(Exception):
+    """The store has no such file."""
+
+
 class RawFileStore(Protocol):
     def put(self, key: str, file: BinaryIO, size: int) -> None:
         """Saves the file from its start, and replaces one with the same key. Raises RawFilesUnavailable."""
+        ...
+
+    def get(self, key: str, target: BinaryIO) -> None:
+        """Writes the file to `target`, and at most one byte over the limit. The caller compares the SHA-256.
+
+        Raises RawFileMissing or RawFilesUnavailable.
+        """
         ...
 
     def delete(self, key: str) -> None:
@@ -44,6 +55,15 @@ def _chunks(file: BinaryIO) -> Iterator[bytes]:
     file.seek(0)
     while chunk := file.read(_CHUNK):
         yield chunk
+
+
+def _copy(chunks: Iterable[bytes], target: BinaryIO) -> None:
+    left = MAX_FILE_BYTES + 1
+    for chunk in chunks:
+        target.write(chunk[:left])
+        left -= len(chunk)
+        if left <= 0:
+            return
 
 
 class LocalRawFiles:
@@ -66,6 +86,16 @@ class LocalRawFiles:
                     saved.write(chunk)
         except OSError as error:
             logger.error("A raw file could not be saved: %s", type(error).__name__)
+            raise RawFilesUnavailable from None
+
+    def get(self, key: str, target: BinaryIO) -> None:
+        try:
+            with open(self._path(key), "rb") as saved:
+                _copy(iter(lambda: saved.read(_CHUNK), b""), target)
+        except FileNotFoundError:
+            raise RawFileMissing from None
+        except OSError as error:
+            logger.error("A raw file could not be read: %s", type(error).__name__)
             raise RawFilesUnavailable from None
 
     def delete(self, key: str) -> None:
@@ -102,6 +132,20 @@ class SupabaseRawFiles:
             content=_chunks(file),
             headers={"Content-Type": "application/octet-stream", "Content-Length": str(size), "x-upsert": "true"},
         )
+        _expect_ok(response)
+
+    def get(self, key: str, target: BinaryIO) -> None:
+        try:
+            with self._client.stream("GET", f"/object/{BUCKET}/{key}") as response:
+                if response.status_code == 200:
+                    _copy(response.iter_bytes(_CHUNK), target)
+                    return
+                response.read()
+        except httpx2.HTTPError as error:
+            logger.error("Supabase Storage did not answer: %s", type(error).__name__)
+            raise RawFilesUnavailable from None
+        if _error_code(response) in ("NoSuchKey", "NoSuchBucket"):
+            raise RawFileMissing
         _expect_ok(response)
 
     def delete(self, key: str) -> None:

@@ -1,10 +1,10 @@
 import {
-  checkExpense, checkExpenseList, checkFlags, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
+  checkExpense, checkExpenseList, checkFlags, checkInspection, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Marketplace, Me, OverviewResponse, Upload, UploadFile,
+  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Inspection, Marketplace, Me, OverviewResponse, Upload, UploadFile,
   UploadFileType, UploadList,
 } from "./types";
 
@@ -58,6 +58,8 @@ export interface UploadsApi {
   startUpload(): Promise<Upload>;
   /** Sending the same file again is safe. `signal` stops a file halfway, and the server then keeps nothing of it. */
   addUploadFile(id: string, file: Blob, type: UploadFileType, signal?: AbortSignal): Promise<UploadFile>;
+  /** Opens every file, which can take a minute. One bad file ends the upload, so look at `upload.state`. */
+  inspectUpload(id: string): Promise<Inspection>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -151,6 +153,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     startUpload: () => request("/v1/uploads", checkUpload, { method: "POST" }),
     addUploadFile: (id, file, type, signal) =>
       request(`${upload(id)}/files?file_type=${type}`, checkUploadFile, { method: "POST", file, signal }),
+    inspectUpload: (id) => request(`${upload(id)}/inspect`, checkInspection, { method: "POST" }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),

@@ -1,7 +1,7 @@
 # Backend
 
 FastAPI service for Python 3.12 or later. It has sign-in, organizations, members, expenses and file uploads.
-Uploaded files are not read yet, and there are no reports.
+Uploaded files are opened and described, but no figures are read from them yet, and there are no reports.
 
 | File | Holds |
 | --- | --- |
@@ -17,6 +17,7 @@ Uploaded files are not read yet, and there are no reports.
 | `app/sign_in_limits.py` | Limits on password guessing |
 | `app/admin.py` | The command that creates an organization |
 | `app/auth.py`, `app/organizations.py`, `app/expenses.py`, `app/uploads.py` | Endpoints |
+| `app/inspection.py`, `app/inspect_worker.py` | Open an uploaded file in a locked-down process |
 | `app/raw_files.py` | Where uploaded files wait: a private Supabase bucket, or a local folder |
 | `app/requests.py` | What every request body has in common |
 | `app/audit.py` | Writes to `audit_events` |
@@ -84,6 +85,7 @@ the question. If the owner has no other organization, it opens at their next sig
 | `GET /v1/uploads/{id}` | Member | One upload with its files |
 | `POST /v1/uploads` | Owner, accountant | Starts an upload |
 | `POST /v1/uploads/{id}/files?file_type=csv` | Owner, accountant | Adds one file, `csv` or `xlsx`. The body is the file itself |
+| `POST /v1/uploads/{id}/inspect` | Owner, accountant | Opens every file and describes its tables. One bad file ends the upload |
 | `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 
 Every change needs three things: an allowed `Origin`, JSON if there is a body (or a file, at the one address that takes files),
@@ -118,7 +120,12 @@ The full contract is in `docs/SYSTEM_ARCHITECTURE.md`.
   stored only while its upload is locked and open, so cancelling never leaves one behind.
 - **While it arrives,** the file is in a temporary file without a name, which disappears with the process.
 - **One process only:** the limit on files at the same time is in memory, like the sign-in limits.
-- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, only cancelling deletes it.
+- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, a file is deleted only when its upload is cancelled or
+  refused.
+- **Opening a file** happens in `inspect_worker.py`, a process with no environment, network, files or other programs, 256 MB of
+  memory and 60 seconds. That needs seccomp, a Linux feature. If the server does not have it, the API answers 503 and opens nothing.
+  On a Mac or Windows computer in development, the process runs without these limits.
+- **One at a time:** an inspection can take a processor for a minute, so the API runs one at once.
 
 | Status | Meaning |
 | --- | --- |
