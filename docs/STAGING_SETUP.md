@@ -97,19 +97,19 @@ The sign-in code, its limits and the administrator command are built and tested 
 2. Done: ran the workflow **Migrate the staging database** with `up`. It needs the `MIGRATION_DATABASE_URL` secret.
 3. Done: in the SQL Editor of Supabase, the owner gives the API its own password, then deletes the saved query. A long one with only
    letters and digits needs no encoding in the URL: `alter role app_backend password '<new password>';`
-4. Done, except one value: the API and the frontend are deployed on their addresses. `NEXT_PUBLIC_API_BASE_URL` was saved as a
-   Markdown link, so the app could not open. The build now refuses that.
-5. Prepare the signed-in check:
+4. Done: the API and the frontend are deployed on their addresses. `NEXT_PUBLIC_API_BASE_URL` was first saved as a Markdown link,
+   so the app could not open. The build now refuses that.
+5. Done: prepare the signed-in check:
    - In Supabase > Authentication > Users, add `check-owner-a@ledgerpulse.org`, `check-owner-b@ledgerpulse.org` and
      `check-viewer@ledgerpulse.org`, already confirmed, all with one long password that is used nowhere else.
    - Save that password as the GitHub Actions secret `STAGING_CHECK_PASSWORD`.
    - In the Render shell of the API, in the `backend` folder, give the two owners an organization each:
      `python -m app.admin create-organization --name "Check A" --owner-email check-owner-a@ledgerpulse.org`
      `python -m app.admin create-organization --name "Check B" --owner-email check-owner-b@ledgerpulse.org`
-6. Run the workflow **Check staging**. It signs in as all three, saves and deletes an invented expense, and tries to cross from one
+6. Done on 2026-12-24, 37 of 37 passed: run the workflow **Check staging**. It signs in as all three, saves and deletes an invented expense, and tries to cross from one
    organization to the other. It can run again after every deploy.
 
-## Checked live on 2026-12-23, without an account
+## Checked live on 2026-12-23 and 2026-12-24
 
 - Both addresses answer over HTTPS. `/ready` passes, so the API reaches the database as `app_backend` and cannot bypass row-level
   security.
@@ -117,6 +117,10 @@ The sign-in code, its limits and the administrator command are built and tested 
 - The sixth wrong password from one address gets 429, and a second address is counted apart. Invented `X-Forwarded-For`,
   `True-Client-IP`, `X-Real-IP` and `Forwarded` headers change nothing, and Cloudflare itself refuses a request that brings its own
   `CF-Connecting-IP`.
-- **Open:** about 50 wrong sign-ins from many addresses within two minutes made sign-in answer 503 for a while. That fits
-  Supabase counting everyone against the address of the API, so check **Enable IP address forwarding**, then test again.
+- Many visitors at once: with **Enable IP address forwarding** off, about 50 wrong sign-ins from many addresses made sign-in answer
+  503 for a while (12 of 38). With it on, the same test gave no 503 (0 of 38). Keep it on.
+- The app opens on every page with the sign-in screen, and a wrong password gets a clear message.
+- **Check staging** passed: cookie, expenses, versions, reversal, the separation of two organizations, the viewer role, a removed
+  member, CSRF and sign-out.
+- **Not seen yet:** the signed-in pages of the live app in a browser. The same screens were checked against a local backend.
 - **Open, small:** no `Strict-Transport-Security` header yet. Add it before Gate S.

@@ -75,8 +75,9 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 9: contract tests between `frontend/lib/contract.ts` and the API
 - [x] Day 10, code: Supabase Auth provider, member emails (D15), limits on sign-in, organizations closed to users (D14)
 - [x] Day 10, GitHub: private repository, first CI run passed on 2026-12-23, and a manual workflow for the staging migrations
-- [ ] Day 10, deploy (**in progress**, state in `STAGING_SETUP.md`): Supabase is migrated and both services run on Render. A visitor
-  cannot fake `CLIENT_IP_HEADER`. Left: the workflow **Check staging**, and the shared sign-in limit at Supabase
+- [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
+  visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
+- [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
   shares nothing with staging
 - [ ] Before the first invited customer (no day yet): a page to set and reset a password, and an email sender. Until then, accounts and
