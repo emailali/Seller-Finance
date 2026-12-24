@@ -2,6 +2,7 @@
 
 import { FlaskConical } from "lucide-react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback } from "react";
 import { useExpenses } from "@/components/expenses/expense-provider";
 import { useFilters } from "@/components/layout/filters-provider";
@@ -80,10 +81,12 @@ export function Overview() {
         <div className="grid gap-4 md:grid-cols-2">
           {expenseCard}
           <Card>
-            <h2 className="font-semibold">Sales and payout figures are not available yet</h2>
+            <h2 className="font-semibold">Sales and payout figures are in Analytics</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              The reports that use your uploads are still being built. No estimate is shown in their place.
+              They come from your saved statements. The contribution and the figures by product are still being built,
+              and no estimate is shown in their place.
             </p>
+            <Button asChild variant="outline" className="mt-4"><Link href="/analytics">Open Analytics</Link></Button>
           </Card>
         </div>
       </div>

@@ -244,7 +244,7 @@ test("an account without an organization and a server that is down are both expl
 test("without reports the Overview shows real expenses and no other figure", async () => {
   server.signIn();
   open();
-  await screen.findByText("Sales and payout figures are not available yet");
+  await screen.findByText("Sales and payout figures are in Analytics");
   await screen.findByText("10.00");
   assert.ok(!screen.queryByText("Net Sales (Ex-VAT)"));
 });

@@ -1,12 +1,12 @@
 import {
-  checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
+  checkAnalytics, checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
   checkImportResult, checkPreview,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
+  AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
 } from "./types";
 
@@ -26,6 +26,8 @@ export interface ReportQuery extends Period {
 export interface FinanceApi {
   /** Null while the server has no reports yet. */
   getOverview(query: ReportQuery): Promise<OverviewResponse | null>;
+  /** What the saved statements add up to. Null on sample data, which has no statements. */
+  getAnalytics(query: ReportQuery): Promise<Analytics | null>;
   /** Null while the server has no reports yet. */
   listAdvisorFlags(marketplace: Marketplace): Promise<AdvisorFlag[] | null>;
   /** Always every entry. `period` narrows the actual totals only. */
@@ -145,6 +147,8 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     // Report routes arrive with the financial engine. Until then the server answers 404.
     getOverview: ({ from, to, marketplace }) =>
       request(`/v1/overview?${new URLSearchParams({ from, to, marketplace })}`, checkOverview).catch(orNullOn(404)),
+    getAnalytics: ({ from, to, marketplace }) =>
+      request(`/v1/analytics?${new URLSearchParams({ from, to, marketplace })}`, checkAnalytics),
     listAdvisorFlags: (marketplace) =>
       request(`/v1/advisor/flags?${new URLSearchParams({ marketplace })}`, checkFlags).catch(orNullOn(404)),
     listExpenses: (period) =>

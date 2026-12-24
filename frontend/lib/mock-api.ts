@@ -164,6 +164,7 @@ const respond = <T>(value: T, ms = 120) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
 export const mockApi: FinanceApi = {
+  getAnalytics: async () => null,
   async getOverview({ from, to, marketplace }) {
     const channels: Channel[] = marketplace === "all" ? ["amazon_ae", "noon"] : [marketplace];
     let sales = 0n;

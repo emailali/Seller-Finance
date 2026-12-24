@@ -215,6 +215,18 @@ class Statement:
     last: date | None = None
 
 
+@dataclass(frozen=True)
+class Exact:
+    """Counts, and sums of money. Each pair is a number of rows or lines and their amount."""
+
+    rows_read: int
+    converted: int
+    ignored: int
+    held: tuple[int, Decimal]
+    lines: dict[LineType, tuple[int, Decimal]]
+    orders: tuple[int, Decimal]
+
+
 class Book:
     """Adds up what the rows are, and keeps the rows themselves in a file. Its memory does not grow with them."""
 
@@ -340,6 +352,19 @@ class Book:
         digest = self._digest.copy()
         digest.update(json.dumps(also).encode())
         return digest.hexdigest()
+
+    def exact(self) -> "Exact":
+        """What saving has to give, without rounding."""
+        held = self._reasons.values()
+        with money_context():
+            return Exact(
+                rows_read=self.rows_read,
+                converted=self._converted,
+                ignored=sum(self._ignored.values()),
+                held=(sum(int(count) for count, _ in held), sum((total for _, total in held), ZERO)),
+                lines={kind: (int(count), total) for kind, (count, total) in self._totals.items()},
+                orders=(self._orders.orders, self._orders.item_price),
+            )
 
     def result(self) -> dict[str, Any]:
         with money_context():

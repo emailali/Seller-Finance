@@ -337,3 +337,111 @@ export interface ImportResult extends Reading {
   confirmed_at: string;
   replaced: Replaces;
 }
+
+export const DEDUCTIONS = [
+  "commission", "fulfilment", "storage", "advertising", "other_fees", "vat_on_fees", "refunds", "adjustments", "reserve",
+] as const;
+export type DeductionKey = (typeof DEDUCTIONS)[number];
+export type Balance = (typeof BALANCES)[number];
+export const HEALTH_STATES = ["empty", "discrepancy", "held_rows", "cannot_check", "matched"] as const;
+export const NOT_COUNTED = ["same_money", "payout_list", "orders", "no_statement"] as const;
+
+export interface AnalyticsAmount {
+  amount: DecimalString;
+  /** Null if no statement ended in the earlier range. */
+  previous: DecimalString | null;
+  change_percent: string | null;
+  status: DataStatus;
+}
+
+/** Everything that ended on one day, or in one month. */
+export interface AnalyticsPoint {
+  from: string;
+  to: string;
+  statements: number;
+  gross_sales: DecimalString;
+  net_payout: DecimalString;
+  /** In no other figure. */
+  held_amount: DecimalString;
+  held_rows: number;
+  converted_rows: number;
+  fee_drag_percent: string | null;
+  held_percent: string | null;
+  vat_on_sales: DecimalString;
+  vat_on_fees: DecimalString;
+  lines_without_vat_facts: number;
+  balance: Balance;
+}
+
+export interface AnalyticsStatement {
+  /** Null for rows that belong to no statement. */
+  id: string | null;
+  upload_id: string;
+  statement_ref: string | null;
+  marketplace: (typeof SELLER_MARKETPLACES)[number];
+  account: string;
+  report_type: ReportType;
+  period_start: string | null;
+  ended_on: string;
+  is_counted: boolean;
+  not_counted: (typeof NOT_COUNTED)[number] | null;
+  gross_sales: DecimalString;
+  net_payout: DecimalString;
+  stated_payout: DecimalString | null;
+  difference: DecimalString | null;
+  held_amount: DecimalString;
+  held_rows: number;
+  converted_rows: number;
+  /** Against the total in the report itself, Noon's list of payouts, and the bank. */
+  balance: Balance;
+  payout_list: Balance;
+  bank: Balance;
+  deductions: Partial<Record<DeductionKey, DecimalString>>;
+}
+
+export interface Analytics {
+  period: { from: string; to: string };
+  previous_period: { from: string; to: string };
+  marketplace: Marketplace;
+  health: {
+    state: (typeof HEALTH_STATES)[number];
+    statements: number;
+    balances: Record<Balance, number>;
+    held_rows: number;
+    uploads_waiting: number;
+    last_saved_at: string | null;
+  };
+  figures: {
+    gross_sales: AnalyticsAmount;
+    net_payout: AnalyticsAmount;
+    fee_drag: { percent: string | null; previous: string | null; status: DataStatus };
+    vat: {
+      on_sales: DecimalString;
+      on_fees: DecimalString;
+      sales_without_vat_facts: DecimalString;
+      fees_without_vat_facts: DecimalString;
+      lines_without_vat_facts: number;
+      status: DataStatus;
+    };
+    held: {
+      rows: number;
+      rows_read: number;
+      percent: string | null;
+      previous: string | null;
+      amount: DecimalString;
+      rows_without_amount: number;
+      status: DataStatus;
+    };
+  };
+  points: AnalyticsPoint[];
+  points_are_months: boolean;
+  /** An amount above zero lowers the payout. */
+  deductions: { key: DeductionKey; amount: DecimalString; percent_of_sales: string | null }[];
+  /** Gross sales + this - all deductions = net payout. */
+  vat_on_sales_in_payout: DecimalString;
+  /** Newest first. Can be shorter than `statements_total`. */
+  statements: AnalyticsStatement[];
+  statements_total: number;
+  /** The latest statement in any range. */
+  latest_statement_on: string | null;
+}

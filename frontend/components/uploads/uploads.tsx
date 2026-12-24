@@ -29,8 +29,13 @@ type View =
   /** Something went wrong on the way. The upload still waits on the server. */
   | { at: "stopped"; id: string; message: string };
 
-export function Uploads() {
-  if (uploadsApi) return <LiveUploads client={uploadsApi} />;
+interface UploadsProps {
+  /** A saved upload to show on arrival. */
+  openId?: string;
+}
+
+export function Uploads({ openId }: UploadsProps) {
+  if (uploadsApi) return <LiveUploads client={uploadsApi} openId={openId} />;
   return (
     <Card className="max-w-2xl">
       <h2 className="font-semibold">Uploads need the real backend</h2>
@@ -46,7 +51,7 @@ const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : 
 /** The server looked at this file and does not want it. Sending it again would not help. */
 const isRefusal = (cause: unknown) => cause instanceof ApiError && [413, 415, 422].includes(cause.status);
 
-function LiveUploads({ client }: { client: UploadsApi }) {
+function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) {
   const canEdit = useSession()?.organization.role !== "viewer";
   const load = useCallback(
     async () => {
@@ -70,7 +75,12 @@ function LiveUploads({ client }: { client: UploadsApi }) {
   const run = useRef(new AbortController());
   /** Then the first heading takes the focus, because the button that had it is gone. */
   const [cameBack, setCameBack] = useState(false);
-  useEffect(() => () => run.current.abort(), []);
+  useEffect(() => {
+    if (openId) void read(openId, null, begin());
+    return () => run.current.abort();
+    // Only on arrival. The page starts afresh for another id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const accounts = data?.accounts ?? [];
   const accountId = chosenAccount || (accounts.length === 1 ? accounts[0].id : "");

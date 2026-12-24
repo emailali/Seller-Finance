@@ -64,7 +64,8 @@ Rules:
 7. `POST /v1/uploads/{id}/preview` reads the rows again and shows the same, with a `preview_fingerprint`. The upload becomes `previewed`.
 8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
 9. `GET /v1/uploads/{id}/result` shows what was saved, as it was at that moment.
-10. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+10. `GET /v1/analytics` adds up the saved statements. `/uploads?result={id}` in the app opens the result behind one of them.
+11. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
 Upload      id, state, failure_code | null, report_type | null, created_at, files[]

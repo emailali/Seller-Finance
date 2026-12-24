@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Card } from "@/components/shared/card";
 import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
@@ -132,7 +133,8 @@ export function ResultView({ result, account, fileName, onDone }: ResultViewProp
       <ReadingReport reading={result} fileName={fileName} />
       <Replaced replaces={result.replaced} isDone />
       <p className="text-sm text-muted-foreground">
-        This shows the upload as it was when it was saved. The Overview does not use it yet: its reports are still being built.
+        This shows the upload as it was when it was saved. Its
+        figures are in <Link href="/analytics" className="font-medium text-primary-ink underline-offset-4 hover:underline">Analytics</Link>.
       </p>
     </div>
   );

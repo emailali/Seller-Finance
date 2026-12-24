@@ -1,5 +1,6 @@
 import { toFils } from "./money.ts";
 import {
+  DEDUCTIONS, HEALTH_STATES, NOT_COUNTED, type Analytics,
   BALANCES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, type ImportResult, type Preview, type Validation,
   EXPENSE_CATEGORIES, FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES,
   UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
@@ -371,4 +372,99 @@ export function checkImportResult(value: unknown): ImportResult {
   text(body.confirmed_at, "confirmed_at");
   checkReplaces(body.replaced);
   return value as ImportResult;
+}
+
+function percent(value: unknown, field: string) {
+  if (typeof value !== "string" || !/^-?\d+\.\d$/.test(value)) fail(field);
+}
+
+export function checkAnalytics(value: unknown): Analytics {
+  const body = object(value, "analytics");
+  const range = (part: unknown, field: string) => {
+    const { from, to } = object(part, field);
+    day(from, `${field}.from`);
+    day(to, `${field}.to`);
+  };
+  const amounts = (part: Json, names: string[], field: string) => {
+    for (const name of names) amount(part[name], `${field}.${name}`);
+  };
+  const counts = (part: Json, names: string[], field: string) => {
+    for (const name of names) count(part[name], `${field}.${name}`, 0);
+  };
+  range(body.period, "period");
+  range(body.previous_period, "previous_period");
+  oneOf(body.marketplace, MARKETPLACES, "marketplace");
+
+  const health = object(body.health, "health");
+  oneOf(health.state, HEALTH_STATES, "health.state");
+  counts(health, ["statements", "held_rows", "uploads_waiting"], "health");
+  counts(object(health.balances, "health.balances"), [...BALANCES], "health.balances");
+  orNull(health.last_saved_at, text, "health.last_saved_at");
+
+  const figures = object(body.figures, "figures");
+  for (const name of ["gross_sales", "net_payout"]) {
+    const figure = object(figures[name], name);
+    amount(figure.amount, `${name}.amount`);
+    orNull(figure.previous, amount, `${name}.previous`);
+    orNull(figure.change_percent, percent, `${name}.change_percent`);
+    oneOf(figure.status, STATUSES, `${name}.status`);
+  }
+  for (const name of ["fee_drag", "held"]) {
+    const figure = object(figures[name], name);
+    orNull(figure.percent, percent, `${name}.percent`);
+    orNull(figure.previous, percent, `${name}.previous`);
+    oneOf(figure.status, STATUSES, `${name}.status`);
+  }
+  const held = object(figures.held, "held");
+  counts(held, ["rows", "rows_read", "rows_without_amount"], "held");
+  amount(held.amount, "held.amount");
+  const vat = object(figures.vat, "vat");
+  amounts(vat, ["on_sales", "on_fees", "sales_without_vat_facts", "fees_without_vat_facts"], "vat");
+  counts(vat, ["lines_without_vat_facts"], "vat");
+  oneOf(vat.status, STATUSES, "vat.status");
+
+  for (const item of list(body.points, "points")) {
+    const point = object(item, "points");
+    range(point, "points");
+    amounts(point, ["gross_sales", "net_payout", "held_amount", "vat_on_sales", "vat_on_fees"], "points");
+    counts(point, ["statements", "held_rows", "converted_rows", "lines_without_vat_facts"], "points");
+    orNull(point.fee_drag_percent, percent, "points.fee_drag_percent");
+    orNull(point.held_percent, percent, "points.held_percent");
+    oneOf(point.balance, BALANCES, "points.balance");
+  }
+  flag(body.points_are_months, "points_are_months");
+
+  for (const item of list(body.deductions, "deductions")) {
+    const deduction = object(item, "deductions");
+    oneOf(deduction.key, DEDUCTIONS, "deductions.key");
+    amount(deduction.amount, "deductions.amount");
+    orNull(deduction.percent_of_sales, percent, "deductions.percent_of_sales");
+  }
+  amount(body.vat_on_sales_in_payout, "vat_on_sales_in_payout");
+
+  for (const item of list(body.statements, "statements")) {
+    const row = object(item, "statements");
+    orNull(row.id, text, "statements.id");
+    text(row.upload_id, "statements.upload_id");
+    orNull(row.statement_ref, text, "statements.statement_ref");
+    oneOf(row.marketplace, SELLER_MARKETPLACES, "statements.marketplace");
+    text(row.account, "statements.account");
+    oneOf(row.report_type, REPORT_TYPES, "statements.report_type");
+    orNull(row.period_start, day, "statements.period_start");
+    day(row.ended_on, "statements.ended_on");
+    flag(row.is_counted, "statements.is_counted");
+    orNull(row.not_counted, (reason, field) => oneOf(reason, NOT_COUNTED, field), "statements.not_counted");
+    amounts(row, ["gross_sales", "net_payout", "held_amount"], "statements");
+    orNull(row.stated_payout, amount, "statements.stated_payout");
+    orNull(row.difference, amount, "statements.difference");
+    counts(row, ["held_rows", "converted_rows"], "statements");
+    for (const name of ["balance", "payout_list", "bank"]) oneOf(row[name], BALANCES, `statements.${name}`);
+    for (const [name, value] of Object.entries(object(row.deductions, "statements.deductions"))) {
+      oneOf(name, DEDUCTIONS, "statements.deductions");
+      amount(value, `statements.deductions.${name}`);
+    }
+  }
+  count(body.statements_total, "statements_total", 0);
+  orNull(body.latest_statement_on, day, "latest_statement_on");
+  return value as Analytics;
 }

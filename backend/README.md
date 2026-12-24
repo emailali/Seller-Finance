@@ -22,6 +22,8 @@ Uploaded files are opened and described, but no figures are read from them yet, 
 | `app/marketplace_accounts.py` | The seller accounts that uploads belong to |
 | `app/raw_files.py` | Where uploaded files wait: a private Supabase bucket, or a local folder |
 | `app/requests.py` | What every request body has in common |
+| `app/balance.py` | The balance tests, and reading back what Confirm saved |
+| `app/analytics.py` | The figures of the Analytics page |
 | `app/audit.py` | Writes to `audit_events` |
 
 ## Run it
@@ -94,6 +96,7 @@ the question. If the owner has no other organization, it opens at their next sig
 | `POST /v1/uploads/{id}/preview` | Owner, accountant | Shows what would be saved and replaced, with a fingerprint |
 | `POST /v1/uploads/{id}/confirm` | Owner, accountant | Saves exactly that preview, once. Needs an `Idempotency-Key` header |
 | `GET /v1/uploads/{id}/result` | Member | What was saved and what is held |
+| `GET /v1/analytics?from&to&marketplace` | Member | Sales, payout, fees, VAT and held rows of the saved statements, with the state of every check |
 | `GET`, `POST /v1/marketplace-accounts` | Any member, owner or accountant | The marketplace accounts of the organization |
 | `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 

@@ -61,6 +61,11 @@ export function toPlotValue(value: DecimalString): number {
   return Number(toFils(value) / 100n);
 }
 
+/** The same, in whole fils, for charts of small amounts. */
+export function toPlotFils(value: DecimalString): number {
+  return Number(toFils(value));
+}
+
 export type AmountInput =
   | { ok: true; value: DecimalString }
   | { ok: false; reason: string };

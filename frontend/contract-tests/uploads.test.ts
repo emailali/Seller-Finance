@@ -178,6 +178,26 @@ test("rows are read, shown and saved after a confirmation", async () => {
   await owner.run((api) => api.cancelUpload(unclear.upload.id));
 });
 
+test("the analytics show what was saved, and nothing that was held", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const found = await owner.run((api) => api.getAnalytics(january));
+  assert.ok(found);
+  assert.equal(found.health.state, "discrepancy");
+  const { gross_sales, net_payout, held } = found.figures;
+  assert.deepEqual([gross_sales.amount, net_payout.amount, net_payout.status], ["100.00", "100.00", "discrepancy"]);
+  assert.deepEqual([held.rows, held.rows_read, held.percent, held.amount], [1, 2, "50.0", "-12.50"]);
+  const [row] = found.statements;
+  assert.deepEqual([row.statement_ref, row.balance, row.difference, row.ended_on], ["S-1", "failed", "-0.50", "2026-01-14"]);
+  assert.deepEqual(found.points.map((point) => [point.to, point.net_payout, point.held_rows]), [["2026-01-14", "100.00", 1]]);
+
+  const noon = await owner.run((api) => api.getAnalytics({ ...january, marketplace: "noon" }));
+  assert.deepEqual([noon?.health.state, noon?.statements, noon?.latest_statement_on], ["empty", [], null]);
+  const later = await owner.run((api) => api.getAnalytics({ ...january, from: "2026-02-01", to: "2026-02-28" }));
+  assert.deepEqual([later?.health.state, later?.latest_statement_on], ["empty", "2026-01-14"]);
+  assert.deepEqual(later?.previous_period, { from: "2026-01-01", to: "2026-01-31" });
+  await owner.refused(422, /first date/, (api) => api.getAnalytics({ ...january, to: "2025-01-01" }));
+});
+
 test("files that are refused", async () => {
   const { id } = await owner.run((api) => api.startUpload());
   await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, csv(), "xlsx"));

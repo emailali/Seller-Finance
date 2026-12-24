@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import (
+    analytics,
     auth,
     cleanup,
     expenses,
@@ -95,6 +96,16 @@ def create_app(
     )
     app.include_router(health.router)
     app.include_router(cleanup.router)
-    for module in (auth, organizations, expenses, marketplace_accounts, uploads, identification, validation, importing):
+    for module in (
+        auth,
+        organizations,
+        expenses,
+        marketplace_accounts,
+        uploads,
+        identification,
+        validation,
+        importing,
+        analytics,
+    ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

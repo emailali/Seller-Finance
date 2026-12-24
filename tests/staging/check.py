@@ -140,6 +140,7 @@ def run() -> None:
         hostile_file(a)
         report(a, b)
         noon_payouts(a)
+        analytics(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -409,6 +410,32 @@ def noon_payouts(a: Person) -> None:
         check("a Noon payout adds up", found == ["750.00"], (status, read))
     finally:
         a.call("POST", f"{path}/cancel")
+
+
+def analytics(a: Person, b: Person) -> None:
+    path = "/v1/analytics?from=2020-01-01&to=2100-12-31"
+    status, seen = a.call("GET", path)
+    done = status == 200 and bool(seen["statements"])
+    check("the saved statements are in the analytics", done, (status, seen))
+    if done:
+        figures = seen["figures"]
+        gross, net = (Decimal(figures[name]["amount"]) for name in ("gross_sales", "net_payout"))
+        taken = sum(Decimal(item["amount"]) for item in seen["deductions"])
+        added_up = gross + Decimal(seen["vat_on_sales_in_payout"]) - taken
+        check("sales less everything taken out is the payout", added_up == net, (added_up, net))
+        rows = [Decimal(row["net_payout"]) for row in seen["statements"] if row["is_counted"]]
+        if seen["statements_total"] == len(seen["statements"]):
+            check("the statements add up to the payout", sum(rows) == net, (sum(rows), net))
+        held = figures["held"]["rows"] > 0
+        check(
+            "held rows keep it from being called matched",
+            held and figures["net_payout"]["status"] != "matched",
+            figures,
+        )
+    uploads_of = [{row["upload_id"] for row in person.call("GET", path)[1]["statements"]} for person in (a, b)]
+    check("B sees no statement of A", not uploads_of[0] & uploads_of[1], uploads_of)
+    status, _ = Person().call("GET", path)
+    check("nobody sees them without signing in", status == 401, status)
 
 
 def signing_out(a: Person, b: Person) -> None:

@@ -47,6 +47,10 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
   read, unusual statement numbers are accepted, and a held row says which number is wrong and why. Migration 16
 - [x] Day 19: the exact-decimal calculation core (`engine.py`) and the VAT fields (`vat.py`). Confirm saves the VAT fields. No page shows
   the figures before Day 23
+- [x] Day 20: Family 1 balance tests (`balance.py`). Confirm reads back what it saved and undoes it if anything differs from the preview.
+  Statements are checked against their own total and Noon's list of payouts
+- [x] Analytics page, asked for on 2026-12-24 beside Day 20 (`analytics.py`, `frontend/components/analytics/`). Day 23 builds on it: the
+  contribution, the Overview and the flags are still to come. The status shows saved files, because v1 has no connection to the marketplaces
 
 ## Open checks on a live export
 
@@ -62,9 +66,10 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 20. These were chosen on Days 11 to 19 and can still change:
+None block Day 21. These were chosen on Days 11 to 20 and can still change:
 
-- Adjustments, such as reimbursements and penalties, are a step of their own in the bridge. They are not in the contribution
+- For overlapping days of one Noon account, Analytics adds up only the most detailed kind of report
+- The fee drag uses fees as printed. If Amazon's fees turn out to include VAT, that VAT is in it
 - Statements that were saved before Day 19 keep unknown VAT. Import them again to fill it in
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
@@ -105,6 +110,7 @@ All approved by the product owner on 2026-12-23.
 | D16 | A sign-in lasts 12 hours. `SESSION_HOURS` changes it, up to 7 days |
 | D17 | Supabase Auth checks the email and password, and the backend issues its own session cookie |
 | D18 | A 20th table, `sessions`, so that a session can be ended at once |
+| D19 | Reimbursements and penalties stay out of the contribution. They are a step of their own before the payout |
 
 ## Days 1 to 30
 
@@ -149,7 +155,7 @@ All approved by the product owner on 2026-12-23.
 
 **Financial engine**
 - [x] Day 19: Decimal core and VAT fields
-- [ ] Day 20: Family 1 balance tests
+- [x] Day 20: Family 1 balance tests, and the Analytics page
 - [ ] Day 21: Family 2 injection tests
 - [ ] Day 22: Rebuild and calculation runs. Decide too how held rows are cleared up after the app learns a new label: the raw file is gone,
   and Identify refuses a file whose report was saved before

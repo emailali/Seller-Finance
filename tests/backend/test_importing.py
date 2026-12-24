@@ -84,6 +84,10 @@ def test_the_preview_shows_both_sides_and_saves_nothing(owner_browser, owner, ra
     refused(owner_browser.get(f"/v1/uploads/{upload}/result"), 409, "was not saved")
 
 
+CHECKS = "line_completeness lines_saved_as_shown held_rows_saved_as_shown orders_saved_as_shown vat_arithmetic"
+OUTCOMES = dict.fromkeys(CHECKS.split(), "passed")
+
+
 def test_what_was_confirmed_is_saved(owner_browser, owner, raw_folder):
     upload, shown = previewed(owner_browser)
     body = confirm(owner_browser, upload, shown["preview_fingerprint"]).json()
@@ -120,7 +124,7 @@ def test_what_was_confirmed_is_saved(owner_browser, owner, raw_folder):
     run = owner.execute(
         "select status, test_outcomes from app.calculation_runs where upload_batch_id = %s", [upload]
     ).fetchall()
-    assert run == [("succeeded", {"line_completeness": "passed", "statement_balance": {"S-1": "failed"}})]
+    assert run == [("succeeded", OUTCOMES | {"statement_balance": {"S-1": "failed"}})]
     events = owner.execute(
         "select event_type from app.audit_events where entity_id = %s order by created_at", [upload]
     ).fetchall()

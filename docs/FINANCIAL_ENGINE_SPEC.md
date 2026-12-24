@@ -31,7 +31,7 @@ Definitions follow the sample engine in `frontend/lib/mock-api.ts`. Refunds redu
 | Marketplace costs | Commission, fulfilment, advertising and other fees, without VAT | |
 | Contribution after Marketplace Costs | Net sales less marketplace costs | Before COGS and expenses. Never "profit" on its own |
 | Expected payout | Contribution + VAT collected - VAT on fees - reserve held + reserve released + adjustments | Cash, not profit. It is the sum of all lines, so it is known even if the VAT is not |
-| Adjustments | Reimbursements, penalties and other corrections, as printed | In the payout, not in the contribution (to be confirmed, see the tracker) |
+| Adjustments | Reimbursements, penalties and other corrections, as printed | In the payout, not in the contribution (confirmed on 2026-12-24) |
 | Operating expenses | Live `operating` expenses, not scheduled | Excludes inventory |
 
 The core is `backend/app/engine.py`, without files or the database. It follows these rules:
@@ -142,8 +142,8 @@ What `backend/app/vat.py` takes as known:
 
 ## Test Family 1: statement and payout balance
 
-Asks: **did we account for every dirham the marketplace reported?** It runs on real batches at Validate and again on
-every Rebuild.
+Asks: **did we account for every dirham the marketplace reported?** It runs on real batches at Validate, again inside
+Confirm on the rows as they were saved, and on every Rebuild. The rules are in `backend/app/balance.py`.
 
 | Test | Passes when |
 | --- | --- |
@@ -153,10 +153,38 @@ every Rebuild.
 | VAT arithmetic | Net + VAT = gross on every line |
 | Payout match | Statement payout = bank amount, when a member confirmed it |
 
+How it is built:
+
+- **Confirm reads everything back** before it finishes: rows read, lines, held rows, orders and VAT must equal the preview exactly.
+  If one differs, nothing is saved. The outcomes are kept in `calculation_runs.test_outcomes`.
+- **A statement has three checks:** its own stated total, Noon's list of payouts (same account and payout number), and the bank
+  amount from Day 24. Each is `passed`, `failed` or `not_possible`. One failure makes the statement a discrepancy. No possible check
+  is shown as "Cannot be checked" and never as a match.
+- **Section totals** in the Noon payout summary are checked when it is read. A row that does not add up is held.
+
 Tolerance is `0.00`. A difference is shown as a discrepancy, never absorbed.
 
 **Limit:** a statement can balance while the profit figure is wrong. If a fee is classified as a refund, the total does
 not change. So passing Family 1 allows the label "Matched to statement". It says nothing about profit.
+
+## Analytics (`backend/app/analytics.py`)
+
+`GET /v1/analytics?from&to&marketplace` gives the figures of the Analytics page. It has no contribution, which waits for Day 23.
+
+| Figure | Definition |
+| --- | --- |
+| Gross sales | Sales as printed, before refunds and fees. On Amazon.ae without VAT, which has lines of its own |
+| Net payout | The sum of all converted lines of the statements. Not a profit |
+| Effective fee drag | Commission, fulfilment, storage, advertising and other fees as printed, divided by gross sales. Refunds, adjustments, reserves and separate VAT on fees are shown beside it and are not in it |
+| VAT | What the reports state on sales and in fees. Lines whose VAT is unknown are counted beside it. The reports do not say what was paid to the tax authority |
+| Held-row rate | Held rows divided by held and converted rows |
+
+- Gross sales + VAT on lines of its own - everything taken out = net payout, exactly.
+- A statement counts as a whole on the day it ends.
+- Held rows are in no amount. Any held row, failed check or missing check keeps the figures from being "Matched to statement".
+- Noon reports can describe the same money. For one account and overlapping days only the most detailed kind counts: statement detail,
+  then statement report, then transactions export. The list of payouts only checks statements. The others are listed as "not added up".
+- The change is against the month before for a month or its first days, and otherwise against the same number of days just before.
 
 ## Test Family 2: profit-error injection
 

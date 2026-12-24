@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, StringConstraints
 
+from app.balance import check_saved
 from app.errors import AppError
 from app.expenses import IdempotencyKey, hash_of
 from app.identification import first_code, identified_as, processed_before, used_sheets
@@ -374,8 +375,7 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
 
     reading = Reading(**book.result())
     results = reading.model_dump(mode="json") | {"replaced": plan.replaces.model_dump(mode="json")}
-    outcomes = {
-        "line_completeness": "passed",
+    outcomes = check_saved(connection, organization, upload_id, book) | {
         "statement_balance": {found.statement_ref or "": found.balance for found in reading.converted.statements},
     }
     connection.execute(

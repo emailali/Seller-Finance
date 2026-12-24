@@ -1,0 +1,676 @@
+"""The figures of the Analytics page, worked out from saved statements on every request.
+
+A statement counts, as a whole, in the range that its period ends in. So every figure can be compared with a total that
+the marketplace states, and a row without a date is still in the right place. Held rows are in no sales, fee or payout
+figure. They are counted and added up next to them.
+"""
+
+import calendar
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Query
+from psycopg import Cursor
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field
+
+from app.balance import Balance, Checks, Totals, check, worst
+from app.cells import UAE, key
+from app.engine import Evidence, Figure, Status, status_of
+from app.errors import AppError
+from app.expenses import BusinessDate
+from app.marketplace_accounts import Marketplace
+from app.money import Money, money_context
+from app.reports import ReportType
+from app.sessions import CurrentMember
+
+ZERO = Decimal(0)
+MAX_POINTS = 100  # with more end dates than this, the trend is by month
+MAX_STATEMENTS = 200
+
+DeductionKey = Literal[
+    "commission",
+    "fulfilment",
+    "storage",
+    "advertising",
+    "other_fees",
+    "vat_on_fees",
+    "refunds",
+    "adjustments",
+    "reserve",
+]
+FEES: tuple[DeductionKey, ...] = ("commission", "fulfilment", "storage", "advertising", "other_fees")
+DEDUCTIONS: tuple[DeductionKey, ...] = (*FEES, "vat_on_fees", "refunds", "adjustments", "reserve")
+
+# Reports of Noon that can describe the same money, the most detailed one first. Only one of them counts for a period.
+_NOON_LINES: tuple[ReportType, ...] = ("noon_statement_detail", "noon_statement_report", "noon_transactions")
+
+Percent = Annotated[str, Field(pattern=r"^-?\d+\.\d$", examples=["12.5"])]
+NotCounted = Literal["same_money", "payout_list", "orders", "no_statement"]
+
+
+class Range(BaseModel):
+    """Inclusive."""
+
+    from_: date = Field(serialization_alias="from")
+    to: date
+
+
+class Amount(BaseModel):
+    amount: Money
+    previous: Money | None  # null if no statement ended in the earlier range
+    change_percent: Percent | None
+    status: Status
+
+
+class Rate(BaseModel):
+    percent: Percent | None  # null if there is nothing to divide by
+    previous: Percent | None
+    status: Status
+
+
+class Vat(BaseModel):
+    """Only what the reports show. They do not tell what was paid to the tax authority."""
+
+    on_sales: Money
+    on_fees: Money
+    sales_without_vat_facts: Money  # sales and refunds whose VAT is not known
+    fees_without_vat_facts: Money
+    lines_without_vat_facts: int
+    status: Status
+
+
+class Held(BaseModel):
+    rows: int
+    rows_read: int  # converted and held
+    percent: Percent | None
+    previous: Percent | None
+    amount: Money  # of held rows that could change a payout. In no other figure
+    rows_without_amount: int
+    status: Status
+
+
+class Figures(BaseModel):
+    gross_sales: Amount  # sales as printed, before refunds and fees
+    net_payout: Amount  # everything on the statements, without held rows
+    fee_drag: Rate  # fees as a share of gross sales. Refunds, adjustments and reserves are not in it
+    vat: Vat
+    held: Held
+
+
+class Point(BaseModel):
+    from_: date = Field(serialization_alias="from")
+    to: date
+    statements: int
+    gross_sales: Money
+    net_payout: Money
+    held_amount: Money
+    held_rows: int
+    converted_rows: int
+    fee_drag_percent: Percent | None
+    held_percent: Percent | None
+    vat_on_sales: Money
+    vat_on_fees: Money
+    lines_without_vat_facts: int
+    balance: Balance
+
+
+class Deduction(BaseModel):
+    key: DeductionKey
+    amount: Money  # above zero lowers the payout
+    percent_of_sales: Percent | None
+
+
+class StatementRow(BaseModel):
+    id: UUID | None  # null for rows that belong to no statement
+    upload_id: UUID
+    statement_ref: str | None
+    marketplace: Marketplace
+    account: str
+    report_type: ReportType
+    period_start: date | None
+    ended_on: date
+    is_counted: bool
+    not_counted: NotCounted | None
+    gross_sales: Money
+    net_payout: Money
+    stated_payout: Money | None
+    difference: Money | None
+    held_amount: Money
+    held_rows: int
+    converted_rows: int
+    balance: Balance
+    payout_list: Balance
+    bank: Balance
+    deductions: dict[DeductionKey, Money]
+
+
+class Health(BaseModel):
+    """There is no connection to Amazon or Noon. This is about the files that were saved."""
+
+    state: Literal["empty", "discrepancy", "held_rows", "cannot_check", "matched"]
+    statements: int
+    balances: dict[Balance, int]
+    held_rows: int
+    uploads_waiting: int
+    last_saved_at: datetime | None
+
+
+class Analytics(BaseModel):
+    period: Range
+    previous_period: Range
+    marketplace: Literal["all", "amazon_ae", "noon"]
+    health: Health
+    figures: Figures
+    points: list[Point]  # one for each day on which a statement ends, or for each month
+    points_are_months: bool
+    deductions: list[Deduction]
+    vat_on_sales_in_payout: Money  # gross sales + this - all deductions = net payout
+    statements: list[StatementRow]  # newest first
+    statements_total: int
+    latest_statement_on: date | None  # in any range
+
+
+@dataclass
+class Source:
+    """One statement, or the rows of an upload that belong to none."""
+
+    id: UUID | None
+    upload_id: UUID
+    ref: str | None
+    marketplace: Marketplace
+    account_id: UUID
+    account: str
+    kind: ReportType
+    start: date | None
+    end: date
+    stated: Decimal | None = None
+    not_counted: NotCounted | None = None
+    gross: Decimal = ZERO
+    net: Decimal = ZERO
+    deductions: dict[DeductionKey, Decimal] = field(default_factory=lambda: dict.fromkeys(DEDUCTIONS, ZERO))
+    vat_on_sales: Decimal = ZERO
+    vat_on_fees: Decimal = ZERO
+    vat_on_sales_lines: Decimal = ZERO  # printed on lines of their own, so not in the sales
+    unknown_sales: Decimal = ZERO
+    unknown_fees: Decimal = ZERO
+    unknown_lines: int = 0
+    vat_is_estimated: bool = False
+    converted_rows: int = 0
+    held_rows: int = 0
+    held: Decimal = ZERO
+    held_without_amount: int = 0
+    listed_payout: Decimal | None = None
+    bank: Decimal | None = None
+    checks: Checks = field(default_factory=lambda: check(Totals(ZERO)))
+
+    @property
+    def counts(self) -> bool:
+        return self.not_counted is None
+
+    def add(self, line_type: str, name: str | None, amount: Decimal, vat: Decimal | None, derived: bool) -> None:
+        """A sum of lines of one kind and name."""
+        self.net += amount
+        if line_type == "vat":
+            if self.marketplace == "amazon_ae":  # Amazon prints the VAT on sales, and Noon the VAT on its fees
+                self.vat_on_sales += amount
+                self.vat_on_sales_lines += amount
+            else:
+                self.vat_on_fees -= amount
+                self.deductions["vat_on_fees"] -= amount
+            return
+        if line_type == "sale":
+            self.gross += amount
+        else:
+            self.deductions[_deduction(line_type, name)] -= amount
+        if line_type in ("sale", "refund"):
+            self.vat_on_sales += vat or ZERO
+        elif line_type == "fee":
+            self.vat_on_fees -= vat or ZERO
+        self.vat_is_estimated |= derived
+
+    def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int) -> None:
+        if line_type in ("sale", "refund"):
+            self.unknown_sales += amount
+        elif line_type == "fee":
+            self.unknown_fees -= amount
+        else:
+            return
+        self.unknown_lines += lines
+
+
+def _deduction(line_type: str, name: str | None) -> DeductionKey:
+    if line_type == "refund":
+        return "refunds"
+    if line_type == "adjustment":
+        return "adjustments"
+    if line_type in ("reserve_held", "reserve_released"):
+        return "reserve"
+    words = key(name)
+    if "commission" in words or "referral" in words:
+        return "commission"
+    if "storage" in words:
+        return "storage"
+    if "advertising" in words or words == "transactiontotalamount":  # Amazon's name for its advertising bill
+        return "advertising"
+    if any(word in words for word in ("fulfil", "fba", "shipping", "outbound", "weighthandling")):
+        return "fulfilment"
+    return "other_fees"
+
+
+# Without the database
+
+
+def previous_range(start: date, end: date) -> tuple[date, date]:
+    """The month before for a month or its first days, and otherwise the same number of days just before."""
+    if start.day == 1 and (start.year, start.month) == (end.year, end.month):
+        last = start - timedelta(days=1)
+        is_whole = end.day == calendar.monthrange(end.year, end.month)[1]
+        return last.replace(day=1), last if is_whole else last.replace(day=min(end.day, last.day))
+    return start - (end - start) - timedelta(days=1), start - timedelta(days=1)
+
+
+def choose(sources: Iterable[Source]) -> None:
+    """Marks the statements that must not count, because another report has the same money."""
+    chosen: defaultdict[UUID, list[Source]] = defaultdict(list)
+    order = {kind: place for place, kind in enumerate(_NOON_LINES)}
+    for source in sources:
+        if source.kind == "noon_payout_summary":
+            source.not_counted = "payout_list"
+        elif source.id is None:
+            source.not_counted = "orders" if source.kind == "amazon_ae_all_orders" else "no_statement"
+    for source in sorted((s for s in sources if s.counts and s.kind in order), key=lambda s: order[s.kind]):
+        same_days = (
+            other
+            for other in chosen[source.account_id]
+            if other.kind != source.kind and other.start and source.start
+            if other.start <= source.end and source.start <= other.end
+        )
+        if any(same_days):
+            source.not_counted = "same_money"
+        else:
+            chosen[source.account_id].append(source)
+
+
+def percent(part: Decimal, whole: Decimal) -> str | None:
+    """One decimal, rounded half away from zero. None if there is nothing to divide by."""
+    if whole <= 0:
+        return None
+    with money_context():
+        rounded = (part / whole * 100).quantize(Decimal("0.1"))
+        return str(rounded if rounded else abs(rounded))
+
+
+@dataclass
+class Sums:
+    """Several statements together. Of those that do not count, only the numbers of rows are in here."""
+
+    sources: Sequence[Source]
+
+    def __post_init__(self) -> None:
+        self.counted = [source for source in self.sources if source.counts]
+        read = [source for source in self.sources if source.not_counted != "same_money"]  # its rows are in here once
+        self.held_rows = sum(source.held_rows for source in read)
+        self.converted_rows = sum(source.converted_rows for source in read)
+        self.held_without_amount = sum(source.held_without_amount for source in read)
+        self.balance = worst(source.checks.overall for source in self.counted)
+        self.deductions = {name: self.total(lambda s, n=name: s.deductions[n]) for name in DEDUCTIONS}
+        with money_context():
+            self.fees = sum((self.deductions[name] for name in FEES), ZERO)
+        self.gross, self.net = self.total(lambda s: s.gross), self.total(lambda s: s.net)
+        with money_context():  # not of orders and lists of payouts, because their amounts are no part of a payout
+            self.held = sum((s.held for s in self.sources if s.counts or s.not_counted == "no_statement"), ZERO)
+
+    def total(self, amount: Any) -> Decimal:
+        with money_context():
+            return sum((amount(source) for source in self.counted), ZERO)
+
+    @property
+    def held_percent(self) -> str | None:
+        return percent(Decimal(self.held_rows), Decimal(self.held_rows + self.converted_rows))
+
+    def status(self, *, is_known: bool = True, is_estimated: bool = False) -> Status:
+        figure = Figure(ZERO, ZERO if is_known else Decimal(1), is_estimated)
+        evidence = Evidence(self.held_rows, [source.checks.overall for source in self.counted])
+        return status_of(figure, len(self.counted), evidence)
+
+
+def _amount(now: Decimal, before: Decimal, there_was_one: bool, status: Status) -> Amount:
+    with money_context():
+        change = percent(now - before, abs(before)) if there_was_one else None
+    return Amount(amount=now, previous=before if there_was_one else None, change_percent=change, status=status)
+
+
+def _points(sources: Sequence[Source]) -> tuple[list[Point], bool]:
+    by_month = len({source.end for source in sources}) > MAX_POINTS
+    groups: defaultdict[tuple[date, date], list[Source]] = defaultdict(list)
+    for source in sources:
+        end = source.end
+        last = end.replace(day=calendar.monthrange(end.year, end.month)[1])
+        groups[(end.replace(day=1), last) if by_month else (end, end)].append(source)
+    points = []
+    for (first, last), members in sorted(groups.items()):
+        sums = Sums(members)
+        points.append(
+            Point(
+                from_=first,
+                to=last,
+                statements=len(sums.counted),
+                gross_sales=sums.gross,
+                net_payout=sums.net,
+                held_amount=sums.held,
+                held_rows=sums.held_rows,
+                converted_rows=sums.converted_rows,
+                fee_drag_percent=percent(sums.fees, sums.gross),
+                held_percent=sums.held_percent,
+                vat_on_sales=sums.total(lambda s: s.vat_on_sales),
+                vat_on_fees=sums.total(lambda s: s.vat_on_fees),
+                lines_without_vat_facts=sum(source.unknown_lines for source in sums.counted),
+                balance=sums.balance,
+            )
+        )
+    return points, by_month
+
+
+def _health(sums: Sums, waiting: int, last_saved: datetime | None) -> Health:
+    balances: dict[Balance, int] = {"passed": 0, "failed": 0, "not_possible": 0}
+    for source in sums.counted:
+        balances[source.checks.overall] += 1
+    state: Literal["empty", "discrepancy", "held_rows", "cannot_check", "matched"] = (
+        "empty"
+        if not sums.sources
+        else "discrepancy"
+        if balances["failed"]
+        else "held_rows"
+        if sums.held_rows
+        else "cannot_check"
+        if balances["not_possible"] or not sums.counted
+        else "matched"
+    )
+    return Health(
+        state=state,
+        statements=len(sums.counted),
+        balances=balances,
+        held_rows=sums.held_rows,
+        uploads_waiting=waiting,
+        last_saved_at=last_saved,
+    )
+
+
+def _row(source: Source) -> StatementRow:
+    checks = source.checks
+    return StatementRow(
+        id=source.id,
+        upload_id=source.upload_id,
+        statement_ref=source.ref,
+        marketplace=source.marketplace,
+        account=source.account,
+        report_type=source.kind,
+        period_start=source.start,
+        ended_on=source.end,
+        is_counted=source.counts,
+        not_counted=source.not_counted,
+        gross_sales=source.gross,
+        net_payout=source.net,
+        stated_payout=source.listed_payout if source.stated is None else source.stated,
+        difference=checks.difference,
+        held_amount=source.held,
+        held_rows=source.held_rows,
+        converted_rows=source.converted_rows,
+        balance=checks.statement,
+        payout_list=checks.payout_summary,
+        bank=checks.bank,
+        deductions={name: amount for name, amount in source.deductions.items() if amount},
+    )
+
+
+# From the database
+
+
+def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: str) -> list[Source]:
+    """Every live statement, because one outside the range can still have the same money as one inside it."""
+    rows = cursor.execute(
+        """select s.id, s.upload_batch_id, s.statement_ref, s.period_start, s.period_end, s.stated_total,
+                  b.report_type, a.id as account_id, a.marketplace, a.display_name
+           from app.statements s
+           join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
+           join app.marketplace_accounts a on a.organization_id = s.organization_id and a.id = s.marketplace_account_id
+           where s.organization_id = %s and s.superseded_at is null and (%s = 'all' or a.marketplace = %s)""",
+        [organization_id, marketplace, marketplace],
+    ).fetchall()
+    sources = [
+        Source(
+            id=row["id"],
+            upload_id=row["upload_batch_id"],
+            ref=row["statement_ref"],
+            marketplace=row["marketplace"],
+            account_id=row["account_id"],
+            account=row["display_name"],
+            kind=row["report_type"],
+            start=row["period_start"],
+            end=row["period_end"],
+            stated=row["stated_total"],
+        )
+        for row in rows
+    ]
+    # Orders, and held rows that name no statement. They have no period, so the last day of the upload's orders counts,
+    # or else the day of saving. Those of an upload that was replaced as a whole are left out.
+    rows = cursor.execute(
+        """select b.id, b.report_type, b.confirmed_at, a.id as account_id, a.marketplace, a.display_name,
+                  o.rows as order_rows, o.last_day, h.rows as held_rows, h.amount, h.without_amount
+           from app.upload_batches b
+           join app.marketplace_accounts a on a.organization_id = b.organization_id and a.id = b.marketplace_account_id
+           cross join lateral (
+             select count(*) filter (where superseded_at is null) as rows, count(*) as all_rows,
+                    max(sold_on) filter (where superseded_at is null) as last_day
+             from app.order_lines t join app.upload_files f on f.organization_id = t.organization_id
+               and f.id = t.upload_file_id
+             where t.organization_id = b.organization_id and f.upload_batch_id = b.id
+           ) o
+           cross join lateral (
+             select count(*) as rows, coalesce(sum(t.amount), 0) as amount,
+                    count(*) filter (where t.amount is null) as without_amount
+             from app.quarantined_lines t join app.upload_files f on f.organization_id = t.organization_id
+               and f.id = t.upload_file_id
+             where t.organization_id = b.organization_id and f.upload_batch_id = b.id
+               and t.statement_id is null and t.resolution is null
+           ) h
+           where b.organization_id = %s and b.state = 'processed' and (%s = 'all' or a.marketplace = %s)
+             and (o.rows > 0 or h.rows > 0)
+             and (o.all_rows = 0 or o.rows > 0)
+             and (exists (select from app.statements s where s.organization_id = b.organization_id
+                            and s.upload_batch_id = b.id and s.superseded_at is null)
+                  or not exists (select from app.statements s where s.organization_id = b.organization_id
+                                   and s.upload_batch_id = b.id))""",
+        [organization_id, marketplace, marketplace],
+    ).fetchall()
+    for row in rows:
+        sources.append(
+            Source(
+                id=None,
+                upload_id=row["id"],
+                ref=None,
+                marketplace=row["marketplace"],
+                account_id=row["account_id"],
+                account=row["display_name"],
+                kind=row["report_type"],
+                start=None,
+                end=row["last_day"] or row["confirmed_at"].astimezone(UAE).date(),
+                converted_rows=row["order_rows"],
+                held_rows=row["held_rows"],
+                held=row["amount"],
+                held_without_amount=row["without_amount"],
+            )
+        )
+    return sources
+
+
+def _fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequence[Source]) -> None:
+    """The figures and checks of these statements. Lines never change once saved, so several queries see the same."""
+    by_id = {source.id: source for source in sources if source.id}
+    asked = [organization_id, list(by_id)]
+    with money_context():
+        for row in cursor.execute(
+            """select statement_id, line_type, fee_name, coalesce(vat_source = 'derived', false) as derived,
+                      vat_treatment = 'unknown' as is_unknown, count(*) as lines, sum(amount_inc_vat) as amount,
+                      sum(vat_amount) as vat
+               from app.statement_lines where organization_id = %s and statement_id = any(%s)
+               group by 1, 2, 3, 4, 5""",
+            asked,
+        ):
+            source = by_id[row["statement_id"]]
+            source.add(row["line_type"], row["fee_name"], row["amount"], row["vat"], row["derived"])
+            if row["is_unknown"]:
+                source.add_unknown_vat(row["line_type"], row["amount"], row["lines"])
+    for row in cursor.execute(
+        """select statement_id, count(distinct (upload_file_id, sheet_number, row_number)) as rows
+           from app.statement_lines where organization_id = %s and statement_id = any(%s) group by 1""",
+        asked,
+    ):
+        by_id[row["statement_id"]].converted_rows = row["rows"]
+    for row in cursor.execute(
+        """select statement_id, count(*) as rows, coalesce(sum(amount), 0) as amount,
+                  count(*) filter (where amount is null) as without_amount
+           from app.quarantined_lines
+           where organization_id = %s and statement_id = any(%s) and resolution is null group by 1""",
+        asked,
+    ):
+        source = by_id[row["statement_id"]]
+        source.held_rows, source.held = row["rows"], row["amount"]
+        source.held_without_amount = row["without_amount"]
+    _load_payouts(cursor, organization_id, by_id)
+    for source in sources:
+        source.checks = check(Totals(source.net, source.held, source.stated, source.listed_payout, source.bank))
+
+
+def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: dict[UUID, Source]) -> None:
+    """Noon's list of payouts names the statement by its payout number. A member can confirm what the bank received."""
+    listed: dict[tuple[UUID, str], tuple[Decimal, Decimal | None]] = {}
+    for row in cursor.execute(
+        """select p.statement_id, p.payout_ref, p.amount, s.marketplace_account_id, b.report_type, c.bank_amount
+           from app.payouts p
+           join app.statements s on s.organization_id = p.organization_id and s.id = p.statement_id
+           join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
+           left join app.payout_confirmations c
+             on c.organization_id = p.organization_id and c.payout_id = p.id and c.voided_at is null
+           where p.organization_id = %s and s.superseded_at is null""",
+        [organization_id],
+    ):
+        own = by_id.get(row["statement_id"])
+        if row["report_type"] == "noon_payout_summary":
+            listed[row["marketplace_account_id"], row["payout_ref"]] = row["amount"], row["bank_amount"]
+            if own:
+                own.converted_rows += 1
+        elif own and row["report_type"] == "noon_transactions":
+            own.converted_rows += 1  # a payout is a row of this export, and none of its lines
+        elif own:
+            own.bank = row["bank_amount"]
+    for source in by_id.values():
+        if source.kind in ("noon_statement_report", "noon_statement_detail") and source.ref:
+            source.listed_payout, bank = listed.get((source.account_id, source.ref), (None, None))
+            source.bank = bank if source.bank is None else source.bank
+
+
+router = APIRouter(prefix="/v1/analytics", tags=["analytics"])
+
+
+@router.get("")
+def get_analytics(
+    member: CurrentMember,
+    from_date: Annotated[BusinessDate, Query(alias="from")],
+    to_date: Annotated[BusinessDate, Query(alias="to")],
+    marketplace: Literal["all", "amazon_ae", "noon"] = "all",
+) -> Analytics:
+    if from_date > to_date:
+        raise AppError("The first date must not be after the last date.", 422)
+    if from_date.year < 2000 or to_date.year > 2100:
+        raise AppError("Choose dates between the years 2000 and 2100.", 422)
+    before_from, before_to = previous_range(from_date, to_date)
+    with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
+        everything = _load_sources(cursor, member.organization_id, marketplace)
+        choose(everything)
+        now = [source for source in everything if from_date <= source.end <= to_date]
+        before = [source for source in everything if before_from <= source.end <= before_to]
+        _fill(cursor, member.organization_id, [*now, *before])
+        saved = cursor.execute(
+            """select max(b.confirmed_at) filter (where b.state = 'processed') as last_saved,
+                      count(*) filter (where b.state in
+                        ('uploaded', 'inspected', 'identified', 'mapped', 'validated', 'previewed')) as waiting
+               from app.upload_batches b
+               left join app.marketplace_accounts a
+                 on a.organization_id = b.organization_id and a.id = b.marketplace_account_id
+               where b.organization_id = %s and (%s = 'all' or a.marketplace is null or a.marketplace = %s)""",
+            [member.organization_id, marketplace, marketplace],
+        ).fetchone()
+    assert saved
+    return build(
+        (from_date, to_date), marketplace, now, before,
+        latest=max((source.end for source in everything if source.counts), default=None),
+        waiting=saved["waiting"], last_saved=saved["last_saved"],
+    )  # fmt: skip
+
+
+def build(
+    period: tuple[date, date],
+    marketplace: Literal["all", "amazon_ae", "noon"],
+    now: Sequence[Source],
+    before: Sequence[Source],
+    *,
+    latest: date | None = None,
+    waiting: int = 0,
+    last_saved: datetime | None = None,
+) -> Analytics:
+    sums, earlier = Sums(now), Sums(before)
+    there_was_one = bool(earlier.counted)
+    status = sums.status()
+    points, by_month = _points(now)
+    unknown_lines = sum(source.unknown_lines for source in sums.counted)
+    previous = previous_range(*period)
+    shown = sorted(now, key=lambda s: (s.end, s.counts, s.ref or "", str(s.upload_id)), reverse=True)
+    return Analytics(
+        period=Range(from_=period[0], to=period[1]),
+        previous_period=Range(from_=previous[0], to=previous[1]),
+        marketplace=marketplace,
+        health=_health(sums, waiting, last_saved),
+        figures=Figures(
+            gross_sales=_amount(sums.gross, earlier.gross, there_was_one, status),
+            net_payout=_amount(sums.net, earlier.net, there_was_one, status),
+            fee_drag=Rate(
+                percent=percent(sums.fees, sums.gross), previous=percent(earlier.fees, earlier.gross), status=status
+            ),
+            vat=Vat(
+                on_sales=sums.total(lambda s: s.vat_on_sales),
+                on_fees=sums.total(lambda s: s.vat_on_fees),
+                sales_without_vat_facts=sums.total(lambda s: s.unknown_sales),
+                fees_without_vat_facts=sums.total(lambda s: s.unknown_fees),
+                lines_without_vat_facts=unknown_lines,
+                status=sums.status(
+                    is_known=not unknown_lines, is_estimated=any(source.vat_is_estimated for source in sums.counted)
+                ),
+            ),
+            held=Held(
+                rows=sums.held_rows,
+                rows_read=sums.held_rows + sums.converted_rows,
+                percent=sums.held_percent,
+                previous=earlier.held_percent,
+                amount=sums.held,
+                rows_without_amount=sums.held_without_amount,
+                status="complete" if now and not sums.held_rows else "incomplete",
+            ),
+        ),
+        points=points,
+        points_are_months=by_month,
+        deductions=[
+            Deduction(key=name, amount=amount, percent_of_sales=percent(amount, sums.gross))
+            for name, amount in sums.deductions.items()
+        ],
+        vat_on_sales_in_payout=sums.total(lambda s: s.vat_on_sales_lines),
+        statements=[_row(source) for source in shown[:MAX_STATEMENTS]],
+        statements_total=len(shown),
+        latest_statement_on=latest,
+    )
