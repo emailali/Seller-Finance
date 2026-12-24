@@ -66,6 +66,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [chosenAccount, setAccount] = useState("");
   const [report, setReport] = useState<ReportType | undefined>();
+  const [isAed, setIsAed] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
   /** The names stay in this browser. The server knows a file by its content only. */
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -105,6 +106,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     setNotice(next);
     setView({ at: "start" });
     setReport(undefined);
+    setIsAed(false);
     setCameBack(true);
     reload();
   }
@@ -281,7 +283,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
           <div className="mt-4 flex flex-wrap gap-2">
             <TactileButton
               className="hover:bg-primary-hover"
-              onClick={() => void read(view.id, accountId ? { accountId, report } : null, begin())}
+              onClick={() => void read(view.id, accountId ? { accountId, report, currency: isAed ? "AED" : undefined } : null, begin())}
             >
               Try again
             </TactileButton>
@@ -293,15 +295,30 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
 
     case "choose": {
       const marketplace = accounts.find(({ id }) => id === accountId)?.marketplace;
-      const options = (Object.keys(REPORT) as ReportType[]).filter((kind) => REPORT[kind].marketplace === marketplace);
+      const options = (Object.keys(REPORT) as ReportType[])
+        .filter((kind) => kind !== "unknown" && [marketplace, null].includes(REPORT[kind].marketplace));
       // A report of the other marketplace is no choice for this account.
       const chosen = report && options.includes(report) ? report : undefined;
       return (
         <Card className="max-w-2xl">
-          <ViewTitle>{view.message ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
+          <ViewTitle>{view.message || view.needsCurrency ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
           {view.message && <p role="alert" className="mt-1 text-sm">{view.message}</p>}
           <div className="mt-4 space-y-4">
             {picker}
+            {view.needsCurrency && (
+              <label className="flex items-start gap-2.5 text-sm">
+                <input
+                  type="checkbox" checked={isAed} onChange={(event) => setIsAed(event.target.checked)}
+                  className="mt-0.5 size-4 accent-primary"
+                />
+                <span>
+                  Every amount in these files is in AED
+                  <span className="block text-xs text-muted-foreground">
+                    The report does not name a currency, and the app does not assume one.
+                  </span>
+                </span>
+              </label>
+            )}
             {view.message && (
               <div>
                 <Label htmlFor="report-type" className="mb-1.5">Report to save</Label>
@@ -320,8 +337,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
             )}
             <div className="flex flex-wrap gap-2">
               <TactileButton
-                className="hover:bg-primary-hover" disabled={!accountId}
-                onClick={() => void read(view.id, { accountId, report: chosen }, begin())}
+                className="hover:bg-primary-hover" disabled={!accountId || (view.needsCurrency && !isAed)}
+                onClick={() => void read(view.id, { accountId, report: chosen, currency: isAed ? "AED" : undefined }, begin())}
               >
                 Continue
               </TactileButton>

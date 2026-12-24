@@ -48,6 +48,8 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
               <th scope="col" className={cn(head, "text-right")}>Gross sales</th>
               {deduction && <th scope="col" className={cn(head, "text-right")}>{DEDUCTION_LABEL[deduction]}</th>}
               <th scope="col" className={cn(head, "text-right")}>Net payout</th>
+              <th scope="col" className={cn(head, "text-right")}>Report states</th>
+              <th scope="col" className={cn(head, "text-right")}>Bank</th>
               <th scope="col" className={cn(head, "text-left")}>Rows</th>
               <th scope="col" className={cn(head, "text-left")}>Check</th>
               <th scope="col" className={cn(head, "pr-5")}><span className="sr-only">Details</span></th>
@@ -74,6 +76,10 @@ function Row({ row, deduction }: { row: AnalyticsStatement; deduction: Deduction
   const isMoney = row.id !== null;
   const amount = (value: string) =>
     isMoney ? <Money value={value} currency={false} /> : <span className="text-xs font-normal whitespace-nowrap text-muted-foreground">Not counted</span>;
+  const stated = (value: string | null, none: string) =>
+    value !== null
+      ? <Money value={value} currency={false} />
+      : row.is_counted && <span className="text-xs whitespace-nowrap text-muted-foreground">{none}</span>;
   return (
     <tr className={cn("align-top hover:bg-subtle", !row.is_counted && "text-muted-foreground")}>
       <th scope="row" className="min-w-48 px-3 py-2.5 pl-5 text-left font-normal">
@@ -87,6 +93,8 @@ function Row({ row, deduction }: { row: AnalyticsStatement; deduction: Deduction
       <td className="px-3 py-2.5 text-right">{amount(row.gross_sales)}</td>
       {deduction && <td className="px-3 py-2.5 text-right">{amount(row.deductions[deduction] ?? "0.00")}</td>}
       <td className="px-3 py-2.5 text-right font-medium">{amount(row.net_payout)}</td>
+      <td className="px-3 py-2.5 text-right">{stated(row.stated_payout, "No total")}</td>
+      <td className="px-3 py-2.5 text-right">{stated(row.bank_amount, "Not confirmed")}</td>
       <td className="px-3 py-2.5">
         {row.held_rows > 0 ? (
           <>

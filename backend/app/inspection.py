@@ -15,6 +15,7 @@ from typing import BinaryIO, Literal, get_args
 from pydantic import BaseModel, Field, ValidationError
 
 from app.inspect_worker import MAX_COLUMNS, MAX_OUTPUT, MAX_ROWS, MAX_SECONDS, MAX_SHEETS, SHOWN_CHARACTERS
+from app.reports import KNOWN_HEADERS
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,9 @@ class Sheet(BaseModel):
     is_hidden: bool
     rows: int = Field(ge=0, le=MAX_ROWS)  # rows with something in them, the header included
     columns: int = Field(ge=0, le=MAX_COLUMNS)
-    header_row: int | None = Field(ge=1, le=9_999_999)  # a guess: the fullest of the first rows
+    header_row: int | None = Field(
+        ge=1, le=9_999_999
+    )  # the row with known names of columns, or else a guess: the fullest of the first rows
     headers: list[str] = Field(max_length=MAX_COLUMNS)
     formula_cells: int = Field(ge=0)
 
@@ -126,7 +129,8 @@ def _run(
 def inspect_file(file_type: str, file: BinaryIO, seconds: float = MAX_SECONDS, *, allow_no_limits: bool) -> Findings:
     # The worker writes to a file and not to a pipe. The system then limits its size, and nothing can fill our memory.
     with tempfile.TemporaryFile() as output:
-        if problem := _run(file_type, file, output, seconds, [], allow_no_limits=allow_no_limits):
+        known = ["--known", json.dumps(KNOWN_HEADERS)]
+        if problem := _run(file_type, file, output, seconds, known, allow_no_limits=allow_no_limits):
             return Findings(problem=problem)
         try:
             return Findings.model_validate_json(output.read(MAX_OUTPUT))

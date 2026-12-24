@@ -9,11 +9,10 @@ Before a real seller uses this, all of them must be checked against real exports
 
 import hashlib
 import json
-import re
-import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
+from app.inspect_worker import meaning, normal
 from app.marketplace_accounts import Marketplace
 
 ReportType = Literal[
@@ -23,12 +22,13 @@ ReportType = Literal[
     "noon_transactions",
     "noon_statement_report",
     "noon_payout_summary",
+    "settlement_overview",
 ]
 
 
 @dataclass(frozen=True)
 class Report:
-    marketplace: Marketplace
+    marketplace: Marketplace | None  # None if it can be of either
     title: str
     signature: frozenset[str]  # a sheet with a column for each of these fields is this report
     fields: dict[str, str]  # header to allowlisted field. Headers with the same field are other names for one column
@@ -55,37 +55,6 @@ class Report:
 
     def usual_header(self, field: str) -> str:
         return next(header for header, known in self.fields.items() if known == field)
-
-
-def normal(header: str) -> str:
-    """Forgives what a spreadsheet program changes: capitals, spaces at the ends, and a space or _ for a hyphen."""
-    return re.sub(r"[\s_-]+", "-", unicodedata.normalize("NFKC", header).strip().casefold())
-
-
-_SPELLINGS = {
-    "fullfilment": "fulfillment",  # Noon's own
-    "fulfilment": "fulfillment",
-    "fullfillment": "fulfillment",
-    "logistic": "logistics",
-    "no": "number",
-    "nr": "number",
-    "num": "number",
-    "incl": "including",
-    "inc": "including",
-}
-
-
-def words(text: str) -> list[str]:
-    """The words of a header or label without capitals, signs, plurals and known typos. No other word is changed."""
-    found = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
-    found = [_SPELLINGS.get(word, word) for word in found]
-    return [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in found]
-
-
-def meaning(header: str) -> str:
-    """Two headers with the same meaning are the same column. "Including VAT" stays a difference, and so does another
-    currency. AED can go, because no report is in any other, and each row still has to say its currency."""
-    return "-".join(word for word in words(header) if word not in ("aed", "and"))
 
 
 def _any(field: str, *headers: str) -> dict[str, str]:
@@ -120,8 +89,11 @@ REPORTS: dict[ReportType, Report] = {
             "posted-date-time": "posted_at",
             "sku": "marketplace_sku",
             "quantity-purchased": "quantity",
+            "marketplace-name": "marketplace_name",  # a row of another marketplace is held
+            # Not Amazon's, and never added up. If a file has both, a row in which they disagree is held.
+            **_fee("fee_referral", "referral-fee"),
         },
-        optional=frozenset({"posted_at"}),
+        optional=frozenset({"posted_at", "posted_on", "payout_amount", "marketplace_name", "fee_referral"}),
     ),
     "amazon_ae_all_orders": Report(
         marketplace="amazon_ae",
@@ -208,24 +180,29 @@ REPORTS: dict[ReportType, Report] = {
         title="Noon statement report (demo layout)",
         signature=frozenset({"order_ref", "sale_amount", "fee_referral", "net_amount"}),
         fields={
+            "statement-id": "statement_ref",
             "statement-date": "statement_date",
             "invoice-date": "posted_on",
-            "order-nr": "order_ref",
-            "item-nr": "item_ref",
+            **_any("order_ref", "order-nr", "order-id"),
+            **_any("item_ref", "item-nr", "item"),
             **_PARTNER_SKU,
             "transaction-type": "line_type",
             "currency": "currency",
             "quantity": "quantity",
-            "gross-sales-(aed)": "sale_amount",
+            **_any("sale_amount", "gross-sales-(aed)", "item-price-(gross)"),
             "noon-commission-(aed)": "fee_referral",
-            "fbn-fulfillment-fee-(aed)": "fee_fulfilment",
+            **_any("fee_fulfilment", "fbn-fulfillment-fee-(aed)", "fbn-/-shipping", "fbn-/-shipping-fee"),
             "shipping-/-directship-fee-(aed)": "fee_shipping",
             "payment-/-cod-fee-(aed)": "fee_payment",
-            "penalties-/-adjustments-(aed)": "fee_adjustment",
+            **_any("fee_adjustment", "penalties-/-adjustments-(aed)", "penalties-/-adj"),
             **_any("fee_vat", "vat-on-fees-5%-(aed)", "vat-on-fees-(aed)"),
             "net-payable-(aed)": "net_amount",
-            "payout-id": "payout_ref",
+            **_any("payout_ref", "payout-id", "payout-batch-id", "payout-batch"),
         },
+        # A row needs one date. Each row must add up to its total, so a missing amount is noticed.
+        optional=frozenset(
+            {"statement_ref", "statement_date", "posted_on", "item_ref", "quantity", "fee_shipping", "fee_payment"}
+        ),
     ),
     "noon_payout_summary": Report(
         marketplace="noon",
@@ -246,10 +223,45 @@ REPORTS: dict[ReportType, Report] = {
             "net-payout-amount-(aed)": "payout_amount",
             "payout-status": "payout_status",
         },
+        optional=frozenset({"payout_status"}),
+    ),
+    # One row for each settlement, as sellers and accounting templates keep them. Not made by a marketplace, so it
+    # never counts next to a report that is (see analytics.py).
+    "settlement_overview": Report(
+        marketplace=None,
+        title="Settlement overview (one row for each settlement)",
+        signature=frozenset({"statement_ref", "sale_amount", "net_amount"}),
+        fields={
+            "settlement-id": "statement_ref",
+            "settlement-date": "statement_date",
+            **_any("period_start", "period-start", "settlement-start-date"),
+            **_any("period_end", "period-end", "settlement-end-date"),
+            "deposit-date": "paid_on",
+            "currency": "currency",
+            **_any("sale_amount", "gross", "gross-sales", "product-sales"),
+            "shipping-credits": "shipping_credit",
+            "promotional-rebates": "promotion_amount",
+            "refunds": "refund_amount",
+            **_any("fee_total", "fees", "total-fees"),
+            "referral-fees": "fee_referral",
+            "fba-fulfillment-fees": "fee_fulfilment",
+            "fba-storage-fees": "fee_storage",
+            "advertising-ppc": "fee_advertising",
+            "reimbursements": "reimbursement",
+            "reserve-held-or-released": "reserve_amount",
+            "other-adjustments": "fee_adjustment",
+            **_any("net_amount", "net-amount", "net-payout", "net-bank-deposit"),
+        },
+        optional=frozenset(
+            {"statement_date", "period_start", "period_end", "paid_on", "currency", "shipping_credit"}
+            | {"promotion_amount", "fee_total", "fee_referral", "fee_fulfilment", "fee_storage", "fee_advertising"}
+            | {"reimbursement", "reserve_amount", "fee_adjustment"}
+        ),
     ),
 }
 assert set(REPORTS) == set(get_args(ReportType))
 MARKETPLACES: dict[Marketplace, str] = {"amazon_ae": "Amazon.ae", "noon": "Noon"}
+KNOWN_HEADERS = sorted({meaning(header) for report in REPORTS.values() for header in report.fields})
 
 
 def recognise(headers: list[str]) -> ReportType | None:
@@ -258,6 +270,10 @@ def recognise(headers: list[str]) -> ReportType | None:
         if all(found[field] for field in report.signature):
             return kind
     return None
+
+
+def states_currency(kind: ReportType, headers: list[str]) -> bool:
+    return bool(REPORTS[kind].found(headers)["currency"])
 
 
 def field_of(kind: ReportType, header: str) -> str | None:

@@ -1,0 +1,5 @@
+settlement-id,settlement-start-date,settlement-end-date,deposit-date,transaction-type,amount-type,amount-description,order-id,sku,marketplace-name,fulfillment-id,quantity-purchased,amount,currency,Referral Fee,Referral Fee including VAT,review_note
+994810221,2026-12-01,2026-12-14,2026-12-16,Order,ItemPrice,Principal,403-8821901-1122334,UAE-TSHIRT-BLK-M,Amazon.ae,AFN,2,190.0,AED,-28.5,-29.93,OK - valid row
+994810221,2026-12-01,2026-12-14,2026-12-16,Order,ItemFees,Commission,403-8821902-4455667,UAE-MUG-CER-WHT,Amazon.ae,AFN,3,-20.25,AED,-20.25,-25.0,QUARANTINE - dual VAT mismatch
+994810221,01/02/2026,14/02/2026,16/02/2026,Adjustment,Misc,UnknownStoragePromo,ADJ-009,UAE-CAP-NVY-OS,Amazon.ae,MFN,1,-11.5,AED,,,QUARANTINE - ambiguous date & unmapped label
+NOON-AE-202612-W1,2026-12-01,2026-12-07,2026-12-10,SALE_CREDIT,ItemPrice,Principal,NAEB202612000,UAE-HOODIE-GRY-L,Noon,FBN,1,185.0,AED,-25.9,-27.2,OK - header alias test

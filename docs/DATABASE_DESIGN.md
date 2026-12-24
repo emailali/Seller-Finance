@@ -180,6 +180,10 @@ Migration 14 settled two questions for Process:
 
 It also added the new quarantine reasons, `order_lines.printed_vat`, and `order_lines.price_includes_vat`, which is empty until it is known.
 
+Migration 17 added the reasons `other_marketplace` and `duplicate_row`, the mapping fields `marketplace_name`, `fee_total`, `fee_storage`,
+`fee_advertising`, `promotion_amount` and `reimbursement`, and `upload_batches.member_currency`. That is `AED` if a member said so for a report
+without a currency column, and empty otherwise.
+
 The shown result of an import is kept in `calculation_runs` with `engine_version = 'import-1'`. It is not a calculation of a report.
 
 ## Buyer PII

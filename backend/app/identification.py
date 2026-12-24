@@ -24,6 +24,7 @@ from app.reports import (
     missing,
     recognise,
     repeated,
+    states_currency,
 )
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
@@ -79,12 +80,14 @@ class Identification(BaseModel):
     upload: Upload
     marketplace_account_id: UUID
     report_type: ReportType | None  # null if a file could not be identified
+    needs_currency: bool = False  # true if nothing was settled yet, because the report states no currency
     files: list[ReportFile]
 
 
 class IdentifyUpload(RequestBody):
     marketplace_account_id: UUID
     report_type: ReportType | None = None  # needed only if the files hold more than one report
+    currency: Literal["AED"] | None = None  # needed only for a report without a currency column
 
 
 router = APIRouter(prefix="/v1/uploads", tags=["uploads"])
@@ -118,20 +121,29 @@ def identify_upload(
         refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, body.marketplace_account_id, None, findings, problems)
 
-    if REPORTS[kind].marketplace != marketplace:
+    if (own := REPORTS[kind].marketplace) and own != marketplace:
         raise AppError(
             f"This is the {REPORTS[kind].title}, and the chosen account is for {MARKETPLACES[marketplace]}.", 409
         )
+    used = [sheet for found in findings.values() for sheet in used_sheets(found, kind)]
+    is_stated = all(states_currency(kind, sheet.headers) for sheet in used)
+    if not is_stated and body.currency is None:
+        return _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems, needs_currency=True)
+    currency = None if is_stated else body.currency
     with member.transaction() as connection:
         state = lock_step(connection, member.organization_id, upload_id, files, steps)
         if state == "identified":
-            if identified_as(connection, member.organization_id, upload_id) != (body.marketplace_account_id, kind):
+            if identified_as(connection, member.organization_id, upload_id) != (
+                body.marketplace_account_id,
+                kind,
+                currency,
+            ):
                 raise AppError("This upload was already identified differently. Cancel it and start a new one.", 409)
         else:
             connection.execute(
-                """update app.upload_batches set marketplace_account_id = %s, report_type = %s
+                """update app.upload_batches set marketplace_account_id = %s, report_type = %s, member_currency = %s
                    where organization_id = %s and id = %s""",
-                [body.marketplace_account_id, kind, member.organization_id, upload_id],
+                [body.marketplace_account_id, kind, currency, member.organization_id, upload_id],
             )
             move_on(connection, member, upload_id, "identified")
     return _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems)
@@ -143,7 +155,7 @@ def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request:
     steps: tuple[State, ...] = ("identified", "mapped")
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
-        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        account_id, kind, _ = identified_as(connection, member.organization_id, upload_id)
     findings = open_files(files, store, request)
 
     problems = file_problems(findings)
@@ -192,7 +204,8 @@ def _unknown_report() -> str:
 def processed_before(
     connection: Connection, organization_id: UUID, upload_id: UUID, files: list[WaitingFile], kind: ReportType
 ) -> list[UUID]:
-    """The files from which this report was saved before. A workbook can hold others, each for an upload of its own."""
+    """The files from which something of this report was saved before. One of which every row was held does not count,
+    because the person must be able to try it again. A workbook can hold others, each for an upload of its own."""
     rows = connection.execute(
         """select here.id from app.upload_files here
            where here.organization_id = %s and here.upload_batch_id = %s and here.sha256 = any(%s) and exists (
@@ -201,6 +214,15 @@ def processed_before(
                on batch.organization_id = earlier.organization_id and batch.id = earlier.upload_batch_id
              where earlier.organization_id = here.organization_id and earlier.sha256 = here.sha256
                and batch.state = 'processed' and batch.report_type = %s
+               and (exists (select from app.statement_lines line where line.organization_id = earlier.organization_id
+                              and line.upload_file_id = earlier.id)
+                 or exists (select from app.order_lines line where line.organization_id = earlier.organization_id
+                              and line.upload_file_id = earlier.id)
+                 or exists (select from app.statements statement
+                            join app.payouts payout on payout.organization_id = statement.organization_id
+                              and payout.statement_id = statement.id
+                            where statement.organization_id = batch.organization_id
+                              and statement.upload_batch_id = batch.id))
            ) order by here.created_at, here.id""",
         [organization_id, upload_id, [file[2] for file in files], kind],
     ).fetchall()
@@ -220,14 +242,17 @@ def _choose(findings: dict[UUID, Findings], wanted: ReportType | None) -> Report
     return kinds[0]
 
 
-def identified_as(connection: Connection, organization_id: UUID, upload_id: UUID) -> tuple[UUID, ReportType]:
+def identified_as(
+    connection: Connection, organization_id: UUID, upload_id: UUID
+) -> tuple[UUID, ReportType, str | None]:
     row = connection.execute(
-        "select marketplace_account_id, report_type from app.upload_batches where organization_id = %s and id = %s",
+        """select marketplace_account_id, report_type, member_currency from app.upload_batches
+           where organization_id = %s and id = %s""",
         [organization_id, upload_id],
     ).fetchone()
     if row is None or row[1] not in REPORTS:
         raise RuntimeError("An identified upload has no known report")
-    return row[0], row[1]
+    return row[0], row[1], row[2]
 
 
 def used_sheets(found: Findings, kind: ReportType | None) -> list[Sheet]:
@@ -272,6 +297,8 @@ def _answer(
     kind: ReportType | None,
     findings: dict[UUID, Findings],
     problems: Problems,
+    *,
+    needs_currency: bool = False,
 ) -> Identification:
     def show(sheet: Sheet) -> ReportSheet:
         found = recognise(sheet.headers)
@@ -293,6 +320,7 @@ def _answer(
         upload=get_upload(upload_id, member),
         marketplace_account_id=account_id,
         report_type=kind,
+        needs_currency=needs_currency,
         files=[
             ReportFile(file_id=file_id, problem=problems.get(file_id), sheets=[show(sheet) for sheet in found.sheets])
             for file_id, found in findings.items()

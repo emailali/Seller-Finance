@@ -28,7 +28,7 @@ const row = (ref: string, more: Partial<AnalyticsStatement> = {}): AnalyticsStat
   report_type: "amazon_ae_settlement_v2", period_start: "2026-12-01", ended_on: "2026-12-14", is_counted: true,
   not_counted: null, gross_sales: "100.00", net_payout: "82.50", stated_payout: "82.50", difference: "0.00",
   held_amount: "0.00", held_rows: 0, converted_rows: 4, balance: "passed", payout_list: "not_possible",
-  bank: "not_possible", deductions: { commission: "15.00", reserve: "7.50" }, ...more,
+  bank: "not_possible", bank_amount: null, deductions: { commission: "15.00", reserve_held: "7.50" }, ...more,
 });
 
 const HELD = { held_rows: 1, held_amount: "3.25" };
@@ -45,14 +45,16 @@ function report({ from, to, marketplace }: ReportQuery, more: Partial<Data> = {}
       fee_drag: { percent: "15.0", previous: "17.5", status: "incomplete" },
       vat: {
         on_sales: "5.00", on_fees: "0.75", sales_without_vat_facts: "0.00", fees_without_vat_facts: "15.00",
-        lines_without_vat_facts: 1, status: "incomplete",
+        lines_without_vat_facts: 1, on_sales_lowest: "5.00", on_sales_highest: "5.00", on_fees_lowest: "0.75",
+        on_fees_highest: "1.46", withheld: "0.00", status: "incomplete",
       },
       held: { rows: 1, rows_read: 9, percent: "11.1", previous: null, amount: "3.25", rows_without_amount: 0, status: "incomplete" },
+      bank: { confirmed_statements: 0, statements: 2, amount: null, difference: null },
     },
     points: [point("2026-12-07"), point("2026-12-14", { ...HELD, balance: "not_possible" })], points_are_months: false,
     deductions: [
       { key: "commission", amount: "30.00", percent_of_sales: "15.0" }, { key: "storage", amount: "0.00", percent_of_sales: "0.0" },
-      { key: "reserve", amount: "15.00", percent_of_sales: "7.5" },
+      { key: "reserve_held", amount: "15.00", percent_of_sales: "7.5" },
     ],
     vat_on_sales_in_payout: "10.00", statements: [row("S-2", { ...HELD, balance: "not_possible" }), row("S-1")],
     statements_total: 2, latest_statement_on: "2026-12-14", ...more,
@@ -236,10 +238,55 @@ test("a figure that is not an exact string is refused", () => {
   wrong((body) => { body.figures.net_payout.amount = 165 as unknown as string; });
   wrong((body) => { body.figures.fee_drag.percent = "15"; });
   wrong((body) => { body.points[0].net_payout = "1E+3"; });
-  wrong((body) => { body.points[0].balance = "fine" as "passed"; });
-  wrong((body) => { body.statements[0].deductions = { gifts: "1.00" } as object; });
+  wrong((body) => { body.points[0].balance = null as unknown as "passed"; });
+  wrong((body) => { body.statements[0].deductions = { gifts: 1 } as object; });
   wrong((body) => { body.statements[0].held_rows = -1; });
-  wrong((body) => { body.health.state = "live" as "matched"; });
+  wrong((body) => { body.statements[0].marketplace = "ebay" as "noon"; });
+});
+
+test("codes of a newer server become a safe answer, and never a match or a lost amount", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  answer = (query) => {
+    const body = report(query);
+    body.health.state = "live" as "matched";
+    body.figures.net_payout.status = "verified" as "matched";
+    body.points[0].balance = "fine" as "passed";
+    body.deductions.push({ key: "gifts" as "refunds", amount: "1.10", percent_of_sales: "0.1" });
+    body.deductions.push({ key: "tips" as "refunds", amount: "2.20", percent_of_sales: "0.1" });
+    body.statements = [row("S-1", { balance: "fine" as "passed", deductions: { gifts: "1.10", tips: "2.20" } as object })];
+    return body;
+  };
+  show();
+  await screen.findByRole("region", { name: "Net Payout" });
+  tile("Net Payout").getByText("Incomplete");
+  table().getByText("Cannot be checked");
+  await press(/^Not known to this page/);
+  assert.equal(table().getAllByText("3.30").length, 1);
+  assert.ok(warn.mock.calls.length > 0);
+  assert.deepEqual(JSON.parse(warn.mock.calls[0][0]), {
+    event: "unknown_api_code", field: "health.state", code: "live", used: "cannot_check",
+  });
+  assert.ok(!warn.mock.calls.flat().some((text) => /1\.10|S-1/.test(text)), "and no amount or number is logged");
+  warn.mockRestore();
+});
+
+test("the bounds, the VAT that was kept and the bank are named for what they are", async () => {
+  show();
+  const vat = await screen.findByRole("region", { name: "VAT in the Reports" });
+  assert.match(vat.textContent!, /VAT in fees is betweenAED0\.75 and AED1\.46/);
+  assert.doesNotMatch(vat.textContent!, /VAT held/);
+  within(screen.getByRole("region", { name: "From Gross Sales to Payout" })).getByText("Not confirmed yet");
+  answer = (query) => {
+    const body = report(query);
+    body.figures.vat.withheld = "5.50";
+    body.figures.bank = { confirmed_statements: 1, statements: 2, amount: "82.00", difference: "-0.50" };
+    return body;
+  };
+  await press("Only Noon");
+  await screen.findByText("VAT held");
+  assert.match(vat.textContent!, /do not show whether it was paid to the tax authority/);
+  const steps = screen.getByRole("region", { name: "From Gross Sales to Payout" }).textContent!;
+  assert.match(steps, /Confirmed at the bankAED82\.00.*for 1 of 2 statementsAED−0\.50/);
 });
 
 test("the badges of a period, and the change of a share", () => {

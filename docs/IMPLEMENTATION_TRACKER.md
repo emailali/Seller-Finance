@@ -52,6 +52,10 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Analytics page, asked for on 2026-12-24 beside Day 20 (`analytics.py`, `frontend/components/analytics/`). Day 23 builds on it: the
   contribution, the Overview and the flags are still to come. The status shows saved files, because v1 has no connection to the marketplaces
 
+- [x] Audit and hardening of uploads, checks and analytics, asked for on 2026-12-24: the owner's sample files are tests
+  (`tests/fixtures/synthetic/`, `tests/backend/test_samples.py`), one list of codes for both sides, simple formulas, settlement overviews, no
+  whole-file refusal over a row, and every step from gross sales to the payout. Migration 17
+
 ## Open checks on a live export
 
 A gate before the first real seller, set by the product owner on 2026-12-24. They stop no conversion, and every result lists them.
@@ -66,8 +70,10 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 21. These were chosen on Days 11 to 20 and can still change:
+None block Day 21. These were chosen on Days 11 to 20 and in the hardening, and can still change:
 
+- A row that names Noon inside an Amazon settlement is held, although the note in the owner's stress test calls it OK
+- AED is asked for when a report states no currency, and never assumed
 - For overlapping days of one Noon account, Analytics adds up only the most detailed kind of report
 - The fee drag uses fees as printed. If Amazon's fees turn out to include VAT, that VAT is in it
 - Statements that were saved before Day 19 keep unknown VAT. Import them again to fill it in

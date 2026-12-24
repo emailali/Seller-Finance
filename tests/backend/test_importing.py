@@ -77,7 +77,7 @@ def test_the_preview_shows_both_sides_and_saves_nothing(owner_browser, owner, ra
     assert (reason["reason"], reason["rows"], reason["amount"]) == ("unknown_line_type", 1, "3.25")
     assert body["replaces"] == {"statements": [], "order_lines": 0}
     (dropped,) = body["dropped_columns"]
-    assert "marketplace-name" in dropped["headers"] and "amount" not in dropped["headers"]
+    assert "shipment-id" in dropped["headers"] and "amount" not in dropped["headers"]
     nothing_saved(owner, upload)
     assert len(stored(raw_folder)) == 1
     assert preview(owner_browser, upload).json() == body, "it can be opened again"

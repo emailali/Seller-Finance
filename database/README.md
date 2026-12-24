@@ -29,6 +29,7 @@ isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
 | `20261224001300_quarantine_reasons` | Two more reasons for quarantine: an unreadable reference, and amounts that do not add up |
 | `20261224001400_importing` | What saving an upload needs: the sheet number, the printed VAT of an order, and six more reasons for quarantine |
 | `20261224001500_raw_file_cleanup` | Five functions with which the backend deletes overdue raw files of every organization, and nothing else |
+| `20261224001700_hardening` | Two more reasons for quarantine, six more mapping fields, and the currency that a member stated |
 
 ## Apply
 

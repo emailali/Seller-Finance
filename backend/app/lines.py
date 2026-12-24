@@ -5,7 +5,10 @@ other way out, so nothing disappears, and one strange row never stops the others
 held with its name, because Amazon publishes no full list and a similar name is not proof.
 """
 
+import hashlib
+import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -25,13 +28,15 @@ from app.cells import (
     reference,
     sku,
     text_of,
+    why_no_amount,
     why_no_reference,
 )
+from app.inspect_worker import meaning
 from app.inspection import Cell
-from app.money import money_context
+from app.money import money_context, to_money
 from app.reports import ReportType
 
-RULES_VERSION = "2026-12-24.3"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-24.4"  # change it with every change to how a row is understood
 
 LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"]
 Reason = Literal[
@@ -47,9 +52,12 @@ Reason = Literal[
     "conflicting_statement_facts",
     "duplicate_payout",
     "period_already_imported",
+    "other_marketplace",
+    "duplicate_row",
 ]
-Ignored = Literal["statement_header", "cancelled", "not_shipped", "already_imported"]
+Ignored = Literal["statement_header", "cancelled", "not_shipped", "already_imported", "total_row", "repeated_header"]
 ZERO = Decimal(0)
+STANDARD_RATE = Decimal("0.05")
 
 
 @dataclass(frozen=True)
@@ -59,6 +67,9 @@ class Record:
     cells: dict[str, Cell]
     conflicts: dict[str, str] = field(default_factory=dict)  # field to the headers that disagree in this row
     including_vat: frozenset[str] = frozenset()  # fees whose header says that VAT is in them
+    headers: dict[str, str] = field(default_factory=dict)  # field to the known header that it came from
+    with_vat: "Record | None" = None  # the same row with the fee including VAT, if the file has the fee both ways
+    is_header: bool = False  # the names of the columns again, as in several files that were joined
 
 
 class Layout:
@@ -69,23 +80,75 @@ class Layout:
         self._fields = [name for _, name in columns]
         self._is_plain = len(set(self._fields)) == len(columns)
         self._with_vat = frozenset(name for header, name in columns if header.endswith("including-vat"))
+        self._headers = {name: header for header, name in reversed(columns)}
+        self._meanings = [meaning(header) for header, _ in columns]
+
+    def _is_header(self, cells: list[Cell]) -> bool:
+        same = 0
+        for cell, name in zip(cells, self._meanings, strict=True):
+            if text := text_of(cell):
+                if meaning(text) != name:
+                    return False
+                same += 1
+        return same >= 3
 
     def record(self, cells: list[Cell]) -> Record:
+        is_header = self._is_header(cells)
         if self._is_plain:
-            return Record(dict(zip(self._fields, cells, strict=True)), including_vat=self._with_vat)
+            plain = dict(zip(self._fields, cells, strict=True))
+            return Record(plain, including_vat=self._with_vat, headers=self._headers, is_header=is_header)
         filled: dict[str, dict[str, Cell]] = {name: {} for name in self._fields}
         conflicts: dict[str, str] = {}
         for (header, name), cell in zip(self._columns, cells, strict=True):
             if not text_of(cell):
                 continue
-            if any(not _same(cell, other) for other in filled[name].values()):
+            if any(
+                not _same(cell, other) and not _agree(header, cell, head, other) for head, other in filled[name].items()
+            ):
                 conflicts[name] = " / ".join(dict.fromkeys(head for head, other in self._columns if other == name))
             filled[name].setdefault(header, cell)
-        return Record(
-            {name: next(iter(found.values()), None) for name, found in filled.items()},
-            conflicts,
-            frozenset(name for name, found in filled.items() if next(iter(found), "").endswith("including-vat")),
-        )
+        both = {name for name, found in filled.items() if len({_has_vat(header) for header in found}) == 2}
+
+        def build(want_vat: bool) -> Record:
+            chosen = {
+                name: next(
+                    (
+                        (header, cell)
+                        for header, cell in found.items()
+                        if name not in both or _has_vat(header) is want_vat
+                    ),
+                    (self._headers[name], None),
+                )
+                for name, found in filled.items()
+            }
+            return Record(
+                {name: cell for name, (_, cell) in chosen.items()},
+                conflicts,
+                frozenset(name for name, (header, cell) in chosen.items() if cell is not None and _has_vat(header)),
+                {name: header for name, (header, _) in chosen.items()},
+                build(True) if both and not want_vat else None,
+                is_header,
+            )
+
+        return build(False)
+
+
+def _has_vat(header: str) -> bool:
+    return header.endswith("including-vat")
+
+
+def _agree(header: str, cell: Cell, other_header: str, other: Cell) -> bool:
+    """A fee and the same fee including VAT agree if they are one 5% VAT apart, to the fils. This only compares two
+    printed amounts. No VAT is worked out for a report that does not print it."""
+    if _has_vat(header) is _has_vat(other_header):
+        return False
+    net, gross = (other, cell) if _has_vat(header) else (cell, other)
+    try:
+        printed, whole = amount(net), amount(gross)
+    except Unreadable:
+        return False
+    with money_context():
+        return printed is not None and whole is not None and to_money(printed * (1 + STANDARD_RATE)) == whole
 
 
 def _same(one: Cell, other: Cell) -> bool:
@@ -172,6 +235,7 @@ class _Row:
 
     record: Record
     dates: Dates
+    member_currency: str | None = None  # what the member said, for a report without a currency column
     statement: str | None = None
     order_ref: str | None = None
     sku: str | None = None
@@ -189,7 +253,18 @@ class _Row:
         try:
             return amount(self.cell(name))
         except Unreadable:
-            raise _Hold("unreadable_amount") from None
+            raise self.no_amount(name) from None
+
+    def no_amount(self, *names: str) -> _Hold:
+        return _Hold("unreadable_amount", self._what_is_wrong(names))
+
+    def _what_is_wrong(self, names: Iterable[str]) -> str:
+        """Names the columns as the file does, for those that it has."""
+        there = [name for name in names if name in self.record.cells]
+        if not there:
+            return "The report has no column for it"
+        cells = ((self.record.headers.get(name, name), why_no_amount(self.record.cells[name])) for name in there)
+        return ", ".join(f"{header}: {why}" for header, why in cells)[:120]
 
     def day(self, *names: str) -> tuple[date, datetime | None]:
         """The first of these that can be read."""
@@ -199,7 +274,7 @@ class _Row:
                     return found
             except Unreadable:
                 continue
-        raise _Hold("unreadable_date")
+        raise _Hold("unreadable_date", self._what_is_wrong(names))
 
     def ref(self, name: str) -> str | None:
         cell = self.cell(name)
@@ -219,12 +294,12 @@ class _Row:
 
     def require_dirham(self, otherwise: str | None = None) -> None:
         """`otherwise` is what the statement says, for a row that has no currency of its own."""
-        found = key(self.cell("currency")) or otherwise
+        found = key(self.cell("currency")) or otherwise or self.member_currency
         if found != "aed":
             self.amount = None  # dollars must not be added to dirhams
             printed = text_of(self.cell("currency")) or (found or "").upper()
             self.currency = printed if re.fullmatch("[A-Za-z]{1,10}", printed) else None
-            raise _Hold("unsupported_currency")
+            raise _Hold("unsupported_currency", None if printed else "currency: not stated")
 
     def done(
         self,
@@ -278,7 +353,17 @@ _AMAZON_FEES = _labels(
     "ShippingChargeback",
     "ShippingHB",
     "DigitalServicesFee",
+    "EasyShipWeightHandling",
 )
+_AMAZON_SERVICES = _labels(
+    "fee", "FBAStorageFee", "FBALongTermStorageFee", "Subscription", "SubscriptionFee", "AdvertisingFee"
+)
+# VAT on a sale that Amazon keeps, because it pays it to the tax authority itself
+_AMAZON_WITHHELD = {
+    key(f"{name}-{price}"): "vat"
+    for name in ("MarketplaceFacilitatorVAT", "MarketplaceFacilitatorTax")
+    for price in ("Principal", "Shipping", "GiftWrap", "RestockingFee", "OtherCharge")
+}
 _AMAZON_OTHER = {
     **_labels("reserve_held", "Current Reserve Amount"),
     **_labels("reserve_released", "Previous Reserve Amount Balance"),
@@ -288,21 +373,32 @@ _AMAZON_OTHER = {
 }
 _ADVERTISING = tuple(map(key, ("ServiceFee", "Cost of Advertising", "TransactionTotalAmount")))
 _PRICE, _FEES, _SHIPMENT_FEES, _OTHER = map(key, ("ItemPrice", "ItemFees", "Shipment-Fees", "other-transaction"))
+_WITHHELD, _SERVICE = map(key, ("ItemWithheldTax", "ServiceFee"))
+_REIMBURSEMENT = key("FBA Inventory Reimbursement")
+_AMAZON_ORDERS = {key(name) for name in ("Order", "SALE_CREDIT")}
+_AMAZON_REFUNDS = {key(name) for name in ("Refund", "RETURN_DEBIT")}
+_ANOTHER_MARKETPLACE = re.compile(r"\bnoon\b|\bamazon\.(?!ae\b)", re.IGNORECASE)  # "Non-Amazon" is Amazon's own service
 
 
 def amazon_line_type(transaction: str, group: str, description: str) -> LineType | None:
     """Takes three keys, and all of them count. "Principal" is a sale in one group and a discount in another."""
-    if transaction in ("order", "refund"):
-        sale: LineType = "sale" if transaction == "order" else "refund"
+    if transaction in _AMAZON_ORDERS | _AMAZON_REFUNDS:
+        sale: LineType = "sale" if transaction in _AMAZON_ORDERS else "refund"
         if group == _PRICE:
-            if description == "goodwill" and transaction == "refund":
+            if description == "goodwill" and sale == "refund":
                 return "refund"
             return sale if description in _AMAZON_PRICES else _AMAZON_TAXES.get(description)
         if group == "promotion":  # a discount lowers the sale, and a refund gives the discount back
             return sale if description in _AMAZON_DISCOUNTS else None
+        if group == _WITHHELD:
+            return "vat" if description in _AMAZON_WITHHELD else None
         return _AMAZON_FEES.get(description) if group in (_FEES, _SHIPMENT_FEES) else None
+    if transaction == _SERVICE and group == "other":
+        return _AMAZON_SERVICES.get(description)
     if (transaction, group, description) == _ADVERTISING:
         return "fee"
+    if group == _REIMBURSEMENT:
+        return "adjustment" if _AMAZON_OTHER.get(description) == "adjustment" else None
     return _AMAZON_OTHER.get(description) if group == _OTHER else None
 
 
@@ -317,12 +413,23 @@ class StatementFacts:
     currency: str | None = None
     unreadable: set[str] = field(default_factory=set)
     conflicting: set[str] = field(default_factory=set)
+    _days: dict[str, Counter[date]] = field(default_factory=dict)
 
     @property
     def unclear(self) -> list[str]:
         return sorted(self.unreadable | self.conflicting)
 
     def keep(self, name: str, value: date | Decimal | str | None) -> None:
+        if isinstance(value, date):  # Amazon can repeat the dates on every row, and one row may be wrong
+            days = self._days.setdefault(name, Counter())
+            days[value] += 1
+            usual, rows = days.most_common(1)[0]
+            is_clear = rows * 2 > days.total()
+            setattr(self, name, usual if is_clear else None)
+            (self.conflicting.discard if is_clear else self.conflicting.add)(name)
+            if is_clear:
+                self.unreadable.discard(name)
+            return
         known = getattr(self, name)
         if value is None or known == value or name in self.conflicting:
             return
@@ -344,6 +451,13 @@ def _fact(row: _Row, name: str) -> date | Decimal | None:
     return found[0] if found else None
 
 
+def _differs(row: _Row, name: str, usual: date | None) -> bool:
+    """An unreadable date does not count, because the other rows of the settlement say it."""
+    with suppress(Unreadable, _Hold):
+        return _fact(row, name) not in (None, usual)
+    return False
+
+
 class AmazonSettlement:
     """The total, period and currency stand on one row of each settlement, and may be repeated on others."""
 
@@ -363,7 +477,8 @@ class AmazonSettlement:
             try:
                 facts.keep(name, _fact(row, name))
             except (Unreadable, _Hold):
-                facts.unreadable.add(name)
+                if name == "total" or getattr(facts, name) is None:
+                    facts.unreadable.add(name)
         if text_of(row.record.cells.get("amount")) and not text_of(row.record.cells.get(_FACTS["total"])):
             return  # the currency of a single line. It must not cast doubt on the whole statement
         try:
@@ -383,12 +498,16 @@ class AmazonSettlement:
             raise row.no_ref("statement_ref")
         facts = self.statements[row.statement]
 
+        if _ANOTHER_MARKETPLACE.search(place := text_of(row.record.cells.get("marketplace_name"))):
+            row.amount = row.money("amount")
+            row.read_order()
+            raise _Hold("other_marketplace", place[:40] if re.fullmatch(r"[\w. -]+", place) else None)
         kind, group, description = (row.cell(name) for name in ("line_type", "amount_type", "fee_name"))
         row.amount = row.money("amount")
         row.require_dirham(facts.currency)
         if row.amount is None:
             if key(kind) or key(group) or key(description):
-                raise _Hold("unreadable_amount")
+                raise row.no_amount("amount")
             self._check_facts(row, facts)
             return row.done(ignored="statement_header")
         row.read_order()
@@ -396,6 +515,10 @@ class AmazonSettlement:
         line_type = amazon_line_type(key(kind), key(group), key(description))
         if line_type is None:
             raise _Hold("unknown_line_type", " / ".join(parts)[:120] or None)
+        row.cell("fee_referral")  # not added up, but its two columns must agree
+        for name in ("period_start", "period_end", "paid_on"):
+            if name not in facts.conflicting and _differs(row, name, getattr(facts, name)):
+                raise _Hold("conflicting_statement_facts", row.record.headers.get(name, name))
         if any(text_of(row.record.cells.get(name)) for name in ("posted_at", "posted_on")):
             row.posted_on, row.posted_at = row.day("posted_at", "posted_on")
         elif not (facts.period_start and facts.period_end and facts.period_start <= facts.period_end):
@@ -410,7 +533,7 @@ class AmazonSettlement:
                 value = _fact(row, name)
             except Unreadable:
                 raise _Hold("unreadable_amount" if name == "total" else "unreadable_date", name) from None
-            if value is not None and name in facts.conflicting:
+            if value is not None and (name in facts.conflicting or value != getattr(facts, name)):
                 raise _Hold("conflicting_statement_facts", name)
 
 
@@ -436,8 +559,10 @@ def read_amazon_order(row: _Row) -> Outcome:
         count = quantity(row.cell("quantity"))
     except Unreadable:
         count = None
-    if row.amount is None or not count or count < 0:
-        raise _Hold("unreadable_amount")
+    if row.amount is None:
+        raise row.no_amount("amount")
+    if not count or count < 0:
+        raise row.no_amount("quantity")
     row.posted_on, row.posted_at = row.day("posted_at")
     return row.done(order=Order(count, row.amount, row.money("vat_amount")))
 
@@ -460,9 +585,23 @@ _NOON_AMOUNTS: tuple[tuple[str, LineType, str, bool], ...] = (
     ("price_adjustment", "adjustment", "Noon markup", False),
     ("other_amount", "adjustment", "Other", False),
 )
+# The same for a settlement overview. Its refunds are a deduction too.
+_OVERVIEW_AMOUNTS: tuple[tuple[str, LineType, str, bool], ...] = (
+    ("shipping_credit", "sale", "Shipping", False),
+    ("promotion_amount", "sale", "Promotion", False),
+    ("refund_amount", "refund", "Refunds", True),
+    ("fee_total", "fee", "Fees", True),
+    ("fee_referral", "fee", "Referral fee", True),
+    ("fee_fulfilment", "fee", "Fulfilment fee", True),
+    ("fee_storage", "fee", "Storage fee", True),
+    ("fee_advertising", "fee", "Advertising", True),
+    ("reimbursement", "adjustment", "Reimbursement", False),
+    ("fee_adjustment", "adjustment", "Other adjustments", False),
+    ("reserve_amount", "reserve_held", "Reserve", False),
+)
 _PAYOUT_DEDUCTIONS = ("refund_amount", "fee_referral", "fee_fulfilment", "fee_vat", "reserve_amount")
-_NOON_SALES = {key(name) for name in ("Order", "Sale", "Order Update")}
-_NOON_REFUNDS = {key(name) for name in ("Refund", "Return", "Customer Return")}
+_NOON_SALES = {key(name) for name in ("Order", "Sale", "Order Update", "SALE_CREDIT")}
+_NOON_REFUNDS = {key(name) for name in ("Refund", "Return", "Customer Return", "RETURN_DEBIT")}
 _NOON_FEES = {key(name) for name in ("Fee", "Statement Fee")}
 _NOON_PAYOUTS = {key(name) for name in ("Payment", "Payout")}
 # https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report
@@ -479,16 +618,18 @@ _NOON_FEE_NAMES = {
 }
 
 
-def _sum(row: _Row, *, deductions_are_positive: bool) -> tuple[Decimal, list[Line]]:
+def _sum(row: _Row, kind: ReportType, *, deductions_are_positive: bool) -> tuple[Decimal, list[Line]]:
     sale = row.money("sale_amount") or ZERO
     total, lines = sale, [Line("sale" if sale > 0 else "refund", sale)] if sale else []
-    for name, line_type, title, is_deduction in _NOON_AMOUNTS:
+    for name, line_type, title, is_deduction in _OVERVIEW_AMOUNTS if kind == "settlement_overview" else _NOON_AMOUNTS:
         value = row.money(name)
         if not value:
             continue
         if is_deduction and deductions_are_positive:
             value = -value
         total += value
+        if line_type == "reserve_held" and value > 0:
+            line_type = "reserve_released"
         with_vat = name in row.record.including_vat
         lines.append(Line(line_type, value, f"{title} including VAT" if with_vat else title, with_vat))
     return total, lines
@@ -507,7 +648,7 @@ def _signs_that_fit(row: _Row, kind: ReportType) -> set[bool]:
         sums = {sign: _payout_sum(row, deductions_are_positive=sign) for sign in (False, True)}
     else:
         stated = row.money("net_amount")
-        sums = {sign: _sum(row, deductions_are_positive=sign)[0] for sign in (False, True)}
+        sums = {sign: _sum(row, kind, deductions_are_positive=sign)[0] for sign in (False, True)}
     return {sign for sign, total in sums.items() if total == stated}
 
 
@@ -548,7 +689,7 @@ class Signs:
 def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
     row.amount = row.money("net_amount")
     if row.amount is None:
-        raise _Hold("unreadable_amount")
+        raise row.no_amount("net_amount")
     row.statement = row.ref("statement_ref") or row.ref("payout_ref")
     row.require_dirham()
     row.posted_on, row.posted_at = row.day("posted_on", "statement_date")
@@ -565,7 +706,7 @@ def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
         raise _Hold("unknown_line_type", name)
 
     positive = signs.judge(row, kind, name)
-    _, lines = _sum(row, deductions_are_positive=positive)
+    _, lines = _sum(row, kind, deductions_are_positive=positive)
     if what in _NOON_REFUNDS and any(line.line_type == "sale" for line in lines):
         raise _Hold("conflicting_signs", name)
     if named == "fee_name":  # the column for all other amounts is explained by the name of the fee
@@ -584,7 +725,7 @@ def _is(line: Line, title: str) -> bool:
 def read_noon_payout(row: _Row, signs: Signs) -> Outcome:
     row.amount = row.money("payout_amount")
     if row.amount is None:
-        raise _Hold("unreadable_amount")
+        raise row.no_amount("payout_amount")
     row.statement = row.ref("payout_ref")
     if row.statement is None:
         raise row.no_ref("payout_ref")
@@ -598,7 +739,39 @@ def read_noon_payout(row: _Row, signs: Signs) -> Outcome:
     return row.done(payout=Payout(row.statement, row.posted_on, row.amount), period=period)
 
 
+def read_overview(row: _Row, signs: Signs) -> Outcome:
+    row.amount = row.money("net_amount")
+    if row.amount is None:
+        raise row.no_amount("net_amount")
+    row.statement = row.ref("statement_ref")
+    if row.statement is None:
+        raise row.no_ref("statement_ref")
+    if len(row.statement) > 55:  # importing.py puts "overview-" in front of it
+        raise _Hold("unreadable_reference", "Statement number: too long")
+    row.require_dirham()
+    row.posted_on, _ = row.day("statement_date", "period_end", "paid_on")
+    start = row.day("period_start", "statement_date", "period_end", "paid_on")[0]
+    end = row.day("period_end", "statement_date", "paid_on")[0]
+    if start > end:
+        raise _Hold("unreadable_date", "The period ends before it starts")
+    positive = signs.judge(row, "settlement_overview")
+    _, lines = _sum(row, "settlement_overview", deductions_are_positive=positive)
+    return row.done(*lines, period=(start, end))
+
+
 # All reports
+
+_WORDS = (
+    ("statement_ref", "payout_ref", "order_ref", "transaction_ref", "item_ref", "marketplace_sku", "marketplace_name")
+    + ("line_type", "amount_type", "fee_name", "order_status", "payout_status", "ordered_on", "delivered_on")
+    + ("returned_on", *DATE_FIELDS)
+)
+
+
+def _is_total(record: Record) -> bool:
+    """A row such as "TOTAL" below a table. It names nothing else, so it adds nothing to the other rows."""
+    texts = {key(cell) for name in _WORDS if text_of(cell := record.cells.get(name))}
+    return bool(texts) and texts <= {"total", "grandtotal", "subtotal"}
 
 
 @dataclass
@@ -609,27 +782,52 @@ class Reader:
     imported: list[tuple[date, date]] = field(default_factory=list)
     """Periods of earlier exports that name no statement. Their rows must not count twice."""
     amazon: AmazonSettlement = field(default_factory=AmazonSettlement)
+    member_currency: str | None = None
     _payouts: set[str] = field(default_factory=set)
+    _seen: dict[bytes, object] = field(default_factory=dict)
 
-    def read(self, records: Callable[[], Iterable[Record]], *, dates_from_1904: bool = False) -> Iterator[Outcome]:
-        """`records` is called several times: to see how this file writes its dates and signs, and then to read it."""
+    def _row(self, record: Record, dates: Dates) -> _Row:
+        # Only if the report has no such column. An empty cell in one can mean anything.
+        currency = None if "currency" in record.cells or not self.member_currency else key(self.member_currency)
+        row = _Row(record, dates, currency)
+        if record.with_vat and self.kind.startswith("noon"):  # the total of the row tells which of the two is in it
+            other = _Row(record.with_vat, dates, currency)
+            with suppress(_Hold):
+                if not _signs_that_fit(row, self.kind) and _signs_that_fit(other, self.kind):
+                    return other
+        return row
+
+    def read(
+        self,
+        records: Callable[[], Iterable[Record]],
+        *,
+        dates_from_1904: bool = False,
+        place: Callable[[], object] = lambda: None,
+    ) -> Iterator[Outcome]:
+        """`records` is called several times: to see how this file writes its dates and signs, and then to read it.
+        `place` says which file and sheet the last record came from."""
         dates, signs = Dates(dates_from_1904), Signs()
         orders = {day_comes_first(record.cells.get(name)) for record in records() for name in DATE_FIELDS} - {None}
         if len(orders) == 1:
             (dates.day_first,) = orders
         if self.kind != "amazon_ae_all_orders":
             for record in records():
-                row = _Row(record, dates)
+                if record.is_header or _is_total(record):
+                    continue
                 with money_context():
+                    row = self._row(record, dates)
                     if self.kind == "amazon_ae_settlement_v2":
                         self.amazon.look(row)
                     else:
                         signs.look(row, self.kind)
         for record in records():
-            row = _Row(record, dates)
             with money_context():
+                row = self._row(record, dates)
                 try:
-                    outcome = self._once(row, self._read_one(row, signs))
+                    if record.is_header or _is_total(record):
+                        outcome = row.done(ignored="repeated_header" if record.is_header else "total_row")
+                    else:
+                        outcome = self._once(row, self._read_one(row, signs), place())
                 except _Hold as problem:
                     outcome = row.done(reason=problem.reason, name=problem.name)
             yield outcome
@@ -641,9 +839,11 @@ class Reader:
             return read_amazon_order(row)
         if self.kind == "noon_payout_summary":
             return read_noon_payout(row, signs)
+        if self.kind == "settlement_overview":
+            return read_overview(row, signs)
         return read_noon(row, self.kind, signs)
 
-    def _once(self, row: _Row, outcome: Outcome) -> Outcome:
+    def _once(self, row: _Row, outcome: Outcome, place: object) -> Outcome:
         """Leaves out what an earlier export already has. On its last day, more rows can have come after the export."""
         day = outcome.posted_on
         if self.kind.startswith("noon") and outcome.statement is None and day:
@@ -656,4 +856,10 @@ class Reader:
             if outcome.payout.payout_ref in self._payouts:
                 raise _Hold("duplicate_payout", outcome.payout.payout_ref)
             self._payouts.add(outcome.payout.payout_ref)
+        elif not outcome.ignored:
+            # Two files or sheets of one upload can overlap. Inside one of them, Amazon does print equal rows.
+            cells = sorted((name, text_of(cell)) for name, cell in row.record.cells.items())
+            digest = hashlib.blake2b(json.dumps(cells).encode(), digest_size=16).digest()
+            if self._seen.setdefault(digest, place) != place:
+                raise _Hold("duplicate_row")
         return outcome

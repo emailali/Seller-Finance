@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { beforeAll, test } from "vitest";
 import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
-import { FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
+import {
+  FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+} from "@/lib/codes";
+import type { Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
 
 const UPLOAD = ["created_at", "failure_code", "files", "id", "report_type", "state"];
@@ -96,11 +99,11 @@ test("a report is identified and mapped, and unknown columns are dropped", async
 
   const { id } = await owner.run((api) => api.startUpload());
   const file = await owner.run((api) => api.addUploadFile(id, csv(`${SETTLEMENT}\nS-1\t1`), "csv"));
-  await owner.refused(409, /not ready/, (api) => api.identifyUpload(id, account.id));
+  await owner.refused(409, /not ready/, (api) => api.identifyUpload(id, { accountId: account.id }));
   await owner.run((api) => api.inspectUpload(id));
-  await owner.refused(404, /account was not found/, (api) => api.identifyUpload(id, UNKNOWN));
-  await owner.refused(409, /is not in these files/, (api) => api.identifyUpload(id, account.id, "amazon_ae_all_orders"));
-  const found = await owner.run((api) => api.identifyUpload(id, account.id));
+  await owner.refused(404, /account was not found/, (api) => api.identifyUpload(id, { accountId: UNKNOWN }));
+  await owner.refused(409, /is not in these files/, (api) => api.identifyUpload(id, { accountId: account.id, report: "amazon_ae_all_orders" }));
+  const found = await owner.run((api) => api.identifyUpload(id, { accountId: account.id }));
   assert.equal(checkWire(found.upload).state, "identified");
   assert.deepEqual([found.report_type, found.files[0].file_id], ["amazon_ae_settlement_v2", file.id]);
   const { columns, is_used } = found.files[0].sheets[0];
@@ -114,7 +117,7 @@ test("a report is identified and mapped, and unknown columns are dropped", async
   const other = await owner.run((api) => api.startUpload());
   await owner.run((api) => api.addUploadFile(other.id, csv(), "csv"));
   await owner.run((api) => api.inspectUpload(other.id));
-  const refusal = await owner.run((api) => api.identifyUpload(other.id, account.id));
+  const refusal = await owner.run((api) => api.identifyUpload(other.id, { accountId: account.id }));
   assert.deepEqual([refusal.upload.state, refusal.report_type], ["failed", null]);
   assert.equal(refusal.files[0].problem?.code, "unknown_report");
 });
@@ -138,7 +141,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
     ];
     await owner.run((api) => api.addUploadFile(id, csv([SETTLEMENT, ...rows].join("\n")), "csv"));
     await owner.run((api) => api.inspectUpload(id));
-    await owner.run((api) => api.identifyUpload(id, account.id));
+    await owner.run((api) => api.identifyUpload(id, { accountId: account.id }));
     await owner.refused(409, /not ready/, (api) => api.validateUpload(id));
     await owner.run((api) => api.mapUpload(id));
     return owner.run((api) => api.validateUpload(id));
@@ -265,7 +268,7 @@ test("both sides know the same states and file types", async () => {
   assert.deepEqual(schemas.UploadFile.properties.file_type.enum, [...UPLOAD_FILE_TYPES]);
   assert.deepEqual(schemas.FileProblem.properties.code.enum, [...FILE_PROBLEMS]);
   const problems = schemas.ReportFileProblem.properties.code.anyOf.flatMap((part: { enum: string[] }) => part.enum);
-  assert.deepEqual(problems, [...REPORT_PROBLEMS]);
+  assert.deepEqual(problems, [...FILE_PROBLEMS, ...REPORT_PROBLEMS]);
   assert.deepEqual(schemas.ReportSheet.properties.report_type.anyOf[0].enum, [...REPORT_TYPES]);
   assert.deepEqual(schemas.MarketplaceAccount.properties.marketplace.enum, [...SELLER_MARKETPLACES]);
 });

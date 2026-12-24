@@ -6,6 +6,7 @@ import { MotionGlobalConfig } from "framer-motion";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import type { UploadsApi } from "@/lib/api";
 import type { Identification, Inspection, MarketplaceAccount, Preview, Reading, Upload, UploadState } from "@/lib/types";
+import { checkPreview } from "@/lib/contract";
 
 const mocks = vi.hoisted(() => ({ api: null as unknown, role: "owner" }));
 vi.mock("@/lib/api", async (original) => ({
@@ -103,8 +104,8 @@ class Server {
     inspectUpload: (id) => this.answer("inspectUpload", [id], this.to("inspected", (): Inspection => ({
       upload: this.upload(), files: [],
     }))),
-    identifyUpload: (id, account, report) =>
-      this.answer("identifyUpload", [id, account, report], this.to("identified", this.identification)),
+    identifyUpload: (id, { accountId, report, currency }) =>
+      this.answer("identifyUpload", [id, accountId, report, ...(currency ? [currency] : [])], this.to("identified", this.identification)),
     mapUpload: (id) => this.answer("mapUpload", [id], this.to("mapped", this.identification)),
     validateUpload: (id) => this.answer("validateUpload", [id], this.to("validated", () => ({
       ...reading, upload: this.upload(), problems: {},
@@ -115,7 +116,7 @@ class Server {
     cancelUpload: (id) => this.answer("cancelUpload", [id], this.to("cancelled", this.upload)),
   };
   identification = (): Identification => ({
-    upload: this.upload(), marketplace_account_id: "shop", report_type: "amazon_ae_settlement_v2", files: [],
+    upload: this.upload(), marketplace_account_id: "shop", report_type: "amazon_ae_settlement_v2", needs_currency: false, files: [],
   });
   result = () => ({
     ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0 },
@@ -269,7 +270,7 @@ test("files with two reports ask which one to save", async () => {
   await press("Read the files");
   await screen.findByText("These files hold two reports. Choose one.");
   await userEvent.click(screen.getByRole("combobox", { name: "Report to save" }));
-  assert.equal(screen.getAllByRole("option").length, 2, "only reports of this marketplace");
+  assert.equal(screen.getAllByRole("option").length, 3, "only reports of this marketplace");
   await userEvent.click(screen.getByRole("option", { name: "Amazon.ae all orders report" }));
   await press("Continue");
   await screen.findByRole("heading", { name: /^Preview:/ });
@@ -385,4 +386,62 @@ test("files are checked before they are sent", async () => {
   assert.deepEqual(check("a.csv", 0), { problem: "This file is empty." });
   assert.ok("problem" in check("old.xls") && "problem" in check("csv.exe"));
   assert.deepEqual([formatBytes(5), formatBytes(2048), formatBytes(1.5 * 1024 ** 2)], ["5 B", "2 KB", "1.5 MB"]);
+});
+
+test("a report without a currency is saved only after the person has named it", async () => {
+  server.next.identifyUpload = async () => ({ ...server.identification(), needs_currency: true });
+  await open();
+  await choose(csv());
+  await press("Read the files");
+  await screen.findByRole("heading", { name: "One question about these files" });
+  const go = screen.getByRole("button", { name: "Continue" });
+  assert.ok(go.hasAttribute("disabled"));
+  await userEvent.click(screen.getByRole("checkbox", { name: /Every amount in these files is in AED/ }));
+  await press("Continue");
+  await screen.findByRole("heading", { name: /^Preview/ });
+  assert.deepEqual(server.calls.filter((call) => call.startsWith("identifyUpload")).map((call) => call.trim().split(/ +/).at(-1)), ["shop", "AED"]);
+});
+
+test("there is no Confirm when no row could be converted", async () => {
+  server.next.previewUpload = async () => {
+    server.state = "previewed";
+    const shown = server.preview();
+    return { ...shown, rows: { ...shown.rows, read: 1, converted: 0, ignored: {}, held_for_review: 1 } };
+  };
+  await open();
+  await choose(csv());
+  await press("Read the files");
+  await screen.findByRole("heading", { name: "There is nothing to save" });
+  assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
+  screen.getByText(/upload the same file again at any time/);
+  await press("Cancel this upload");
+  await screen.findByText(/nothing was saved/);
+});
+
+test("codes of a newer server never stop the preview", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  server.next.previewUpload = async () => {
+    server.state = "previewed";
+    const shown = JSON.parse(JSON.stringify(server.preview()));
+    shown.upload.files.forEach((file: { sha256: string }) => { file.sha256 = "a".repeat(64); });
+    shown.to_check_on_a_live_export = [
+      { code: "brand_new_check", detail: "A check of tomorrow." }, { code: "another_one", detail: "And one more." },
+    ];
+    shown.held_for_review.reasons = [{ reason: "brand_new_reason", detail: "Held for a new reason.", rows: 1, amount: "1.00" }];
+    shown.converted.totals = [{ line_type: "gift", lines: 1, amount: "2.00" }];
+    shown.converted.statements.forEach((statement: { balance: string }) => { statement.balance = "splendid"; });
+    return checkPreview(shown);
+  };
+  await open();
+  await choose(csv());
+  await press("Read the files");
+  await screen.findByText("A check of tomorrow.");
+  screen.getByText("And one more.");
+  screen.getByText("Other lines");
+  screen.getByRole("button", { name: "Confirm and save" });
+  assert.ok(!screen.queryByText("Matches stated total"), "an unknown answer is never a match");
+  const logged = warn.mock.calls.map(([text]) => JSON.parse(text));
+  assert.ok(logged.some(({ field, code, used }) =>
+    field === "to_check_on_a_live_export.code" && code === "brand_new_check" && used === "unknown"));
+  warn.mockRestore();
 });

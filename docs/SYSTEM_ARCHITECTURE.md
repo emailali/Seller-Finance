@@ -111,12 +111,18 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon statement report, Noon payout summary | The demo workbook |
   | Noon statement detail report | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report) |
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
+  | Settlement overview | The product owner's own table. It fits an account of either marketplace |
 - **A report that was saved before** ends the upload (`already_processed`). That is judged by file and report type together, so the other
   reports of the same workbook can still be saved.
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
 - **What still ends an upload:** a file that cannot be opened safely (Inspect), an unknown report, a file that was saved before, no
   rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
+- **Nothing to save:** if no row was converted, Confirm answers 409 and the upload stays open. A cancelled upload, or an old import that saved no
+  row, never blocks the same file.
+- **No currency:** Identify answers `needs_currency: true` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
+  in `upload_batches.member_currency`.
+- **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.
 - **Everything else is converted or held.** An odd row, label or header never ends an upload (the product owner's rule of 2026-12-24).
   `rows.read` is always the sum of converted, ignored and held rows. The rules are in `FINANCIAL_ENGINE_SPEC.md`.
 - **The screen shows both sides:** `converted` and `held_for_review`, with the reasons. Also `to_check_on_a_live_export`: the open questions
@@ -183,7 +189,7 @@ Found by comparing `frontend/lib/contract.ts`, `api.ts` and `types.ts` with the 
 | C5 | FastAPI's 422 `detail` is a list. `api.ts` shows only a text `detail`, so the reason is lost | Done: `backend/app/errors.py` returns a text `detail` for every error | Day 4 |
 | C6 | No sign-in, organization choice or 401 handling exists, but membership must be verified | Done: sign-in, organization chooser, and a return to sign-in on 401 that keeps a half-typed entry | Done |
 | C7 | The browser adds up the whole expense list. A paged list would show a wrong total with no warning | Done: every total on screen comes from the server. `from` and `to` narrow the actual totals | Done |
-| C8 | Statuses, flag kinds and categories are closed lists. One unknown value rejects the whole response | Release frontend support before the backend sends a new value | Every change |
+| C8 | Codes are closed lists, and one unknown value rejected the whole response | Done for uploads and analytics: `backend/app/codes.py` writes `frontend/lib/codes.ts`, and a test fails if they differ. An unknown code becomes "unknown" or the most careful answer (never a match), with a `console.warn` line that has the field and the code only. Amounts, dates, marketplaces and roles stay strict | Every change |
 | C9 | Net sales are ex-VAT, but expenses do not say whether they include VAT | Settled (D3): `amount` is the amount paid, with an optional `vat_amount` that a person enters | Done |
 | C10 | The contract requires `is_sample`, and `api.ts` can delete samples. A real database must hold no samples | No column. The API returns `false`, so the frontend never offers to delete samples and the backend has no such route | Done |
 | C11 | PUT has no version, so the last of two editors silently wins | Done: an edit sends its `version`. On 409 the typed text stays, and the person can load the saved entry | Done |

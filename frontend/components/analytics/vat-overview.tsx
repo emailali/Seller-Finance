@@ -81,12 +81,32 @@ export function VatOverview({ vat, points, onPick }: VatOverviewProps) {
           No report in this range states any VAT. It is not worked out from a rate.
         </p>
       )}
-      {vat.lines_without_vat_facts > 0 && (
-        <p className="mt-auto pt-3 text-xs text-muted-foreground">
-          The reports do not settle the VAT of {linesText(vat.lines_without_vat_facts)}:{" "}
-          <Money value={vat.sales_without_vat_facts} className="text-foreground" /> of sales and refunds, and{" "}
-          <Money value={vat.fees_without_vat_facts} className="text-foreground" /> of fees. They are in neither figure.
-        </p>
+      {(vat.lines_without_vat_facts > 0 || !isZero(vat.withheld)) && (
+        <div className="mt-auto space-y-2 pt-3 text-xs text-muted-foreground">
+          {vat.lines_without_vat_facts > 0 && (
+            <>
+              <p>
+                The reports do not settle the VAT of {linesText(vat.lines_without_vat_facts)}:{" "}
+                <Money value={vat.sales_without_vat_facts} className="text-foreground" /> of sales and refunds, and{" "}
+                <Money value={vat.fees_without_vat_facts} className="text-foreground" /> of fees. They are in neither
+                figure. With them, at the standard rate:
+              </p>
+              <dl className="grid grid-cols-[1fr_auto] gap-y-1 [&>dd]:text-right [&>dd]:text-foreground">
+                <dt>VAT on sales is between</dt>
+                <dd><Money value={vat.on_sales_lowest} /> and <Money value={vat.on_sales_highest} /></dd>
+                <dt>VAT in fees is between</dt>
+                <dd><Money value={vat.on_fees_lowest} /> and <Money value={vat.on_fees_highest} /></dd>
+              </dl>
+            </>
+          )}
+          {!isZero(vat.withheld) && (
+            <p>
+              <StatusBadge status="estimated" label="VAT held" className="mr-1.5" />
+              The marketplace kept <Money value={vat.withheld} className="text-foreground" /> of VAT on sales. The reports
+              do not show whether it was paid to the tax authority.
+            </p>
+          )}
+        </div>
       )}
     </Card>
   );

@@ -3,8 +3,10 @@ import type { Analytics, AnalyticsPoint, AnalyticsStatement, Balance, DataStatus
 
 export const DEDUCTION_LABEL: Record<DeductionKey, string> = {
   commission: "Commission", fulfilment: "Fulfilment", storage: "Storage", advertising: "Advertising",
-  other_fees: "Other fees", vat_on_fees: "VAT on fees", refunds: "Refunds", adjustments: "Adjustments",
-  reserve: "Reserve held",
+  other_fees: "Other fees", vat_on_fees: "VAT on fees", vat_withheld: "VAT kept by Amazon",
+  refunds: "Refunds", rebates: "Promotional rebates", penalties: "Penalties", adjustments: "Other adjustments",
+  shipping_credits: "Shipping credits", reimbursements: "Reimbursements", reserve_held: "Reserve held",
+  reserve_released: "Reserve released", unknown: "Not known to this page",
 };
 /** Only these are in the fee drag. */
 export const IS_FEE: ReadonlySet<DeductionKey> = new Set([
@@ -16,6 +18,7 @@ export const NOT_COUNTED_LABEL: Record<NonNullable<AnalyticsStatement["not_count
   payout_list: "Not added up: only used to check statements",
   orders: "Not added up: orders, not payouts",
   no_statement: "Not added up: these rows name no statement",
+  unknown: "Not added up",
 };
 
 interface Label {

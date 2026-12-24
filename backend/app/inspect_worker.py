@@ -7,6 +7,8 @@ uses the standard library only, and what it prints is checked again by the calle
 Input: the file as stdin, and its type as the first argument. Output: the line "ready" once the rights are gone,
 then one line of JSON. If "ready" is missing, the fault is on this side and not in the file.
 
+With --known and a list of header meanings, it finds the header by its words, wherever the table starts.
+
 With --rows and a list of columns, it prints those columns of every row instead: one line for each row, and a last line
 that says how many there were. All other columns stay in this process.
 """
@@ -23,11 +25,13 @@ import posixpath
 import re
 import struct
 import sys
+import unicodedata
 import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from decimal import ROUND_HALF_UP, Context, Decimal, DecimalException
 from typing import Any, BinaryIO, NoReturn
 from xml.parsers import expat
 
@@ -46,6 +50,7 @@ MAX_COLUMNS = 200
 MAX_CELL = 32_767
 
 HEADER_ROWS = 50  # how far down the header may start
+KNOWN_NAMES = 3  # with fewer known names, a row is not taken for the header because of them
 SHOWN_CHARACTERS = 100
 _CHUNK = 64 * 1024
 
@@ -115,6 +120,40 @@ def _limit_system_calls() -> None:
         raise OSError(ctypes.get_errno(), "The system calls could not be limited")
 
 
+# Names of columns. The API compares them in the same way (see reports.py).
+
+
+def normal(header: str) -> str:
+    """Forgives what a spreadsheet program changes: capitals, spaces at the ends, and a space or _ for a hyphen."""
+    return re.sub(r"[\s_-]+", "-", unicodedata.normalize("NFKC", header).strip().casefold())
+
+
+_SPELLINGS = {
+    "fullfilment": "fulfillment",  # Noon's own
+    "fulfilment": "fulfillment",
+    "fullfillment": "fulfillment",
+    "logistic": "logistics",
+    "no": "number",
+    "nr": "number",
+    "num": "number",
+    "incl": "including",
+    "inc": "including",
+}
+
+
+def words(text: str) -> list[str]:
+    """The words of a header or label without capitals, signs, plurals and known typos. No other word is changed."""
+    found = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
+    found = [_SPELLINGS.get(word, word) for word in found]
+    return [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in found]
+
+
+def meaning(header: str) -> str:
+    """Two headers with the same meaning are the same column. "Including VAT" stays a difference, and so does another
+    currency. AED can go, because no report is in any other, and each row still has to say its currency."""
+    return "-".join(word for word in words(header) if word not in ("aed", "and"))
+
+
 # What both kinds of file share
 
 
@@ -139,22 +178,34 @@ class Table:
         if len(self.first) < HEADER_ROWS:
             self.first.append((number, cells))
 
-    def header(self) -> tuple[int, dict[int, Any]]:
-        """The first of the fullest rows. Reports often start with a few lines about the report itself."""
-        return max(self.first, key=lambda row: len(row[1]), default=(0, {}))
+    def header(self, known: frozenset[str], texts: dict[int, str] | None = None) -> tuple[int, dict[int, str]]:
+        """The row with the most known names of columns, or else the first of the fullest rows. Reports often start with
+        a few lines about the report itself. `texts` has the shared texts of an Excel file."""
+        rows = [
+            (number, {place: (texts or {})[cell] if isinstance(cell, int) else cell for place, cell in cells.items()})
+            for number, cells in self.first
+        ]
+
+        def names(row: tuple[int, dict[int, str]]) -> int:
+            return len({meaning(cell[:SHOWN_CHARACTERS]) for cell in row[1].values()} & known)
+
+        best = max(rows, key=names, default=(0, {}))
+        if names(best) >= KNOWN_NAMES:
+            return best
+        return max(rows, key=lambda row: len(row[1]), default=(0, {}))
 
 
 def _describe(
-    name: str | None, table: Table, header: dict[int, str], *, hidden: bool = False, formulas: int = 0
+    name: str | None, table: Table, header: tuple[int, dict[int, str]], *, hidden: bool = False, formulas: int = 0
 ) -> dict[str, Any]:
-    number, _ = table.header()
+    number, names = header
     return {
         "name": name,
         "is_hidden": hidden,
         "rows": table.rows,
         "columns": table.columns,
         "header_row": number or None,
-        "headers": [header.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, max(header, default=0) + 1)],
+        "headers": [names.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, max(names, default=0) + 1)],
         "formula_cells": formulas,
     }
 
@@ -230,12 +281,12 @@ def _csv_rows(file: BinaryIO) -> Iterator[tuple[str, str, Iterator[tuple[int, di
         raise Refused("cell_too_long" if "field larger" in str(error) else "broken_file") from None
 
 
-def inspect_csv(file: BinaryIO) -> dict[str, Any]:
+def inspect_csv(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[str, Any]:
     table = Table()
     with _csv_rows(file) as (encoding, delimiter, rows):
         for number, cells in rows:
             table.add(number, cells)
-    sheets = [_describe(None, table, table.header()[1])]
+    sheets = [_describe(None, table, table.header(known))]
     _require_a_table(sheets)
     return {"encoding": "utf-16" if encoding == "utf-16" else "utf-8", "delimiter": delimiter, "sheets": sheets}
 
@@ -434,7 +485,7 @@ class _SharedTexts(_Text):
             self._phonetic -= 1
         elif tag == "si":
             if self._wanted is None or self._index in self._wanted:
-                self.found[self._index] = self.value
+                self.found[self._index] = self.value if self._wanted is None else self.value[:SHOWN_CHARACTERS]
             self._index += 1
 
 
@@ -451,6 +502,146 @@ def _column(reference: str) -> int:
     return position
 
 
+# Formulas. Excel saves the result next to a formula, but other programs often leave it out.
+
+UNSOLVED = "#FORMULA"  # printed for a formula without a saved result that is more than simple arithmetic in its row
+_MAX_FORMULA = 200
+_MAX_DEPTH = 20
+_MAX_STEPS = 1000  # formulas for one row. A few that use each other twice could take forever
+_SUMS = Context(prec=28, rounding=ROUND_HALF_UP)
+_AS_EXCEL = Context(prec=15, rounding=ROUND_HALF_UP)
+_TOKENS = re.compile(
+    r"\s*(?:(?P<number>[0-9]+(?:\.[0-9]+)?)|(?P<cell>\$?[A-Z]{1,3}\$?[0-9]{1,7})(?![A-Z0-9(])|(?P<name>SUM|ROUND)(?=\()"
+    r"|(?P<sign>[-+*/(),:]))",
+    re.ASCII,
+)
+
+
+class _Unsolved(Exception):
+    pass
+
+
+class Formulas:
+    """Works out + - * / SUM and ROUND over cells of the same row, with decimals. Nothing else, and nothing is run."""
+
+    def __init__(self, row: int, cells: dict[int, str | int], numbers: set[int], formulas: dict[int, str]) -> None:
+        self._row, self._cells, self._numbers, self._formulas = row, cells, numbers, formulas
+        self._depth = self._steps = 0
+
+    def solve(self, position: int) -> str:
+        self._depth = 0
+        try:
+            value = _AS_EXCEL.plus(self._formula(self._formulas[position]))
+            return format(value, "f") if value.adjusted() < 40 else UNSOLVED
+        except (_Unsolved, DecimalException, KeyError):
+            return UNSOLVED
+
+    def _formula(self, text: str) -> Decimal:
+        self._depth += 1
+        self._steps += 1
+        if (
+            self._depth > _MAX_DEPTH or self._steps > _MAX_STEPS or len(text) > _MAX_FORMULA
+        ):  # also ends a formula that needs itself
+            raise _Unsolved
+        tokens: list[tuple[str, str]] = []
+        place = 0
+        text = text.strip().upper()
+        while place < len(text):
+            match = _TOKENS.match(text, place)
+            if match is None or match.lastgroup is None:
+                raise _Unsolved
+            tokens.append((match.lastgroup, match[match.lastgroup]))
+            place = match.end()
+        tokens.reverse()  # the next one is the last
+        value = self._sum(tokens)
+        if tokens:
+            raise _Unsolved
+        self._depth -= 1
+        return value
+
+    @staticmethod
+    def _next(tokens: list[tuple[str, str]], *wanted: str) -> str | None:
+        return tokens.pop()[1] if tokens and tokens[-1][1] in wanted else None
+
+    def _need(self, tokens: list[tuple[str, str]], wanted: str) -> None:
+        if not self._next(tokens, wanted):
+            raise _Unsolved
+
+    def _sum(self, tokens: list[tuple[str, str]]) -> Decimal:
+        value = self._product(tokens)
+        while sign := self._next(tokens, "+", "-"):
+            other = self._product(tokens)
+            value = _SUMS.add(value, other) if sign == "+" else _SUMS.subtract(value, other)
+        return value
+
+    def _product(self, tokens: list[tuple[str, str]]) -> Decimal:
+        value = self._one(tokens)
+        while sign := self._next(tokens, "*", "/"):
+            other = self._one(tokens)
+            value = _SUMS.multiply(value, other) if sign == "*" else _SUMS.divide(value, other)
+        return value
+
+    def _one(self, tokens: list[tuple[str, str]]) -> Decimal:
+        negative = False
+        while sign := self._next(tokens, "+", "-"):
+            negative ^= sign == "-"
+        if not tokens:
+            raise _Unsolved
+        kind, text = tokens.pop()
+        if kind == "number":
+            value = Decimal(text)
+        elif kind == "cell":
+            value = self._cell(self._place(text)) or Decimal(0)
+        elif text == "(":
+            value = self._sum(tokens)
+            self._need(tokens, ")")
+        elif kind == "name":
+            self._need(tokens, "(")
+            value = self._add_up(tokens) if text == "SUM" else self._round(tokens)
+            self._need(tokens, ")")
+        else:
+            raise _Unsolved
+        return -value if negative else value
+
+    def _round(self, tokens: list[tuple[str, str]]) -> Decimal:
+        value = self._sum(tokens)
+        self._need(tokens, ",")
+        kind, digits = tokens.pop() if tokens else ("", "")
+        if kind != "number" or digits not in ("0", "1", "2", "3", "4"):
+            raise _Unsolved
+        return value.quantize(Decimal(1).scaleb(-int(digits)), context=_SUMS)
+
+    def _add_up(self, tokens: list[tuple[str, str]]) -> Decimal:
+        value = Decimal(0)
+        while True:
+            if len(tokens) >= 3 and tokens[-1][0] == "cell" and tokens[-2][1] == ":" and tokens[-3][0] == "cell":
+                first, _, last = (tokens.pop()[1] for _ in range(3))
+                for place in range(self._place(first), self._place(last) + 1):
+                    if place in self._formulas or place in self._numbers:  # SUM leaves out texts
+                        value = _SUMS.add(value, self._cell(place) or Decimal(0))
+            else:
+                value = _SUMS.add(value, self._sum(tokens))
+            if not self._next(tokens, ","):
+                return value
+
+    def _place(self, cell: str) -> int:
+        cell = cell.replace("$", "")
+        letters = cell.rstrip("0123456789")
+        if int(cell[len(letters) :]) != self._row:  # the other rows are not kept
+            raise _Unsolved
+        return _column(cell)
+
+    def _cell(self, place: int) -> Decimal | None:
+        if place in self._formulas and place not in self._cells:
+            return self._formula(self._formulas[place])
+        cell = self._cells.get(place)
+        if cell is None:
+            return None
+        if place not in self._numbers or not isinstance(cell, str) or len(cell) > 40:
+            raise _Unsolved
+        return _AS_EXCEL.create_decimal(cell)
+
+
 class _Sheet(_Text):
     """A cell is kept as its text, or as a number that points into the shared texts."""
 
@@ -459,15 +650,18 @@ class _Sheet(_Text):
         self.table = Table()
         self.formulas = 0
         self.numbers: set[int] = set()  # the cells of this row that Excel stores as a number
+        self.unsolved: dict[int, str] = {}  # the formulas of this row that have no saved result
         self._row = 0
         self._cells: dict[int, str | int] = {}
         self._position = 0
         self._kind = ""
+        self._formula: _Text | None = None
 
     def start(self, tag: str, attributes: dict[str, str]) -> None:
         self.is_open = False
         if tag == "c":
             self.reset()
+            self._formula = None
             reference = attributes.get("r")
             self._position = _column(reference) if reference else self._position + 1
             self._kind = attributes.get("t", "n")
@@ -475,6 +669,8 @@ class _Sheet(_Text):
             self.is_open = True
         elif tag == "f":
             self.formulas += 1
+            self._formula = _Text()
+            self._formula.is_open = True
         elif tag == "row":
             number = attributes.get("r", str(self._row + 1))
             if not (number.isascii() and number.isdigit() and len(number) <= 7):
@@ -482,13 +678,24 @@ class _Sheet(_Text):
             self._row = int(number)
             self._cells = {}
             self.numbers = set()
+            self.unsolved = {}
             self._position = 0
+
+    def text(self, piece: str) -> None:
+        if self._formula and self._formula.is_open:
+            self._formula.text(piece)
+        else:
+            super().text(piece)
 
     def end(self, tag: str) -> None:
         self.is_open = False
+        if self._formula:
+            self._formula.is_open = False
         if tag == "c":
             value = self.value
             if not value or value.isspace():
+                if self._formula:
+                    self.unsolved[self._position] = self._formula.value
                 return
             if self._kind == "s":
                 if not (value.isascii() and value.isdigit() and len(value) <= 9):
@@ -505,7 +712,7 @@ class _Sheet(_Text):
         self.table.add(number, cells)
 
 
-def inspect_xlsx(file: BinaryIO) -> dict[str, Any]:
+def inspect_xlsx(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[str, Any]:
     workbook = Workbook(file)
     workbook.refuse_macros()
     parts, shared = workbook.sheets()
@@ -514,17 +721,17 @@ def inspect_xlsx(file: BinaryIO) -> dict[str, Any]:
         sheet = _Sheet()
         workbook.parse(part, sheet.start, sheet.end, sheet.text)
         read.append((name, hidden, sheet))
-    headers = [sheet.table.header()[1] for _, _, sheet in read]
-    texts = workbook.shared_texts(shared, {cell for row in headers for cell in row.values() if isinstance(cell, int)})
+    first = [cells for _, _, sheet in read for _, cells in sheet.table.first]
+    texts = workbook.shared_texts(shared, {cell for row in first for cell in row.values() if isinstance(cell, int)})
     sheets = [
         _describe(
             name[:SHOWN_CHARACTERS],
             sheet.table,
-            {position: texts[cell] if isinstance(cell, int) else cell for position, cell in header.items()},
+            sheet.table.header(known, texts),
             hidden=hidden,
             formulas=sheet.formulas,
         )
-        for (name, hidden, sheet), header in zip(read, headers, strict=True)
+        for name, hidden, sheet in read
     ]
     _require_a_table(sheets)
     return {"encoding": None, "delimiter": None, "sheets": sheets}
@@ -561,6 +768,11 @@ class _PickedSheet(_Sheet):
 
     def row_done(self, number: int, cells: dict[int, str | int]) -> None:
         shown: dict[int, Any] = {}
+        if self.unsolved:
+            formulas = Formulas(number, cells, self.numbers, self.unsolved)
+            for position in self.unsolved.keys() & set(self._pick["columns"]):
+                value = formulas.solve(position)
+                shown[position] = value if value == UNSOLVED else [value]
         for position, cell in cells.items():
             if isinstance(cell, int):
                 if cell not in self._texts:
@@ -596,12 +808,12 @@ def print_rows(file_type: str, file: BinaryIO, picks: list[dict[str, Any]], outp
     output.write(json.dumps(end | {"rows": picked.rows}).encode() + b"\n")
 
 
-INSPECTORS: dict[str, Callable[[BinaryIO], dict[str, Any]]] = {"csv": inspect_csv, "xlsx": inspect_xlsx}
+INSPECTORS: dict[str, Callable[[BinaryIO, frozenset[str]], dict[str, Any]]] = {"csv": inspect_csv, "xlsx": inspect_xlsx}
 
 
-def inspect(file_type: str, file: BinaryIO) -> dict[str, Any]:
+def inspect(file_type: str, file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[str, Any]:
     try:
-        return {"problem": None} | INSPECTORS[file_type](file)
+        return {"problem": None} | INSPECTORS[file_type](file, known)
     except Refused as refusal:
         return {"problem": refusal.code}
     except (MemoryError, RecursionError):
@@ -610,8 +822,11 @@ def inspect(file_type: str, file: BinaryIO) -> dict[str, Any]:
 
 def main(arguments: Iterable[str]) -> None:
     file_type, *options = arguments
-    picks = json.loads(options.pop(1)) if options[:1] == ["--rows"] else None
-    options = [option for option in options if option != "--rows"]
+    chosen = {
+        name: json.loads(options.pop(options.index(name) + 1)) for name in ("--rows", "--known") if name in options
+    }
+    options = [option for option in options if option not in chosen]
+    picks = chosen.get("--rows")
     output = sys.stdout.buffer
     for encoding in ("utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "cp437"):
         codecs.lookup(encoding)  # loads it, which is no longer possible afterwards
@@ -621,7 +836,7 @@ def main(arguments: Iterable[str]) -> None:
     output.write(b"ready\n")
     output.flush()
     if picks is None:
-        output.write(json.dumps(inspect(file_type, sys.stdin.buffer)).encode())
+        output.write(json.dumps(inspect(file_type, sys.stdin.buffer, frozenset(chosen.get("--known", ())))).encode())
     else:
         print_rows(file_type, sys.stdin.buffer, picks, output)
     output.flush()

@@ -140,6 +140,7 @@ def run() -> None:
         hostile_file(a)
         report(a, b)
         noon_payouts(a)
+        without_currency(a)
         analytics(a, b)
     finally:
         status, _ = a.call("DELETE", path)
@@ -410,6 +411,38 @@ def noon_payouts(a: Person) -> None:
         check("a Noon payout adds up", found == ["750.00"], (status, read))
     finally:
         a.call("POST", f"{path}/cancel")
+
+
+def without_currency(a: Person) -> None:
+    """A table of settlements that names no currency, with one row that does not add up."""
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("a fifth upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    content = (
+        b"Settlement ID,Settlement date,Gross,Fees,Refunds,Net amount\nINVENTED-9,2026-01-14,100.0,-10.0,0.0,95.0\n"
+    )
+    try:
+        a.call("POST", f"{path}/files?file_type=csv", content)
+        a.call("POST", f"{path}/inspect")
+        own = {"marketplace_account_id": account(a)}
+        status, found = a.call("POST", f"{path}/identify", own)
+        waits = found.get("needs_currency") is True and found["upload"]["state"] == "inspected"
+        check("a report without a currency is not taken as AED", status == 200 and waits, (status, found))
+        status, found = a.call("POST", f"{path}/identify", own | {"currency": "AED"})
+        check("it goes on once a member says so", found.get("report_type") == "settlement_overview", (status, found))
+        for step in ("map", "validate"):
+            a.call("POST", f"{path}/{step}")
+        status, shown = a.call("POST", f"{path}/preview")
+        rows = shown.get("rows", {})
+        check("a row that does not add up is held", rows.get("held_for_review") == 1 and not rows["converted"], shown)
+        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        status, _ = a.call("POST", f"{path}/confirm", body, **{"Idempotency-Key": f"check-{path[-36:]}"})
+        check("nothing is saved if no row was converted", status == 409, status)
+    finally:
+        status, ended = a.call("POST", f"{path}/cancel")
+        check("and the upload can be cancelled", status == 200 and ended["state"] == "cancelled", (status, ended))
 
 
 def analytics(a: Person, b: Person) -> None:

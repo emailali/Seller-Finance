@@ -3,7 +3,7 @@
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
-import { DEDUCTION_LABEL, formatPercent, IS_FEE, isZero } from "@/lib/analytics";
+import { DEDUCTION_LABEL, formatCount, formatPercent, IS_FEE, isZero } from "@/lib/analytics";
 import { toPlotFils } from "@/lib/money";
 import type { Analytics, DeductionKey } from "@/lib/types";
 import { BarList } from "./bar-list";
@@ -20,6 +20,7 @@ interface FeeBreakdownProps {
 
 export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
   const id = useId();
+  const { bank } = data.figures;
   const rows = data.deductions.filter(({ key, amount }) => !isZero(amount) || key === picked).map(({ key, amount, percent_of_sales }) => {
     const share = percent_of_sales === null ? undefined : formatPercent(percent_of_sales);
     return {
@@ -40,7 +41,7 @@ export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
   return (
     <Card aria-labelledby={`${id}-title`} className="flex min-w-0 flex-col">
       <h2 id={`${id}-title`} className="font-semibold">From Gross Sales to Payout</h2>
-      <p className="text-xs text-muted-foreground">AED taken out on the way. Pick one to add it to the table.</p>
+      <p className="text-xs text-muted-foreground">AED taken out on the way. A minus sign means it was added. Pick one to add it to the table.</p>
       {rows.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">Nothing was taken out in this range.</p> : (
         <>
           <div className="my-3">
@@ -59,6 +60,14 @@ export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
         )}
         <dt className="border-t pt-1 font-medium text-foreground!">Net payout, after all of the above</dt>
         <dd className="border-t pt-1 font-medium"><Money value={data.figures.net_payout.amount} /></dd>
+        <dt>Confirmed at the bank</dt>
+        <dd>{bank.amount === null ? <span className="text-muted-foreground">Not confirmed yet</span> : <Money value={bank.amount} />}</dd>
+        {bank.difference !== null && (
+          <>
+            <dt>Difference, for {formatCount(bank.confirmed_statements)} of {formatCount(bank.statements)} statements</dt>
+            <dd><Money value={bank.difference} /></dd>
+          </>
+        )}
       </dl>
     </Card>
   );

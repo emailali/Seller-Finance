@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -28,6 +28,7 @@ from app.marketplace_accounts import Marketplace
 from app.money import Money, money_context
 from app.reports import ReportType
 from app.sessions import CurrentMember
+from app.vat import STANDARD_RATE
 
 ZERO = Decimal(0)
 MAX_POINTS = 100  # with more end dates than this, the trend is by month
@@ -40,15 +41,27 @@ DeductionKey = Literal[
     "advertising",
     "other_fees",
     "vat_on_fees",
+    "vat_withheld",
     "refunds",
+    "rebates",
+    "penalties",
     "adjustments",
-    "reserve",
+    "shipping_credits",
+    "reimbursements",
+    "reserve_held",
+    "reserve_released",
 ]
 FEES: tuple[DeductionKey, ...] = ("commission", "fulfilment", "storage", "advertising", "other_fees")
-DEDUCTIONS: tuple[DeductionKey, ...] = (*FEES, "vat_on_fees", "refunds", "adjustments", "reserve")
+DEDUCTIONS: tuple[DeductionKey, ...] = get_args(DeductionKey)
 
-# Reports of Noon that can describe the same money, the most detailed one first. Only one of them counts for a period.
-_NOON_LINES: tuple[ReportType, ...] = ("noon_statement_detail", "noon_statement_report", "noon_transactions")
+# Reports of one account that can describe the same money, the most detailed one first. Only one counts for a period.
+_SAME_MONEY: tuple[ReportType, ...] = (
+    "amazon_ae_settlement_v2",
+    "noon_statement_detail",
+    "noon_statement_report",
+    "noon_transactions",
+    "settlement_overview",
+)
 
 Percent = Annotated[str, Field(pattern=r"^-?\d+\.\d$", examples=["12.5"])]
 NotCounted = Literal["same_money", "payout_list", "orders", "no_statement"]
@@ -82,7 +95,22 @@ class Vat(BaseModel):
     sales_without_vat_facts: Money  # sales and refunds whose VAT is not known
     fees_without_vat_facts: Money
     lines_without_vat_facts: int
+    # What the two could be at most and at least, if each unknown amount has no VAT in it or the standard rate
+    on_sales_lowest: Money
+    on_sales_highest: Money
+    on_fees_lowest: Money
+    on_fees_highest: Money
+    withheld: Money  # VAT on sales that the marketplace kept. It says nothing about what it paid on
     status: Status
+
+
+class Bank(BaseModel):
+    """Only what a member confirmed. Nothing is read from a bank."""
+
+    confirmed_statements: int
+    statements: int
+    amount: Money | None  # null if nothing was confirmed
+    difference: Money | None  # to the payouts that the reports state for the same statements
 
 
 class Held(BaseModel):
@@ -96,11 +124,12 @@ class Held(BaseModel):
 
 
 class Figures(BaseModel):
-    gross_sales: Amount  # sales as printed, before refunds and fees
+    gross_sales: Amount  # products as printed, before discounts, refunds and fees, and without shipping
     net_payout: Amount  # everything on the statements, without held rows
     fee_drag: Rate  # fees as a share of gross sales. Refunds, adjustments and reserves are not in it
     vat: Vat
     held: Held
+    bank: Bank
 
 
 class Point(BaseModel):
@@ -147,6 +176,7 @@ class StatementRow(BaseModel):
     balance: Balance
     payout_list: Balance
     bank: Balance
+    bank_amount: Money | None  # null if no member confirmed one
     deductions: dict[DeductionKey, Money]
 
 
@@ -200,6 +230,8 @@ class Source:
     unknown_sales: Decimal = ZERO
     unknown_fees: Decimal = ZERO
     unknown_lines: int = 0
+    unknown_sales_vat: tuple[Decimal, Decimal] = (ZERO, ZERO)  # at least and at most
+    unknown_fees_vat: tuple[Decimal, Decimal] = (ZERO, ZERO)
     vat_is_estimated: bool = False
     converted_rows: int = 0
     held_rows: int = 0
@@ -213,10 +245,19 @@ class Source:
     def counts(self) -> bool:
         return self.not_counted is None
 
+    @property
+    def expected_at_bank(self) -> Decimal:
+        """The same as in `check`."""
+        stated = self.listed_payout if self.stated is None else self.stated
+        return self.net + self.held if stated is None else stated
+
     def add(self, line_type: str, name: str | None, amount: Decimal, vat: Decimal | None, derived: bool) -> None:
         """A sum of lines of one kind and name."""
         self.net += amount
         if line_type == "vat":
+            if key(name).startswith("marketplacefacilitator"):
+                self.deductions["vat_withheld"] -= amount
+                return
             if self.marketplace == "amazon_ae":  # Amazon prints the VAT on sales, and Noon the VAT on its fees
                 self.vat_on_sales += amount
                 self.vat_on_sales_lines += amount
@@ -224,34 +265,57 @@ class Source:
                 self.vat_on_fees -= amount
                 self.deductions["vat_on_fees"] -= amount
             return
-        if line_type == "sale":
+        deduction = self._deduction(line_type, name, amount)
+        if deduction is None:
             self.gross += amount
         else:
-            self.deductions[_deduction(line_type, name)] -= amount
+            self.deductions[deduction] -= amount
         if line_type in ("sale", "refund"):
             self.vat_on_sales += vat or ZERO
         elif line_type == "fee":
             self.vat_on_fees -= vat or ZERO
         self.vat_is_estimated |= derived
 
-    def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int) -> None:
+    def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int, vat: Decimal = ZERO) -> None:
+        """`vat` is what would be in it at the standard rate. All lines of one call have the same sign."""
         if line_type in ("sale", "refund"):
             self.unknown_sales += amount
+            self.unknown_sales_vat = _widen(self.unknown_sales_vat, vat)
         elif line_type == "fee":
             self.unknown_fees -= amount
+            self.unknown_fees_vat = _widen(self.unknown_fees_vat, -vat)
         else:
             return
         self.unknown_lines += lines
 
+    def _deduction(self, line_type: str, name: str | None, amount: Decimal) -> DeductionKey | None:
+        if line_type == "sale" and amount < 0 and self.marketplace == "amazon_ae":
+            return "rebates"  # Amazon prints a discount under the name of the price that it lowers
+        return _deduction(line_type, key(name))
 
-def _deduction(line_type: str, name: str | None) -> DeductionKey:
+
+def _widen(bounds: tuple[Decimal, Decimal], vat: Decimal) -> tuple[Decimal, Decimal]:
+    return bounds[0] + min(vat, ZERO), bounds[1] + max(vat, ZERO)
+
+
+def _deduction(line_type: str, words: str) -> DeductionKey | None:
+    """None for the sale of a product. An amount that raises the payout is a deduction below zero."""
+    if line_type == "sale":
+        if words in ("shipping", "shippingcredit", "giftwrap"):
+            return "shipping_credits"
+        return "rebates" if words == "promotion" else None
     if line_type == "refund":
         return "refunds"
     if line_type == "adjustment":
-        return "adjustments"
-    if line_type in ("reserve_held", "reserve_released"):
-        return "reserve"
-    words = key(name)
+        if words == "shippingcredit":
+            return "shipping_credits"
+        if "reimburs" in words or words in ("warehousedamage", "warehouselost"):
+            return "reimbursements"
+        return "penalties" if "penalt" in words else "adjustments"
+    if line_type == "reserve_held":
+        return "reserve_held"
+    if line_type == "reserve_released":
+        return "reserve_released"
     if "commission" in words or "referral" in words:
         return "commission"
     if "storage" in words:
@@ -276,9 +340,10 @@ def previous_range(start: date, end: date) -> tuple[date, date]:
 
 
 def choose(sources: Iterable[Source]) -> None:
-    """Marks the statements that must not count, because another report has the same money."""
+    """Marks the statements that must not count, because another report has the same money. Two reports of one kind
+    never do: each statement has a number of its own, and a newer import of a number replaces the older one."""
     chosen: defaultdict[UUID, list[Source]] = defaultdict(list)
-    order = {kind: place for place, kind in enumerate(_NOON_LINES)}
+    order = {kind: place for place, kind in enumerate(_SAME_MONEY)}
     for source in sources:
         if source.kind == "noon_payout_summary":
             source.not_counted = "payout_list"
@@ -402,6 +467,19 @@ def _health(sums: Sums, waiting: int, last_saved: datetime | None) -> Health:
     )
 
 
+def _bank(sums: Sums) -> Bank:
+    confirmed = [source for source in sums.counted if source.bank is not None]
+    with money_context():
+        received = sum((source.bank or ZERO for source in confirmed), ZERO)
+        expected = sum((source.expected_at_bank for source in confirmed), ZERO)
+        return Bank(
+            confirmed_statements=len(confirmed),
+            statements=len(sums.counted),
+            amount=received if confirmed else None,
+            difference=received - expected if confirmed else None,
+        )
+
+
 def _row(source: Source) -> StatementRow:
     checks = source.checks
     return StatementRow(
@@ -425,6 +503,7 @@ def _row(source: Source) -> StatementRow:
         balance=checks.statement,
         payout_list=checks.payout_summary,
         bank=checks.bank,
+        bank_amount=source.bank,
         deductions={name: amount for name, amount in source.deductions.items() if amount},
     )
 
@@ -483,6 +562,14 @@ def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketp
            where b.organization_id = %s and b.state = 'processed' and (%s = 'all' or a.marketplace = %s)
              and (o.rows > 0 or h.rows > 0)
              and (o.all_rows = 0 or o.rows > 0)
+             and (o.all_rows > 0 or not exists (
+               select from app.upload_files mine join app.upload_files later
+                 on later.organization_id = mine.organization_id and later.sha256 = mine.sha256
+               join app.upload_batches again
+                 on again.organization_id = later.organization_id and again.id = later.upload_batch_id
+               where mine.organization_id = b.organization_id and mine.upload_batch_id = b.id
+                 and again.state = 'processed' and again.report_type = b.report_type
+                 and again.confirmed_at > b.confirmed_at))
              and (exists (select from app.statements s where s.organization_id = b.organization_id
                             and s.upload_batch_id = b.id and s.superseded_at is null)
                   or not exists (select from app.statements s where s.organization_id = b.organization_id
@@ -518,15 +605,16 @@ def _fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequen
         for row in cursor.execute(
             """select statement_id, line_type, fee_name, coalesce(vat_source = 'derived', false) as derived,
                       vat_treatment = 'unknown' as is_unknown, count(*) as lines, sum(amount_inc_vat) as amount,
-                      sum(vat_amount) as vat
+                      sum(vat_amount) as vat,
+                      sum(amount_inc_vat - round(amount_inc_vat / (1 + %s::numeric), 2)) as possible_vat
                from app.statement_lines where organization_id = %s and statement_id = any(%s)
-               group by 1, 2, 3, 4, 5""",
-            asked,
+               group by 1, 2, 3, 4, 5, amount_inc_vat < 0""",
+            [STANDARD_RATE, *asked],
         ):
             source = by_id[row["statement_id"]]
             source.add(row["line_type"], row["fee_name"], row["amount"], row["vat"], row["derived"])
             if row["is_unknown"]:
-                source.add_unknown_vat(row["line_type"], row["amount"], row["lines"])
+                source.add_unknown_vat(row["line_type"], row["amount"], row["lines"], row["possible_vat"])
     for row in cursor.execute(
         """select statement_id, count(distinct (upload_file_id, sheet_number, row_number)) as rows
            from app.statement_lines where organization_id = %s and statement_id = any(%s) group by 1""",
@@ -630,6 +718,7 @@ def build(
     status = sums.status()
     points, by_month = _points(now)
     unknown_lines = sum(source.unknown_lines for source in sums.counted)
+    on_sales, on_fees = sums.total(lambda s: s.vat_on_sales), sums.total(lambda s: s.vat_on_fees)
     previous = previous_range(*period)
     shown = sorted(now, key=lambda s: (s.end, s.counts, s.ref or "", str(s.upload_id)), reverse=True)
     return Analytics(
@@ -644,8 +733,13 @@ def build(
                 percent=percent(sums.fees, sums.gross), previous=percent(earlier.fees, earlier.gross), status=status
             ),
             vat=Vat(
-                on_sales=sums.total(lambda s: s.vat_on_sales),
-                on_fees=sums.total(lambda s: s.vat_on_fees),
+                on_sales=on_sales,
+                on_fees=on_fees,
+                on_sales_lowest=on_sales + sums.total(lambda s: s.unknown_sales_vat[0]),
+                on_sales_highest=on_sales + sums.total(lambda s: s.unknown_sales_vat[1]),
+                on_fees_lowest=on_fees + sums.total(lambda s: s.unknown_fees_vat[0]),
+                on_fees_highest=on_fees + sums.total(lambda s: s.unknown_fees_vat[1]),
+                withheld=sums.deductions["vat_withheld"],
                 sales_without_vat_facts=sums.total(lambda s: s.unknown_sales),
                 fees_without_vat_facts=sums.total(lambda s: s.unknown_fees),
                 lines_without_vat_facts=unknown_lines,
@@ -662,6 +756,7 @@ def build(
                 rows_without_amount=sums.held_without_amount,
                 status="complete" if now and not sums.held_rows else "incomplete",
             ),
+            bank=_bank(sums),
         ),
         points=points,
         points_are_months=by_month,

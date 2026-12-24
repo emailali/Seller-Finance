@@ -269,7 +269,8 @@ def test_only_the_first_quarantined_rows_are_sent(owner_browser, monkeypatch):
         (("order", "itemprice", "commission"), None),
         (("order", "itemfees", "principal"), None),
         (("order", "itemprice", "goodwill"), None),
-        (("order", "itemwithheldtax", "marketplacefacilitatorvatprincipal"), None),
+        (("order", "itemwithheldtax", "marketplacefacilitatorvatprincipal"), "vat"),
+        (("order", "itemfees", "marketplacefacilitatorvatprincipal"), None),
         (("chargebackrefund", "itemprice", "principal"), None),
         (("", "", ""), None),
     ],
@@ -453,11 +454,11 @@ def test_a_fee_with_and_without_vat(owner_browser):
         fees = {"Referral Fee including VAT": with_vat, "Referral Fee": without}
         return shared | fees | {"Net Proceeds": "100", "Total": total}
 
-    rows = [row("-10.50", "", "89.50"), row("", "-10", "90"), row("-10.50", "-10", "89.50"), row("0", "0.00", "100")]
+    rows = [row("-10.50", "", "89.50"), row("", "-10", "90"), row("-11.50", "-10", "88.50"), row("0", "0.00", "100")]
     body = validated(owner_browser, report(headers, rows, ","), "noon")
     assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (3, 1)
     (held,) = body["held_for_review"]["items"]
-    assert (held["row_number"], held["reason"], held["amount"]) == (4, "conflicting_columns", "89.50")
+    assert (held["row_number"], held["reason"], held["amount"]) == (4, "conflicting_columns", "88.50")
     assert held["label"] == "referral-fee-including-vat / referral-fee"
     assert body["converted"]["totals"] == [
         {"line_type": "fee", "lines": 2, "amount": "-20.50"},
@@ -470,7 +471,8 @@ def test_the_name_of_a_fee_says_that_vat_is_in_it():
     assert layout.record(["", "-1"]).including_vat == {"fee_referral"}
     assert layout.record(["-1", ""]).including_vat == set()
     assert layout.record(["-1", "-1.00"]).conflicts == {}
-    assert layout.record(["-1", "-1.05"]).conflicts == {"fee_referral": "referral-fee / referral-fee-including-vat"}
+    assert layout.record(["-1", "-1.05"]).conflicts == layout.record(["-28.5", "-29.93"]).conflicts == {}
+    assert layout.record(["-1", "-1.06"]).conflicts == {"fee_referral": "referral-fee / referral-fee-including-vat"}
 
 
 # Dates with slashes

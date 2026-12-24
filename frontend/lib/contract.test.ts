@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   checkExpense, checkExpenseList, checkFlags, checkInspection, checkMe, checkOverview, checkUpload, checkUploadList,
 } from "./contract.ts";
@@ -80,13 +80,21 @@ test("an upload needs a known state, whole sizes and an answer about its raw fil
   const wrong: [object, RegExp][] = [
     [{ raw_deleted_at: undefined }, /raw_deleted_at/], [{ raw_deleted_at: true }, /raw_deleted_at/],
     [{ size_bytes: "27" }, /size_bytes/], [{ size_bytes: 0 }, /size_bytes/], [{ sha256: "abc" }, /sha256/],
-    [{ file_type: "pdf" }, /file_type/],
+    [{ file_type: 1 }, /file_type/],
   ];
   for (const [changes, field] of wrong) assert.throws(() => checkUpload(upload(changes)), field);
-  assert.throws(() => checkUpload({ ...upload({}), state: "done" }), /state/);
+  assert.throws(() => checkUpload({ ...upload({}), state: undefined }), /state/);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const newer = checkUpload({ ...upload({ file_type: "pdf" }), state: "done", report_type: "Fatima 050" });
+  assert.deepEqual([newer.state, newer.report_type, newer.files[0].file_type], ["unknown", "unknown", "unknown"]);
+  assert.equal(warn.mock.calls.length, 3);
+  assert.ok(!warn.mock.calls.flat().some((line) => /Fatima/.test(line)), "only something like a code is logged");
+  warn.mockRestore();
 
   const limits = { max_file_bytes: 1, max_files: 1, file_types: ["csv"] };
   assert.ok(checkUploadList({ uploads: [upload({})], limits }));
+  const more = checkUploadList({ uploads: [], limits: { ...limits, file_types: ["csv", "pdf"] } });
+  assert.deepEqual(more.limits.file_types, ["csv"], "it cannot send what it does not know");
   assert.throws(() => checkUploadList({ uploads: [], limits: { ...limits, max_file_bytes: null } }), /max_file_bytes/);
   assert.throws(() => checkUploadList({ uploads: [] }), /limits/);
 });
@@ -103,9 +111,13 @@ test("an inspection never reads as fine when it does not say so", () => {
   assert.ok(checkInspection(inspection({})));
   assert.ok(checkInspection(inspection({ problem: { code: "has_macros", detail: "x" } })));
   const wrong: [object, object, RegExp][] = [
-    [{ problem: undefined }, {}, /problem/], [{ problem: { code: "new", detail: "x" } }, {}, /code/],
-    [{ encoding: "latin" }, {}, /encoding/], [{}, { rows: -1 }, /rows/], [{}, { header_row: 0 }, /header_row/],
+    [{ problem: undefined }, {}, /problem/], [{ problem: { code: null, detail: "x" } }, {}, /code/],
+    [{ encoding: undefined }, {}, /encoding/], [{}, { rows: -1 }, /rows/], [{}, { header_row: 0 }, /header_row/],
     [{}, { is_hidden: undefined }, /is_hidden/], [{}, { headers: [1] }, /headers/],
   ];
   for (const [file, part, field] of wrong) assert.throws(() => checkInspection(inspection(file, part)), field);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const [file] = checkInspection(inspection({ problem: { code: "new", detail: "Why" }, encoding: "latin" })).files;
+  assert.deepEqual([file.problem, file.encoding], [{ code: "unknown", detail: "Why" }, null], "still a problem");
+  warn.mockRestore();
 });

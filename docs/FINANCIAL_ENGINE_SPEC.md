@@ -76,12 +76,28 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
 - **Noon transactions:** a row called Payment or Payout is a payout, not a sale or a fee. A balance transfer is unknown and is quarantined.
 - **Amazon orders** are not lines of a statement. Cancelled, pending and unshipped orders are counted as ignored. Whether `item-price`
   includes VAT is not known, and the answer says so.
-- **Two columns for one fee**, such as "Referral Fee" and "Referral Fee including VAT": a row in which both have the same amount, or only
-  one is filled, is converted. A row in which they differ is held as `conflicting_columns`.
+- **Two columns for one fee**, such as "Referral Fee" and "Referral Fee including VAT": a row is converted if only one is filled, if both
+  have the same amount, or if the second is the first plus 5% to the fils. A row in which they differ otherwise is held as
+  `conflicting_columns`. The 5% only compares two printed amounts. For Noon, the one that gives the row's own total counts. In an Amazon
+  settlement such a column is never added up, because the fee has a line of its own.
 - **Headers and labels:** capitals, spaces, signs, plurals and a short list of known spellings ("Fullfilment", "Nr", "incl.") make no
   difference. No other similar name is accepted. "Including VAT" and another currency always stay a difference.
 - **Amazon statement facts** (period, total, payout date) that are unreadable or contradict each other are not used and are named in
-  `unclear`. The lines are still converted, and the balance is then `not_possible`.
+  `unclear`. The lines are still converted, and the balance is then `not_possible`. If more than half of the rows agree on a date, that
+  date counts, and the row that differs is held. A total or currency never goes by majority.
+- **Rows of another marketplace:** a row of an Amazon settlement that names Noon or another Amazon site in `marketplace-name` is held as
+  `other_marketplace`. It must not enter the figures of an Amazon.ae account. "Non-Amazon" is a service of Amazon and is read.
+- **Total rows and repeated headers** in a sheet are left out and counted as `total_row` and `repeated_header`. A row is a total only if every
+  text in it says so.
+- **The same row in two files or sheets** of one upload is held as `duplicate_row`. Equal rows inside one sheet all count, because Amazon
+  prints them for equal units.
+- **Formulas without a saved result** (`backend/app/inspect_worker.py`): `+ - * /`, SUM and ROUND over cells of the same row are worked out
+  with decimals. Anything else, and a cell such as `#REF!`, holds its row and is named. A saved result is used as it is.
+- **Currency:** AED is never assumed. If a report has no currency column, a member must say that every amount is in AED. An empty cell in
+  such a column still holds its row.
+- **Settlement overview:** a table with one row for each settlement (number, date, gross, fees, refunds, net). Each row must add up. It is saved
+  as `overview-<number>`, so it never replaces the marketplace's own report.
+- **VAT that Amazon keeps** (`ItemWithheldTax`, `MarketplaceFacilitatorVAT-...`) is a VAT line. Nothing says whether it reached the tax authority.
 - **"Including VAT" fees** are shown as they are printed. Confirm splits the VAT off, see "VAT fields".
 - **Statement and payout numbers** may have separators: `2026/01` becomes `2026-01`. Marks that keep a number as text (`'123`, `="123"`, `123.0`)
   are dropped. A number that a spreadsheet program rounded (`1.1E+10`) is held. The label of a held row says which number is meant and
@@ -169,21 +185,25 @@ not change. So passing Family 1 allows the label "Matched to statement". It says
 
 ## Analytics (`backend/app/analytics.py`)
 
-`GET /v1/analytics?from&to&marketplace` gives the figures of the Analytics page. It has no contribution, which waits for Day 23.
+`GET /v1/analytics?from&to&marketplace` gives the figures of the Analytics page. It has no contribution, which waits for Day 23. Every sum is
+a `Decimal` with precision 28, and half a fils is rounded up.
 
 | Figure | Definition |
 | --- | --- |
-| Gross sales | Sales as printed, before refunds and fees. On Amazon.ae without VAT, which has lines of its own |
+| Gross sales | Products as printed, before rebates, refunds and fees, and without shipping. On Amazon.ae without VAT, which has lines of its own |
+| Shipping credits, rebates, refunds, reimbursements, penalties, other adjustments, reserve held and released | Each on its own, as printed. A minus sign means that it raises the payout |
 | Net payout | The sum of all converted lines of the statements. Not a profit |
 | Effective fee drag | Commission, fulfilment, storage, advertising and other fees as printed, divided by gross sales. Refunds, adjustments, reserves and separate VAT on fees are shown beside it and are not in it |
 | VAT | What the reports state on sales and in fees. Lines whose VAT is unknown are counted beside it. The reports do not say what was paid to the tax authority |
+| VAT bounds | The known VAT plus nothing, and plus the standard rate inside each unknown amount, rounded for each line. Sales and refunds can move both ends |
+| Bank | What a member confirmed (Day 24) and its difference to the stated payouts of the same statements. Until then "Not confirmed yet" |
 | Held-row rate | Held rows divided by held and converted rows |
 
 - Gross sales + VAT on lines of its own - everything taken out = net payout, exactly.
 - A statement counts as a whole on the day it ends.
 - Held rows are in no amount. Any held row, failed check or missing check keeps the figures from being "Matched to statement".
 - Noon reports can describe the same money. For one account and overlapping days only the most detailed kind counts: statement detail,
-  then statement report, then transactions export. The list of payouts only checks statements. The others are listed as "not added up".
+  then statement report, then transactions export. A settlement overview counts only where no other report does. The list of payouts only checks statements. The others are listed as "not added up".
 - The change is against the month before for a month or its first days, and otherwise against the same number of days just before.
 
 ## Test Family 2: profit-error injection

@@ -7,7 +7,7 @@ import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { formatDate, formatPeriod } from "@/lib/period";
-import type { BALANCES, DataStatus, LineTotal, Reading, Replaces } from "@/lib/types";
+import type { Balance, DataStatus, LineTotal, Reading, Replaces } from "@/lib/types";
 import { formatCount, ignoredLabel, LINE_LABEL, rowsText } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
@@ -158,7 +158,7 @@ function Held({ held }: { held: Reading["held_for_review"] }) {
           <Sub>Why they are held</Sub>
           <ul className="divide-y text-sm">
             {held.reasons.map(({ reason, detail, rows, amount }) => (
-              <li key={reason} className="flex items-start justify-between gap-4 py-2 first:pt-0">
+              <li key={`${reason} ${detail}`} className="flex items-start justify-between gap-4 py-2 first:pt-0">
                 <span className="min-w-0">
                   {detail} <span className="text-xs whitespace-nowrap text-muted-foreground">{rowsText(rows)}</span>
                 </span>
@@ -190,7 +190,7 @@ function Held({ held }: { held: Reading["held_for_review"] }) {
 
 type Statement = Reading["converted"]["statements"][number];
 
-const BALANCE: Record<(typeof BALANCES)[number], { status: DataStatus; label: string }> = {
+const BALANCE: Record<Balance, { status: DataStatus; label: string }> = {
   passed: { status: "matched", label: "Matches stated total" },
   failed: { status: "discrepancy", label: "Does not match" },
   not_possible: { status: "incomplete", label: "Cannot be checked" },
@@ -341,7 +341,7 @@ export function ReadingReport({ reading, fileName }: { reading: Reading; fileNam
             The app was built with invented examples of this report. These points do not stop anything.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-            {reading.to_check_on_a_live_export.map(({ code, detail }) => <li key={code}>{detail}</li>)}
+            {reading.to_check_on_a_live_export.map(({ detail }) => <li key={detail}>{detail}</li>)}
           </ul>
         </Card>
       )}

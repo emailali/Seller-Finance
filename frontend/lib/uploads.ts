@@ -1,30 +1,34 @@
 import { ApiError, type UploadsApi } from "./api";
 import { formatDate } from "./period";
+import type { FILE_PROBLEMS, IGNORED_REASONS, REPORT_PROBLEMS } from "./codes";
 import type {
-  FILE_PROBLEMS, ImportResult, LINE_TYPES, MarketplaceAccount, Preview, REPORT_PROBLEMS, ReportType, Upload,
-  UploadFileType, UploadList, UploadState,
+  ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, Upload, UploadFileType, UploadList, UploadState,
 } from "./types";
 
-export const REPORT: Record<ReportType, { title: string; marketplace: MarketplaceAccount["marketplace"] }> = {
+/** The marketplace is null if a report can be of either. */
+export const REPORT: Record<ReportType, { title: string; marketplace: MarketplaceAccount["marketplace"] | null }> = {
   amazon_ae_settlement_v2: { title: "Amazon.ae settlement report (V2)", marketplace: "amazon_ae" },
   amazon_ae_all_orders: { title: "Amazon.ae all orders report", marketplace: "amazon_ae" },
   noon_statement_detail: { title: "Noon statement detail report", marketplace: "noon" },
   noon_transactions: { title: "Noon transactions export", marketplace: "noon" },
   noon_statement_report: { title: "Noon statement report", marketplace: "noon" },
   noon_payout_summary: { title: "Noon payout summary", marketplace: "noon" },
+  settlement_overview: { title: "Settlement overview (one row for each settlement)", marketplace: null },
+  unknown: { title: "Report that this page does not know yet", marketplace: null },
 };
 
-export const LINE_LABEL: Record<(typeof LINE_TYPES)[number], string> = {
+export const LINE_LABEL: Record<LineTotal["line_type"], string> = {
   sale: "Sales", refund: "Refunds", fee: "Marketplace fees", vat: "VAT", reserve_held: "Reserve held back",
   reserve_released: "Reserve released", adjustment: "Adjustments",
+  unknown: "Other lines",
 };
 
-/** Why a row was left out on purpose. The server may add a reason, so an unknown one is shown as it is. */
-const IGNORED: Record<string, string> = {
+/** Why a row was left out on purpose. A newer server may have a reason, so an unknown one is shown as it is. */
+const IGNORED: Record<(typeof IGNORED_REASONS)[number], string> = {
   statement_header: "statement headings", cancelled: "cancelled orders", not_shipped: "orders not shipped yet",
-  already_imported: "already saved before",
+  already_imported: "already saved before", total_row: "total rows of the sheet", repeated_header: "repeated column names",
 };
-export const ignoredLabel = (reason: string) => IGNORED[reason] ?? reason.replaceAll("_", " ");
+export const ignoredLabel = (reason: string) => IGNORED[reason as keyof typeof IGNORED] ?? reason.replaceAll("_", " ");
 
 /** For the list of earlier uploads, which has only the code. A refusal itself comes with a full sentence. */
 const FAILURE: Record<(typeof FILE_PROBLEMS)[number] | (typeof REPORT_PROBLEMS)[number], string> = {
@@ -92,12 +96,14 @@ export interface Choice {
   accountId: string;
   /** Only if the files hold more than one report. */
   report?: ReportType;
+  /** What the person said, for a report that states no currency. */
+  currency?: "AED";
 }
 
 export type Problems = Record<string, string>;
 export type Outcome =
   /** The server needs another account, or to know which report. */
-  | { at: "choose"; id: string; message: string | null }
+  | { at: "choose"; id: string; message: string | null; needsCurrency?: boolean }
   | { at: "preview"; preview: Preview }
   | { at: "saved"; result: ImportResult }
   /** `problems` is by file id, and empty if the reason is only known as `failure_code`. */
@@ -129,7 +135,8 @@ export async function readUpload(
         if (!choice) return { at: "choose", id, message: null };
         onStep("identify");
         try {
-          const found = await client.identifyUpload(id, choice.accountId, choice.report);
+          const found = await client.identifyUpload(id, choice);
+          if (found.needs_currency) return { at: "choose", id, message: null, needsCurrency: true };
           ({ upload } = found);
           problems = reasons(found.files);
         } catch (cause) {
@@ -165,6 +172,8 @@ export async function readUpload(
       case "confirmed":
       case "processing":
         throw new ApiError("This upload is being saved. Look again in a moment.", 409);
+      case "unknown":
+        throw new Error("The app has changed since you opened this page. Reload the page to go on. Nothing was lost.");
       case "processed":
         return { at: "saved", result: await client.uploadResult(id) };
       default:

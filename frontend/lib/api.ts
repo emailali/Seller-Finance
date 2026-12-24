@@ -66,8 +66,8 @@ export interface UploadsApi {
   inspectUpload(id: string): Promise<Inspection>;
   listMarketplaceAccounts(): Promise<MarketplaceAccount[]>;
   addMarketplaceAccount(marketplace: MarketplaceAccount["marketplace"], name: string): Promise<MarketplaceAccount>;
-  /** Finds the report. Give `report` only if the files hold more than one. An unknown report ends the upload. */
-  identifyUpload(id: string, accountId: string, report?: ReportType): Promise<Identification>;
+  /** Finds the report. An unknown one ends the upload. */
+  identifyUpload(id: string, choice: { accountId: string; report?: ReportType; currency?: "AED" }): Promise<Identification>;
   /** Accepts the columns that Identify showed. */
   mapUpload(id: string): Promise<Identification>;
   /** Reads every row. What is not understood is held for review, and the rest is converted. */
@@ -177,9 +177,9 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       request("/v1/marketplace-accounts", checkMarketplaceAccount, {
         method: "POST", body: { marketplace, display_name: name },
       }),
-    identifyUpload: (id, accountId, report) =>
+    identifyUpload: (id, { accountId, report, currency }) =>
       request(`${upload(id)}/identify`, checkIdentification, {
-        method: "POST", body: { marketplace_account_id: accountId, report_type: report ?? null },
+        method: "POST", body: { marketplace_account_id: accountId, report_type: report ?? null, currency: currency ?? null },
       }),
     mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
     validateUpload: (id) => request(`${upload(id)}/validate`, checkValidation, { method: "POST" }),

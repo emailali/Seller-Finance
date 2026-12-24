@@ -1,0 +1,50 @@
+"""Every list of codes that the API sends and the frontend checks. The Python types are the source.
+
+Run `python -m app.codes ../frontend/lib/codes.ts` in backend/ after a change to one of them. A test fails until then.
+"""
+
+import json
+import sys
+from pathlib import Path
+from typing import Any, get_args
+
+from app.analytics import DeductionKey, Health, NotCounted
+from app.balance import Balance
+from app.engine import Status
+from app.identification import ReportProblem
+from app.inspection import Problem
+from app.lines import Ignored, LineType, Reason
+from app.marketplace_accounts import Marketplace
+from app.reports import ReportType
+from app.uploads import FileType, State
+from app.validation import ToCheck
+
+CODES: dict[str, Any] = {
+    "DATA_STATUSES": Status,
+    "SELLER_MARKETPLACES": Marketplace,
+    "UPLOAD_FILE_TYPES": FileType,
+    "UPLOAD_STATES": State,
+    "FILE_PROBLEMS": Problem,
+    "REPORT_PROBLEMS": ReportProblem,
+    "REPORT_TYPES": ReportType,
+    "LINE_TYPES": LineType,
+    "HELD_REASONS": Reason,
+    "IGNORED_REASONS": Ignored,
+    "BALANCES": Balance,
+    "LIVE_CHECKS": ToCheck,
+    "DEDUCTIONS": DeductionKey,
+    "HEALTH_STATES": Health.model_fields["state"].annotation,
+    "NOT_COUNTED": NotCounted,
+}
+
+
+def typescript() -> str:
+    blocks = ["// Written by backend/app/codes.py from the types of the API. Do not edit it by hand.\n"]
+    for name, codes in CODES.items():
+        lines = "".join(f"  {json.dumps(code)},\n" for code in get_args(codes))
+        blocks.append(f"export const {name} = [\n{lines}] as const;\n")
+    return "\n".join(blocks)
+
+
+if __name__ == "__main__":
+    Path(sys.argv[1]).write_text(typescript(), encoding="utf-8")

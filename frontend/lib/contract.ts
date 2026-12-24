@@ -1,10 +1,12 @@
-import { toFils } from "./money.ts";
+import { sumAmounts, toFils } from "./money.ts";
 import {
-  DEDUCTIONS, HEALTH_STATES, NOT_COUNTED, type Analytics,
-  BALANCES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, type ImportResult, type Preview, type Validation,
-  EXPENSE_CATEGORIES, FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES,
-  UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
-  type ExpenseList, type Identification, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
+  BALANCES, DATA_STATUSES as STATUSES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS,
+  NOT_COUNTED, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+} from "./codes.ts";
+import {
+  EXPENSE_CATEGORIES, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type Identification,
+  type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Preview, type Upload,
+  type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
 
 /**
@@ -12,10 +14,12 @@ import {
  * without these a JSON number, an unrounded Decimal or an unknown status would
  * reach the screen. A failed check rejects the request, which shows the normal
  * error card instead of a wrong figure.
+ *
+ * A code that only describes something is different: a newer server may have
+ * one that this page does not know yet. `known` replaces it and goes on.
  */
 type Json = Record<string, unknown>;
 
-const STATUSES: readonly DataStatus[] = ["matched", "complete", "estimated", "incomplete", "discrepancy"];
 const MARKETPLACES = ["all", "amazon_ae", "noon"];
 const FLAG_KINDS = ["missing_cogs", "unconfirmed_payout", "quarantined_lines"];
 const BRIDGE_KINDS = ["start", "adjustment", "total"];
@@ -43,6 +47,18 @@ function flag(value: unknown, field: string) {
 }
 function oneOf(value: unknown, allowed: readonly string[], field: string) {
   if (typeof value !== "string" || !allowed.includes(value)) fail(field);
+}
+/** Never logs an amount, a name or anything else that is not a short code. */
+function known(part: Json, key: string, allowed: readonly string[], fallback: string | null, field = key) {
+  const code = part[key];
+  if (typeof code !== "string") fail(field);
+  if (allowed.includes(code)) return;
+  report(field, code, fallback);
+  part[key] = fallback;
+}
+function report(field: string, code: string, used: string | null) {
+  const safe = /^[a-z0-9_]{1,60}$/.test(code) ? code : "(not a code)";
+  console.warn(JSON.stringify({ event: "unknown_api_code", field, code: safe, used }));
 }
 function day(value: unknown, field: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(field);
@@ -144,7 +160,7 @@ export function checkMe(value: unknown): Me {
 export function checkUploadFile(value: unknown): UploadFile {
   const file = object(value, "file");
   for (const key of ["id", "created_at", "raw_expires_at"]) text(file[key], `file.${key}`);
-  oneOf(file.file_type, UPLOAD_FILE_TYPES, "file.file_type");
+  known(file, "file_type", UPLOAD_FILE_TYPES, "unknown", "file.file_type");
   count(file.size_bytes, "file.size_bytes");
   if (typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256)) fail("file.sha256");
   // A missing value must not read as "not deleted yet" or as "deleted".
@@ -155,9 +171,9 @@ export function checkUploadFile(value: unknown): UploadFile {
 export function checkUpload(value: unknown): Upload {
   const upload = object(value, "upload");
   for (const key of ["id", "created_at"]) text(upload[key], `upload.${key}`);
-  oneOf(upload.state, UPLOAD_STATES, "upload.state");
+  known(upload, "state", UPLOAD_STATES, "unknown", "upload.state");
   if (upload.failure_code !== null) text(upload.failure_code, "upload.failure_code");
-  if (upload.report_type !== null) oneOf(upload.report_type, REPORT_TYPES, "upload.report_type");
+  if (upload.report_type !== null) known(upload, "report_type", REPORT_TYPES, "unknown", "upload.report_type");
   list(upload.files, "upload.files").forEach(checkUploadFile);
   return value as Upload;
 }
@@ -167,7 +183,9 @@ export function checkUploadList(value: unknown): UploadList {
   list(body.uploads, "uploads").forEach(checkUpload);
   const limits = object(body.limits, "limits");
   for (const key of ["max_file_bytes", "max_files"]) count(limits[key], `limits.${key}`);
-  for (const type of list(limits.file_types, "limits.file_types")) oneOf(type, UPLOAD_FILE_TYPES, "limits.file_types");
+  // This page cannot send a type that it does not know, so it does not offer it.
+  limits.file_types = list(limits.file_types, "limits.file_types")
+    .filter((type) => (UPLOAD_FILE_TYPES as readonly unknown[]).includes(type));
   return value as UploadList;
 }
 
@@ -180,11 +198,11 @@ export function checkInspection(value: unknown): Inspection {
     // A missing value must not read as "no problem".
     if (file.problem !== null) {
       const problem = object(file.problem, "files.problem");
-      oneOf(problem.code, FILE_PROBLEMS, "files.problem.code");
+      known(problem, "code", FILE_PROBLEMS, "unknown", "files.problem.code");
       text(problem.detail, "files.problem.detail");
     }
-    if (file.encoding !== null) oneOf(file.encoding, ["utf-8", "utf-16"], "files.encoding");
-    if (file.delimiter !== null) oneOf(file.delimiter, [",", ";", "\t", "|"], "files.delimiter");
+    if (file.encoding !== null) known(file, "encoding", ["utf-8", "utf-16"], null, "files.encoding");
+    if (file.delimiter !== null) known(file, "delimiter", [",", ";", "\t", "|"], null, "files.delimiter");
     for (const part of list(file.sheets, "files.sheets")) {
       const sheet = object(part, "sheets");
       if (sheet.name !== null) text(sheet.name, "sheets.name");
@@ -212,14 +230,16 @@ export function checkIdentification(value: unknown): Identification {
   const body = object(value, "identification");
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
-  if (body.report_type !== null) oneOf(body.report_type, REPORT_TYPES, "report_type");
+  if (body.report_type !== null) known(body, "report_type", REPORT_TYPES, "unknown");
+  body.needs_currency ??= false;
+  flag(body.needs_currency, "needs_currency");
   for (const item of list(body.files, "files")) {
     const file = object(item, "files");
     text(file.file_id, "files.file_id");
     // A missing value must not read as "no problem".
     if (file.problem !== null) {
       const problem = object(file.problem, "files.problem");
-      oneOf(problem.code, REPORT_PROBLEMS, "files.problem.code");
+      known(problem, "code", [...FILE_PROBLEMS, ...REPORT_PROBLEMS], "unknown", "files.problem.code");
       text(problem.detail, "files.problem.detail");
     }
     for (const part of list(file.sheets, "files.sheets")) {
@@ -227,7 +247,7 @@ export function checkIdentification(value: unknown): Identification {
       if (sheet.name !== null) text(sheet.name, "sheets.name");
       flag(sheet.is_hidden, "sheets.is_hidden");
       flag(sheet.is_used, "sheets.is_used");
-      if (sheet.report_type !== null) oneOf(sheet.report_type, REPORT_TYPES, "sheets.report_type");
+      if (sheet.report_type !== null) known(sheet, "report_type", REPORT_TYPES, "unknown", "sheets.report_type");
       if (sheet.header_row !== null) count(sheet.header_row, "sheets.header_row");
       for (const entry of list(sheet.columns, "sheets.columns")) {
         const column = object(entry, "columns");
@@ -250,7 +270,7 @@ const orNull = (value: unknown, check: (value: unknown, name: string) => void, n
 function checkTotals(value: unknown) {
   for (const part of list(value, "totals")) {
     const total = object(part, "totals");
-    oneOf(total.line_type, LINE_TYPES, "totals.line_type");
+    known(total, "line_type", LINE_TYPES, "unknown", "totals.line_type");
     count(total.lines, "totals.lines");
     amount(total.amount, "totals.amount");
   }
@@ -259,7 +279,7 @@ function checkTotals(value: unknown) {
 function checkReading(body: Json) {
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
-  oneOf(body.report_type, REPORT_TYPES, "report_type");
+  known(body, "report_type", REPORT_TYPES, "unknown");
   const rows = object(body.rows, "rows");
   for (const key of ["read", "converted", "held_for_review"]) count(rows[key], `rows.${key}`, 0);
   for (const number of Object.values(object(rows.ignored, "rows.ignored"))) count(number, "rows.ignored");
@@ -275,7 +295,7 @@ function checkReading(body: Json) {
     for (const fact of list(statement.unclear, "statements.unclear")) text(fact, "statements.unclear");
     for (const key of ["held_amount", "read_total"]) amount(statement[key], `statements.${key}`);
     for (const key of ["stated_total", "difference"]) orNull(statement[key], amount, `statements.${key}`);
-    oneOf(statement.balance, BALANCES, "statements.balance");
+    known(statement, "balance", BALANCES, "not_possible", "statements.balance");
     checkTotals(statement.totals);
   }
   for (const item of list(converted.payouts, "payouts")) {
@@ -296,7 +316,7 @@ function checkReading(body: Json) {
   amount(held.amount, "held_for_review.amount");
   for (const item of list(held.reasons, "reasons")) {
     const reason = object(item, "reasons");
-    oneOf(reason.reason, HELD_REASONS, "reasons.reason");
+    known(reason, "reason", HELD_REASONS, "unknown", "reasons.reason");
     text(reason.detail, "reasons.detail");
     count(reason.rows, "reasons.rows");
     amount(reason.amount, "reasons.amount");
@@ -312,12 +332,12 @@ function checkReading(body: Json) {
     for (const key of ["file_id", "detail"]) text(row[key], `items.${key}`);
     for (const key of ["sheet", "label", "order_ref"]) orNull(row[key], text, `items.${key}`);
     count(row.row_number, "items.row_number");
-    oneOf(row.reason, HELD_REASONS, "items.reason");
+    known(row, "reason", HELD_REASONS, "unknown", "items.reason");
     orNull(row.amount, amount, "items.amount");
   }
   for (const item of list(body.to_check_on_a_live_export, "to_check_on_a_live_export")) {
     const check = object(item, "to_check_on_a_live_export");
-    oneOf(check.code, LIVE_CHECKS, "to_check_on_a_live_export.code");
+    known(check, "code", LIVE_CHECKS, "unknown", "to_check_on_a_live_export.code");
     text(check.detail, "to_check_on_a_live_export.detail");
   }
 }
@@ -338,7 +358,7 @@ export function checkValidation(value: unknown): Validation {
   checkReading(body);
   for (const entry of Object.values(object(body.problems, "problems"))) {
     const problem = object(entry, "problems");
-    oneOf(problem.code, REPORT_PROBLEMS, "problems.code");
+    known(problem, "code", [...FILE_PROBLEMS, ...REPORT_PROBLEMS], "unknown", "problems.code");
     text(problem.detail, "problems.detail");
   }
   return value as Validation;
@@ -361,7 +381,7 @@ export function checkPreview(value: unknown): Preview {
     const sheet = object(item, "unused_sheets");
     text(sheet.file_id, "unused_sheets.file_id");
     orNull(sheet.sheet, text, "unused_sheets.sheet");
-    if (sheet.report_type !== null) oneOf(sheet.report_type, REPORT_TYPES, "unused_sheets.report_type");
+    if (sheet.report_type !== null) known(sheet, "report_type", REPORT_TYPES, "unknown", "unused_sheets.report_type");
   }
   return value as Preview;
 }
@@ -376,6 +396,16 @@ export function checkImportResult(value: unknown): ImportResult {
 
 function percent(value: unknown, field: string) {
   if (typeof value !== "string" || !/^-?\d+\.\d$/.test(value)) fail(field);
+}
+
+/** One line for every deduction that this page does not know, so that the sum still leads to the payout. */
+function joinUnknown(deductions: Analytics["deductions"]): Analytics["deductions"] {
+  const others = deductions.filter(({ key }) => key === "unknown");
+  if (others.length === 0) return deductions;
+  return [
+    ...deductions.filter(({ key }) => key !== "unknown"),
+    { key: "unknown", amount: sumAmounts(others.map((item) => item.amount)), percent_of_sales: null },
+  ];
 }
 
 export function checkAnalytics(value: unknown): Analytics {
@@ -396,7 +426,7 @@ export function checkAnalytics(value: unknown): Analytics {
   oneOf(body.marketplace, MARKETPLACES, "marketplace");
 
   const health = object(body.health, "health");
-  oneOf(health.state, HEALTH_STATES, "health.state");
+  known(health, "state", HEALTH_STATES, "cannot_check", "health.state");
   counts(health, ["statements", "held_rows", "uploads_waiting"], "health");
   counts(object(health.balances, "health.balances"), [...BALANCES], "health.balances");
   orNull(health.last_saved_at, text, "health.last_saved_at");
@@ -407,21 +437,27 @@ export function checkAnalytics(value: unknown): Analytics {
     amount(figure.amount, `${name}.amount`);
     orNull(figure.previous, amount, `${name}.previous`);
     orNull(figure.change_percent, percent, `${name}.change_percent`);
-    oneOf(figure.status, STATUSES, `${name}.status`);
+    known(figure, "status", STATUSES, "incomplete", `${name}.status`);
   }
   for (const name of ["fee_drag", "held"]) {
     const figure = object(figures[name], name);
     orNull(figure.percent, percent, `${name}.percent`);
     orNull(figure.previous, percent, `${name}.previous`);
-    oneOf(figure.status, STATUSES, `${name}.status`);
+    known(figure, "status", STATUSES, "incomplete", `${name}.status`);
   }
   const held = object(figures.held, "held");
   counts(held, ["rows", "rows_read", "rows_without_amount"], "held");
   amount(held.amount, "held.amount");
   const vat = object(figures.vat, "vat");
-  amounts(vat, ["on_sales", "on_fees", "sales_without_vat_facts", "fees_without_vat_facts"], "vat");
+  amounts(vat, [
+    "on_sales", "on_fees", "sales_without_vat_facts", "fees_without_vat_facts", "on_sales_lowest", "on_sales_highest",
+    "on_fees_lowest", "on_fees_highest", "withheld",
+  ], "vat");
+  const bank = object(figures.bank, "bank");
+  counts(bank, ["confirmed_statements", "statements"], "bank");
+  for (const name of ["amount", "difference"]) orNull(bank[name], amount, `bank.${name}`);
   counts(vat, ["lines_without_vat_facts"], "vat");
-  oneOf(vat.status, STATUSES, "vat.status");
+  known(vat, "status", STATUSES, "incomplete", "vat.status");
 
   for (const item of list(body.points, "points")) {
     const point = object(item, "points");
@@ -430,16 +466,17 @@ export function checkAnalytics(value: unknown): Analytics {
     counts(point, ["statements", "held_rows", "converted_rows", "lines_without_vat_facts"], "points");
     orNull(point.fee_drag_percent, percent, "points.fee_drag_percent");
     orNull(point.held_percent, percent, "points.held_percent");
-    oneOf(point.balance, BALANCES, "points.balance");
+    known(point, "balance", BALANCES, "not_possible", "points.balance");
   }
   flag(body.points_are_months, "points_are_months");
 
   for (const item of list(body.deductions, "deductions")) {
     const deduction = object(item, "deductions");
-    oneOf(deduction.key, DEDUCTIONS, "deductions.key");
     amount(deduction.amount, "deductions.amount");
     orNull(deduction.percent_of_sales, percent, "deductions.percent_of_sales");
+    known(deduction, "key", DEDUCTIONS, "unknown", "deductions.key");
   }
+  body.deductions = joinUnknown(body.deductions as Analytics["deductions"]);
   amount(body.vat_on_sales_in_payout, "vat_on_sales_in_payout");
 
   for (const item of list(body.statements, "statements")) {
@@ -449,20 +486,27 @@ export function checkAnalytics(value: unknown): Analytics {
     orNull(row.statement_ref, text, "statements.statement_ref");
     oneOf(row.marketplace, SELLER_MARKETPLACES, "statements.marketplace");
     text(row.account, "statements.account");
-    oneOf(row.report_type, REPORT_TYPES, "statements.report_type");
+    known(row, "report_type", REPORT_TYPES, "unknown", "statements.report_type");
     orNull(row.period_start, day, "statements.period_start");
     day(row.ended_on, "statements.ended_on");
     flag(row.is_counted, "statements.is_counted");
-    orNull(row.not_counted, (reason, field) => oneOf(reason, NOT_COUNTED, field), "statements.not_counted");
+    if (row.not_counted !== null) known(row, "not_counted", NOT_COUNTED, "unknown", "statements.not_counted");
     amounts(row, ["gross_sales", "net_payout", "held_amount"], "statements");
     orNull(row.stated_payout, amount, "statements.stated_payout");
     orNull(row.difference, amount, "statements.difference");
+    orNull(row.bank_amount, amount, "statements.bank_amount");
     counts(row, ["held_rows", "converted_rows"], "statements");
-    for (const name of ["balance", "payout_list", "bank"]) oneOf(row[name], BALANCES, `statements.${name}`);
-    for (const [name, value] of Object.entries(object(row.deductions, "statements.deductions"))) {
-      oneOf(name, DEDUCTIONS, "statements.deductions");
-      amount(value, `statements.deductions.${name}`);
+    for (const name of ["balance", "payout_list", "bank"]) known(row, name, BALANCES, "not_possible", `statements.${name}`);
+    const deductions = object(row.deductions, "statements.deductions");
+    const others: string[] = [];
+    for (const [name, value] of Object.entries(deductions)) {
+      amount(value, "statements.deductions");
+      if ((DEDUCTIONS as readonly string[]).includes(name)) continue;
+      report("statements.deductions", name, "unknown");
+      others.push(value as string);
+      delete deductions[name];
     }
+    if (others.length > 0) deductions.unknown = sumAmounts(others);
   }
   count(body.statements_total, "statements_total", 0);
   orNull(body.latest_statement_on, day, "latest_statement_on");

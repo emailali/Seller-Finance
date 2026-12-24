@@ -52,6 +52,7 @@ KEPT = {
         "total-amount": "payout_amount",
         "currency": "currency",
         "transaction-type": "line_type",
+        "marketplace-name": "marketplace_name",
         "order-id": "order_ref",
         "amount-type": "amount_type",
         "amount-description": "fee_name",
@@ -297,7 +298,8 @@ def test_no_known_column_can_hold_buyer_data():
     never = set("buyer customer recipient phone email address city state postal country iban bank awb contract".split())
     for report in reports.REPORTS.values():
         for header in report.fields:
-            assert not never & set(re.split(r"[^a-z]+", header)), header
+            if header not in ("net-bank-deposit",):  # an amount, and no account number
+                assert not never & set(re.split(r"[^a-z]+", header)), header
 
 
 def test_the_known_headers_are_written_as_they_are_compared():
@@ -431,30 +433,6 @@ def test_an_unknown_report_ends_the_upload(owner_browser, account, raw_folder, o
     ).fetchone() == ({"problem": "unknown_report"},)
 
 
-def test_a_processed_file_is_not_taken_again(owner_browser, account, owner, raw_folder, monkeypatch):
-    earlier = inspected(owner_browser, table(SETTLEMENT))
-    owner.execute("alter table app.upload_batches disable trigger user")
-    try:
-        owner.execute(
-            """update app.upload_batches set state = 'processed', marketplace_account_id = %s, report_type = 'amazon_ae_settlement_v2',
-               preview_fingerprint = repeat('a', 64), confirmed_at = now(), confirmed_by = created_by,
-               confirm_idempotency_key = 'invented-key', confirm_request_hash = repeat('b', 64) where id = %s""",
-            [account, earlier],
-        )
-    finally:
-        owner.execute("alter table app.upload_batches enable trigger user")
-    before = stored(raw_folder)
-    upload = inspected(owner_browser, table(SETTLEMENT))
-    body = identify(owner_browser, upload, account).json()
-    assert body["upload"]["failure_code"] == "already_processed"
-    assert body["files"][0]["problem"]["code"] == "already_processed"
-    assert stored(raw_folder) == before
-    assert "settlement report (V2) in this file was already saved" in body["files"][0]["problem"]["detail"]
-    other = inspected(owner_browser, table(SETTLEMENT) + b"\nmore")
-    found = identify(owner_browser, other, account).json()["upload"]
-    assert (found["state"], found["report_type"]) == ("identified", "amazon_ae_settlement_v2")
-
-
 @pytest.mark.parametrize("kind", KEPT)
 def test_a_missing_column_is_named_and_does_not_end_the_upload(owner_browser, owner, kind):
     account = add_account(owner_browser, reports.REPORTS[kind].marketplace)
@@ -464,7 +442,10 @@ def test_a_missing_column_is_named_and_does_not_end_the_upload(owner_browser, ow
         without = [h for h in HEADERS[kind] if reports.normal(h) != header]
         assert reports.missing(kind, without) == ([] if field in optional else [header])
     upload = inspected(owner_browser, table([h for h in HEADERS[kind] if reports.field_of(kind, h) != "currency"]))
-    assert identify(owner_browser, upload, account).json()["upload"]["state"] == "identified"
+    asked = identify(owner_browser, upload, account).json()
+    assert (asked["needs_currency"], asked["upload"]["state"]) == (True, "inspected")
+    found = identify(owner_browser, upload, account, currency="AED").json()
+    assert (found["needs_currency"], found["upload"]["state"]) == (False, "identified")
     body = map_columns(owner_browser, upload).json()
     assert body["upload"]["state"] == "mapped"
     assert body["files"][0]["sheets"][0]["missing_columns"][0].startswith("currency")

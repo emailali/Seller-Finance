@@ -56,7 +56,7 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
     point, axis: formatDay(point.to), gross: toPlotFils(point.gross_sales), net: toPlotFils(point.net_payout),
   }));
   return (
-    <Card aria-labelledby={`${id}-title`} className="min-w-0">
+    <Card aria-labelledby={`${id}-title`} className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Gross Sales and Net Payout</h2>
@@ -76,7 +76,7 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
               ]}
             />
           </div>
-          <div className="mt-3 h-72 cursor-pointer">
+          <div className="mt-3 h-72 cursor-pointer xl:h-auto xl:min-h-72 xl:flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={rows} margin={{ top: 10, right: 12, bottom: 0, left: 0 }}

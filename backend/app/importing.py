@@ -109,9 +109,9 @@ def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
     steps: tuple[State, ...] = ("validated", "previewed")
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
-        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
         imported = imported_periods(connection, member.organization_id, account_id, kind)
-    with read_everything(files, store, request, account_id, kind, imported) as (book, problems, findings):
+    with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, findings):
         used = [(file_id, sheet) for file_id, found in findings.items() for sheet in used_sheets(found, kind)]
         plan = _Plan([], Replaces(statements=[], order_lines=0), "")
         if problems:
@@ -177,12 +177,16 @@ def confirm_upload(
     with member.transaction() as connection:
         if _stored_fingerprint(connection, member, upload_id) != body.preview_fingerprint:
             raise AppError("This is not the preview of this upload. Open the preview again.", 409)
-        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
         imported = imported_periods(connection, member.organization_id, account_id, kind)
 
-    with read_everything(files, store, request, account_id, kind, imported) as (book, problems, _):
+    with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, _):
         if problems:  # it was fine a moment ago, so this is a busy server and not the file
             raise AppError("The files could not be read again. Nothing was saved. Please try again.", 503)
+        if not book.exact().converted:  # a saved file is not taken again, so saving nothing would only lock it
+            raise AppError(
+                "No row could be converted, so there is nothing to save. You can upload this file again.", 409
+            )
         try:
             with member.transaction() as connection:
                 _lock_account(connection, account_id)
@@ -277,6 +281,8 @@ def _statements(book: Book) -> Iterator[tuple[str | None, str, StatementCheck]]:
             yield name, f"export-{found.period_start:%Y%m%d}-{found.period_end:%Y%m%d}", found
         elif book.kind == "noon_payout_summary":  # must not take the place of the statement with the same number
             yield name, f"payout-{name}", found
+        elif book.kind == "settlement_overview":  # nor of the marketplace's own report
+            yield name, f"overview-{name}", found
         else:
             yield name, name, found
 

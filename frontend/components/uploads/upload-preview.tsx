@@ -46,7 +46,7 @@ function NotRead({ preview, fileName }: { preview: Preview; fileName: FileName }
             {unused.map((sheet) => (
               <li key={`${sheet.file_id}:${sheet.sheet}`} className="wrap-anywhere">
                 <span className="text-muted-foreground">{where(fileName, sheet)}:</span>{" "}
-                {sheet.report_type
+                {sheet.report_type && sheet.report_type !== "unknown"
                   ? `${REPORT[sheet.report_type].title}. To save it too, upload this file again and choose that report.`
                   : "not a report that the app knows."}
               </li>
@@ -84,18 +84,26 @@ export function PreviewView({ preview, account, fileName, isSaving, error, onCon
       <Replaced replaces={preview.replaces} isDone={false} />
       <NotRead preview={preview} fileName={fileName} />
       <Card aria-labelledby="confirm-title">
-        <h3 id="confirm-title" className="font-semibold">Save this?</h3>
+        <h3 id="confirm-title" className="font-semibold">{converted > 0 ? "Save this?" : "There is nothing to save"}</h3>
+        {converted === 0 ? (
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+            No row could be converted. Cancel this upload. You can upload the same file again at any time.
+          </p>
+        ) : (
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
           Confirming saves the {formatCount(converted)} converted {converted === 1 ? "row" : "rows"}
           {held > 0 && ` and keeps the ${formatCount(held)} held ${held === 1 ? "row" : "rows"} apart for review`}.
           The app cannot read these files again later, so keep your own copy.
           {held > 0 && " If too much is held, cancel instead: a file that was saved is not taken a second time."}
         </p>
+        )}
         {error && <p role="alert" className="mt-3 text-sm text-status-discrepancy-ink">{error}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <TactileButton onClick={onConfirm} aria-disabled={isSaving} className="hover:bg-primary-hover">
-            {isSaving ? "Saving…" : "Confirm and save"}
-          </TactileButton>
+          {converted > 0 && (
+            <TactileButton onClick={onConfirm} aria-disabled={isSaving} className="hover:bg-primary-hover">
+              {isSaving ? "Saving…" : "Confirm and save"}
+            </TactileButton>
+          )}
           <Button variant="outline" onClick={onCancel} disabled={isSaving}>Cancel this upload</Button>
           <p role="status" className="text-sm text-muted-foreground">
             {isSaving && "A large report can take a minute. Please keep this page open."}

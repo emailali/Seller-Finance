@@ -25,7 +25,7 @@ export function KpiStrip({ data, points, compare }: KpiStripProps) {
   return (
     <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-2 xl:grid-cols-5">
       <Tile
-        title="Gross Sales" caption="As printed, before refunds and fees" status={gross.status}
+        title="Gross Sales" caption="Products as printed, before rebates, refunds and fees" status={gross.status}
         change={compare ? changeOf(gross.change_percent) : null} before={before} compare={compare} better="up"
         trend={trend((point) => toPlotFils(point.gross_sales))} color="var(--chart-sales)"
       >

@@ -15,6 +15,7 @@ const STATE: Record<UploadState, { status: DataStatus; label: string }> = {
   failed: { status: "discrepancy", label: "Refused" },
   cancelled: { status: "incomplete", label: "Cancelled" },
   expired: { status: "incomplete", label: "Expired" },
+  unknown: { status: "incomplete", label: "Reload the page to see" },
 };
 const isWaiting = ({ state }: Upload) => STATE[state] === OPEN;
 

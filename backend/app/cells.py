@@ -5,8 +5,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal
 from zoneinfo import ZoneInfo
 
+from app.inspect_worker import UNSOLVED, words
 from app.inspection import Cell, Number
-from app.reports import words
 
 UAE = ZoneInfo("Asia/Dubai")
 
@@ -180,6 +180,18 @@ def why_no_reference(cell: Cell) -> str:
         return "has an at sign"
     signs = sorted(set(re.findall(r"[^\w\s-]", text)))[:5]
     return f"has {' '.join(signs)}" if signs else "has spaces or letters that such a number does not have"
+
+
+def why_no_amount(cell: Cell) -> str:
+    """For an amount or a date. Never quotes the cell, because it could hold anything."""
+    text = text_of(cell)
+    if not text:
+        return "empty"
+    if text == UNSOLVED:
+        return "a formula without a saved result"
+    if re.fullmatch(r"#[A-Z0-9/]{1,8}[?!]?", text):  # what a spreadsheet program shows, such as #REF!
+        return f"formula error {text}"
+    return "not clear"
 
 
 def label(cell: Cell) -> str | None:

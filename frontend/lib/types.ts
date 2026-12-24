@@ -1,5 +1,13 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
+import type {
+  BALANCES, DATA_STATUSES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, NOT_COUNTED,
+  REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+} from "./codes";
+
+/** A code of a newer server than this page. contract.ts puts it in place of the code, and logs it. */
+export type Unknown = "unknown";
+export type SellerMarketplace = (typeof SELLER_MARKETPLACES)[number];
 
 /** Wire types. Field names are snake_case to match Pydantic models. */
 
@@ -9,7 +17,7 @@ export const MARKETPLACE_LABEL: Record<Marketplace, string> = {
 };
 
 /** Provenance of a figure, or the state of a record. */
-export type DataStatus = "matched" | "complete" | "estimated" | "incomplete" | "discrepancy";
+export type DataStatus = (typeof DATA_STATUSES)[number];
 
 export interface Metric {
   amount: DecimalString;
@@ -115,20 +123,15 @@ export interface Me {
   csrf_token: string;
 }
 
-export const UPLOAD_FILE_TYPES = ["csv", "xlsx"] as const;
 export type UploadFileType = (typeof UPLOAD_FILE_TYPES)[number];
 
 /** An upload only moves forward. The last four are final. */
-export const UPLOAD_STATES = [
-  "uploaded", "inspected", "identified", "mapped", "validated", "previewed", "confirmed", "processing",
-  "processed", "failed", "cancelled", "expired",
-] as const;
-export type UploadState = (typeof UPLOAD_STATES)[number];
+export type UploadState = (typeof UPLOAD_STATES)[number] | Unknown;
 
 /** The server never learns the file's name, because it can hold a person's name. */
 export interface UploadFile {
   id: string;
-  file_type: UploadFileType;
+  file_type: UploadFileType | Unknown;
   size_bytes: number;
   sha256: string;
   created_at: string;
@@ -154,11 +157,6 @@ export interface UploadList {
 }
 
 /** Why a file was refused. `detail` is the sentence to show. */
-export const FILE_PROBLEMS = [
-  "has_password", "has_macros", "has_external_links", "has_embedded_files", "unsafe_path", "expands_too_much",
-  "too_many_parts", "too_many_sheets", "too_many_rows", "too_many_columns", "cell_too_long", "too_complex", "too_slow",
-  "unknown_encoding", "not_text", "no_table", "broken_file",
-] as const;
 
 export interface InspectedSheet {
   /** Null for a CSV file. */
@@ -175,7 +173,7 @@ export interface InspectedSheet {
 
 export interface InspectedFile {
   file_id: string;
-  problem: { code: (typeof FILE_PROBLEMS)[number]; detail: string } | null;
+  problem: { code: (typeof FILE_PROBLEMS)[number] | Unknown; detail: string } | null;
   encoding: "utf-8" | "utf-16" | null;
   delimiter: "," | ";" | "\t" | "|" | null;
   sheets: InspectedSheet[];
@@ -187,23 +185,13 @@ export interface Inspection {
   files: InspectedFile[];
 }
 
-export const SELLER_MARKETPLACES = ["amazon_ae", "noon"] as const;
-
 export interface MarketplaceAccount {
   id: string;
   marketplace: (typeof SELLER_MARKETPLACES)[number];
   display_name: string;
 }
 
-export const REPORT_TYPES = [
-  "amazon_ae_settlement_v2", "amazon_ae_all_orders", "noon_statement_detail", "noon_transactions",
-  "noon_statement_report", "noon_payout_summary",
-] as const;
-export type ReportType = (typeof REPORT_TYPES)[number];
-
-export const REPORT_PROBLEMS = [
-  ...FILE_PROBLEMS, "unknown_report", "already_processed", "no_rows", "too_many_statements",
-] as const;
+export type ReportType = (typeof REPORT_TYPES)[number] | Unknown;
 
 export interface ReportSheet {
   name: string | null;
@@ -226,27 +214,17 @@ export interface Identification {
   marketplace_account_id: string;
   /** Null if a file could not be identified. */
   report_type: ReportType | null;
+  /** True if nothing was settled yet. Then ask the person, and send the answer with Identify again. */
+  needs_currency: boolean;
   files: {
     file_id: string;
-    problem: { code: (typeof REPORT_PROBLEMS)[number]; detail: string } | null;
+    problem: { code: (typeof REPORT_PROBLEMS)[number] | Unknown; detail: string } | null;
     sheets: ReportSheet[];
   }[];
 }
 
-export const LINE_TYPES = ["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"] as const;
-export const HELD_REASONS = [
-  "unknown_line_type", "unreadable_amount", "unreadable_date", "unreadable_reference", "missing_sku",
-  "unsupported_currency", "amounts_do_not_add_up", "conflicting_signs", "conflicting_columns",
-  "conflicting_statement_facts", "duplicate_payout", "period_already_imported",
-] as const;
-export const BALANCES = ["passed", "failed", "not_possible"] as const;
-export const LIVE_CHECKS = [
-  "noon_fee_sign", "noon_partner_sku_header", "amazon_item_price_vat", "date_format", "amazon_labels",
-  "noon_sales_vat", "amazon_fee_vat",
-] as const;
-
 export interface LineTotal {
-  line_type: (typeof LINE_TYPES)[number];
+  line_type: (typeof LINE_TYPES)[number] | Unknown;
   lines: number;
   amount: string;
 }
@@ -288,24 +266,24 @@ export interface Reading {
   held_for_review: {
     rows: number;
     amount: string;
-    reasons: { reason: (typeof HELD_REASONS)[number]; detail: string; rows: number; amount: string }[];
+    reasons: { reason: (typeof HELD_REASONS)[number] | Unknown; detail: string; rows: number; amount: string }[];
     /** The marketplace's own labels that this app does not know, most frequent first. */
     unknown_labels: { label: string | null; rows: number; amount: string }[];
     /** The first 100. `rows` has the full number. */
     items: {
-      file_id: string; sheet: string | null; row_number: number; reason: (typeof HELD_REASONS)[number];
+      file_id: string; sheet: string | null; row_number: number; reason: (typeof HELD_REASONS)[number] | Unknown;
       detail: string; label: string | null; order_ref: string | null; amount: string | null;
     }[];
   };
   /** Questions that only a real export can answer. They do not stop anything. */
-  to_check_on_a_live_export: { code: (typeof LIVE_CHECKS)[number]; detail: string }[];
+  to_check_on_a_live_export: { code: (typeof LIVE_CHECKS)[number] | Unknown; detail: string }[];
 }
 
 /** Shown and not kept. */
 export interface Validation extends Reading {
   upload: Upload;
   /** By file. If there is one, the upload has ended and there are no figures. */
-  problems: Record<string, { code: (typeof REPORT_PROBLEMS)[number]; detail: string }>;
+  problems: Record<string, { code: (typeof REPORT_PROBLEMS)[number] | Unknown; detail: string }>;
 }
 
 /** Earlier imports that would no longer count, because this upload has the same statements or orders. */
@@ -338,13 +316,8 @@ export interface ImportResult extends Reading {
   replaced: Replaces;
 }
 
-export const DEDUCTIONS = [
-  "commission", "fulfilment", "storage", "advertising", "other_fees", "vat_on_fees", "refunds", "adjustments", "reserve",
-] as const;
-export type DeductionKey = (typeof DEDUCTIONS)[number];
+export type DeductionKey = (typeof DEDUCTIONS)[number] | Unknown;
 export type Balance = (typeof BALANCES)[number];
-export const HEALTH_STATES = ["empty", "discrepancy", "held_rows", "cannot_check", "matched"] as const;
-export const NOT_COUNTED = ["same_money", "payout_list", "orders", "no_statement"] as const;
 
 export interface AnalyticsAmount {
   amount: DecimalString;
@@ -384,7 +357,7 @@ export interface AnalyticsStatement {
   period_start: string | null;
   ended_on: string;
   is_counted: boolean;
-  not_counted: (typeof NOT_COUNTED)[number] | null;
+  not_counted: (typeof NOT_COUNTED)[number] | Unknown | null;
   gross_sales: DecimalString;
   net_payout: DecimalString;
   stated_payout: DecimalString | null;
@@ -396,6 +369,8 @@ export interface AnalyticsStatement {
   balance: Balance;
   payout_list: Balance;
   bank: Balance;
+  /** Null if no member confirmed one. */
+  bank_amount: DecimalString | null;
   deductions: Partial<Record<DeductionKey, DecimalString>>;
 }
 
@@ -421,6 +396,13 @@ export interface Analytics {
       sales_without_vat_facts: DecimalString;
       fees_without_vat_facts: DecimalString;
       lines_without_vat_facts: number;
+      /** What the two could be, if each unknown amount has no VAT in it or the standard rate. */
+      on_sales_lowest: DecimalString;
+      on_sales_highest: DecimalString;
+      on_fees_lowest: DecimalString;
+      on_fees_highest: DecimalString;
+      /** VAT on sales that the marketplace kept. It says nothing about what it paid on. */
+      withheld: DecimalString;
       status: DataStatus;
     };
     held: {
@@ -431,6 +413,13 @@ export interface Analytics {
       amount: DecimalString;
       rows_without_amount: number;
       status: DataStatus;
+    };
+    /** Only what a member confirmed. Nothing is read from a bank. */
+    bank: {
+      confirmed_statements: number;
+      statements: number;
+      amount: DecimalString | null;
+      difference: DecimalString | null;
     };
   };
   points: AnalyticsPoint[];

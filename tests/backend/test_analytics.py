@@ -122,7 +122,7 @@ def test_a_settlement_that_balances(owner_browser):
     assert (figures["gross_sales"]["amount"], figures["net_payout"]["amount"]) == ("100.00", "82.50")
     assert figures["net_payout"]["status"] == "matched"
     assert figures["fee_drag"]["percent"] == "15.0"
-    assert deductions(body) == {"commission": "15.00", "reserve": "7.50"}
+    assert deductions(body) == {"commission": "15.00", "reserve_held": "7.50"}
     assert body["vat_on_sales_in_payout"] == "5.00"  # 100 + 5 - 15 - 7.50 = 82.50
     vat = figures["vat"]
     assert (vat["on_sales"], vat["on_fees"], vat["fees_without_vat_facts"]) == ("5.00", "0.00", "15.00")
@@ -173,10 +173,12 @@ def test_a_statement_without_a_total_cannot_be_checked(owner_browser):
 
 
 def test_rows_without_a_statement_number_are_not_lost(owner_browser):
-    saved(owner_browser, report(SETTLEMENT, [row | {"settlement-id": "a+b"} for row in LINES]))
+    other = {"settlement-id": "S-9", "currency": "AED", "posted-date": "05.01.2024"}
+    rows = [row | {"settlement-id": "a+b"} for row in LINES]
+    saved(owner_browser, report(SETTLEMENT, [*rows, LINES[0] | other]))
     everything = {"from": "2026-01-01", "to": "2100-12-31"}
     body = analytics(owner_browser, **everything)
-    assert (body["health"]["state"], body["health"]["statements"]) == ("held_rows", 0)
+    assert (body["health"]["state"], body["health"]["statements"]) == ("held_rows", 0), "S-9 is in another range"
     held = body["figures"]["held"]
     assert (held["rows"], held["percent"], held["amount"]) == (4, "100.0", "82.50")
     assert body["figures"]["net_payout"]["amount"] == "0.00"

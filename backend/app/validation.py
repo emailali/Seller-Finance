@@ -50,13 +50,15 @@ REASONS: dict[Reason, str] = {
     "unreadable_date": "The date is missing or cannot be read for certain, such as 01/02/2026.",
     "unreadable_reference": "A number that the row needs is missing or unusable. The label says which one and why.",
     "missing_sku": "The product code is missing or cannot be used.",
-    "unsupported_currency": "The currency is missing or is not AED.",
+    "unsupported_currency": "The currency is missing, or it is not AED.",
     "amounts_do_not_add_up": "The amounts of this row do not give the total that the row states.",
     "conflicting_signs": "The plus or minus signs of this row do not fit the other rows of this file.",
     "conflicting_columns": "Two columns for the same thing have different values, so it is unclear which one counts.",
     "conflicting_statement_facts": "The statement gives its period or total in two different ways.",
     "duplicate_payout": "This payout number appears more than once.",
     "period_already_imported": "An earlier import ends on this day, so this row may already be saved.",
+    "other_marketplace": "This row is from another marketplace, so it must not count for this account.",
+    "duplicate_row": "Another file or sheet of this upload has exactly the same row.",
 }
 
 ToCheck = Literal[
@@ -231,15 +233,20 @@ class Book:
     """Adds up what the rows are, and keeps the rows themselves in a file. Its memory does not grow with them."""
 
     def __init__(
-        self, account_id: UUID, kind: ReportType, imported: list[tuple[date, date]], rows: BinaryIO | None = None
+        self,
+        account_id: UUID,
+        kind: ReportType,
+        imported: list[tuple[date, date]],
+        member_currency: str | None = None,
+        rows: BinaryIO | None = None,
     ) -> None:
         self.account_id = account_id
         self.kind = kind
-        self.reader = Reader(kind, imported)
+        self.reader = Reader(kind, imported, member_currency=member_currency)
         self.statements: dict[str | None, Statement] = {}
         self.payouts: list[PayoutFound] = []
         self._rows = rows
-        self._digest = hashlib.sha256(json.dumps([RULES_VERSION, kind, str(account_id)]).encode())
+        self._digest = hashlib.sha256(json.dumps([RULES_VERSION, kind, str(account_id), member_currency]).encode())
         self.rows_read = self._converted = 0
         self._ignored: Counter[str] = Counter()
         self._totals = _no_totals()
@@ -260,7 +267,9 @@ class Book:
 
         before = self.rows_read
         # The reader takes one row at a time, so `place` belongs to the outcome that it just gave.
-        for outcome in self.reader.read(records, dates_from_1904=rows.dates_from_1904):
+        for outcome in self.reader.read(
+            records, dates_from_1904=rows.dates_from_1904, place=lambda: (file_id, place[0])
+        ):
             with money_context():
                 self._add(outcome)
             self._keep(file_id, *place, outcome)
@@ -451,10 +460,11 @@ def read_everything(
     account_id: UUID,
     kind: ReportType,
     imported: list[tuple[date, date]],
+    member_currency: str | None,
 ) -> Iterator[tuple[Book, Problems, dict[UUID, Findings]]]:
     """The rows stay readable until the end of the `with` block."""
     with tempfile.TemporaryFile() as kept:
-        book = Book(account_id, kind, imported, kept)
+        book = Book(account_id, kind, imported, member_currency, kept)
         problems: Problems = {}
         empty: Problems = {}
 
@@ -496,9 +506,9 @@ def validate_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, req
     steps: tuple[State, ...] = ("mapped", "validated")
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
-        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
         imported = imported_periods(connection, member.organization_id, account_id, kind)
-    with read_everything(files, store, request, account_id, kind, imported) as (book, problems, _):
+    with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, _):
         if problems:
             refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         else:
