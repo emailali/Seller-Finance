@@ -193,7 +193,10 @@ export interface MarketplaceAccount {
   display_name: string;
 }
 
-export const REPORT_TYPES = ["amazon_ae_settlement_v2", "amazon_ae_all_orders"] as const;
+export const REPORT_TYPES = [
+  "amazon_ae_settlement_v2", "amazon_ae_all_orders", "noon_statement_detail", "noon_transactions",
+  "noon_statement_report", "noon_payout_summary",
+] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const REPORT_PROBLEMS = [

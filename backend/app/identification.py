@@ -184,8 +184,8 @@ def _first(problems: Problems) -> str:
 
 
 def _unknown_report() -> str:
-    known = " and the ".join(report.title for report in REPORTS.values())
-    return f"No known report was found in this file. For now, the app can read the {known}."
+    known = ", ".join(report.title for report in REPORTS.values())
+    return f"No known report was found in this file. The app can read these: {known}."
 
 
 def _processed_before(connection: Connection, organization_id: UUID, hashes: list[str], upload_id: UUID) -> list[UUID]:

@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import time
 import uuid
 import zipfile
@@ -22,6 +23,26 @@ ORDERS = """amazon-order-id merchant-order-id purchase-date last-updated-date or
   shipping-price shipping-tax gift-wrap-price gift-wrap-tax item-promotion-discount ship-promotion-discount ship-city
   ship-state ship-postal-code ship-country promotion-ids is-business-order""".split()
 BANK = ["Transaction Date", "Value Date", "Transaction Description / Narration", "Debit Amount (Money Out)"]
+NOON_STATEMENT = """Statement Date|Invoice Date|Order Nr|Item Nr|Partner SKU|Noon SKU|Product Title|Transaction Type
+Fulfillment Model|Currency|Quantity|Gross Sales (AED)|Noon Commission (AED)|FBN Fulfillment Fee (AED)
+Shipping / Directship Fee (AED)|Payment / COD Fee (AED)|Penalties / Adjustments (AED)|VAT on Fees 5% (AED)
+Net Payable (AED)|Payout ID|Status""".replace("\n", "|").split("|")
+NOON_PAYOUTS = """Payout ID|Period Start|Period End|Payout Date|Bank Account (IBAN)|Currency|Total Sales (AED)
+Total Returns (AED)
+Total Commissions (AED)|Total Fulfillment/Shipping (AED)|Total VAT on Fees (AED)|Reserve / Hold (AED)
+Net Payout Amount (AED)|Bank Reference|Payout Status""".replace("\n", "|").split("|")
+# From Noon's help pages, which are linked in reports.py
+NOON_DETAIL = """id_partner statement_date statement_nr marketplace order_nr item_nr awb_nr reference_number sku
+  partner_sku fee_name item_status ordered_date shipped_date delivered_date returned_date currency_code net_proceeds
+  referral_fee fbn_outbound_fee noon_markup noon_promo shipping_fee other_amounts total_payment""".split()
+NOON_TRANSACTIONS = """Contract Order Nr|Contract Title|Reference Number|Order Number|Item Number|Order Date
+Transaction Date|Title|SKU|Partner SKU|Transaction Type|Currency|Net Proceeds|Referral Fee
+Fulfillment & Logistic Fee|Shipping Credits
+Other Order Fee|Order Subsidies|Non-Order Fee|Non-Order Subsidy|Others|Total""".replace("\n", "|").split("|")
+# The names that the product owner noted, with the columns that every row needs
+NOON_NOTED = """Reference Nr|Order Nr|Item Nr|Partner SKUs|SKUs|Transaction Date|Transaction Type|Currency|Net Proceeds
+Referral Fee including VAT|Fullfilment & Logistics Fees including VAT|Shipping Credits/Subsidies|Non-Order Fees
+Others including VAT|Total""".replace("\n", "|").split("|")
 KEPT = {
     "amazon_ae_settlement_v2": {
         "settlement-id": "statement_ref",
@@ -50,8 +71,92 @@ KEPT = {
         "item-price": "amount",
         "item-tax": "vat_amount",
     },
+    "noon_statement_detail": {
+        "statement-nr": "statement_ref",
+        "statement-date": "statement_date",
+        "order-nr": "order_ref",
+        "item-nr": "item_ref",
+        "reference-number": "transaction_ref",
+        "partner-sku": "marketplace_sku",
+        "fee-name": "fee_name",
+        "item-status": "order_status",
+        "ordered-date": "ordered_on",
+        "delivered-date": "delivered_on",
+        "returned-date": "returned_on",
+        "currency-code": "currency",
+        "net-proceeds": "sale_amount",
+        "referral-fee": "fee_referral",
+        "fbn-outbound-fee": "fee_fulfilment",
+        "noon-markup": "price_adjustment",
+        "noon-promo": "order_subsidy",
+        "shipping-fee": "shipping_credit",
+        "other-amounts": "other_amount",
+        "total-payment": "net_amount",
+    },
+    "noon_transactions": {
+        "reference-number": "transaction_ref",
+        "order-number": "order_ref",
+        "item-number": "item_ref",
+        "order-date": "ordered_on",
+        "transaction-date": "posted_on",
+        "title": "fee_name",
+        "partner-sku": "marketplace_sku",
+        "transaction-type": "line_type",
+        "currency": "currency",
+        "net-proceeds": "sale_amount",
+        "referral-fee": "fee_referral",
+        "fulfillment-&-logistic-fee": "fee_fulfilment",
+        "shipping-credits": "shipping_credit",
+        "other-order-fee": "other_order_fee",
+        "order-subsidies": "order_subsidy",
+        "non-order-fee": "non_order_fee",
+        "non-order-subsidy": "non_order_subsidy",
+        "others": "other_amount",
+        "total": "net_amount",
+    },
+    "noon_statement_report": {
+        "statement-date": "statement_date",
+        "invoice-date": "posted_on",
+        "order-nr": "order_ref",
+        "item-nr": "item_ref",
+        "partner-sku": "marketplace_sku",
+        "transaction-type": "line_type",
+        "currency": "currency",
+        "quantity": "quantity",
+        "gross-sales-(aed)": "sale_amount",
+        "noon-commission-(aed)": "fee_referral",
+        "fbn-fulfillment-fee-(aed)": "fee_fulfilment",
+        "shipping-/-directship-fee-(aed)": "fee_shipping",
+        "payment-/-cod-fee-(aed)": "fee_payment",
+        "penalties-/-adjustments-(aed)": "fee_adjustment",
+        "vat-on-fees-5%-(aed)": "fee_vat",
+        "net-payable-(aed)": "net_amount",
+        "payout-id": "payout_ref",
+    },
+    "noon_payout_summary": {
+        "payout-id": "payout_ref",
+        "period-start": "period_start",
+        "period-end": "period_end",
+        "payout-date": "paid_on",
+        "currency": "currency",
+        "total-sales-(aed)": "sale_amount",
+        "total-returns-(aed)": "refund_amount",
+        "total-commissions-(aed)": "fee_referral",
+        "total-fulfillment/shipping-(aed)": "fee_fulfilment",
+        "total-vat-on-fees-(aed)": "fee_vat",
+        "reserve-/-hold-(aed)": "reserve_amount",
+        "net-payout-amount-(aed)": "payout_amount",
+        "payout-status": "payout_status",
+    },
 }
-HEADERS = {"amazon_ae_settlement_v2": SETTLEMENT, "amazon_ae_all_orders": ORDERS}
+HEADERS = {
+    "amazon_ae_settlement_v2": SETTLEMENT,
+    "amazon_ae_all_orders": ORDERS,
+    "noon_statement_detail": NOON_DETAIL,
+    "noon_transactions": NOON_TRANSACTIONS,
+    "noon_statement_report": NOON_STATEMENT,
+    "noon_payout_summary": NOON_PAYOUTS,
+}
 SECRET = "Fatima Example"
 
 
@@ -138,7 +243,8 @@ def mappings(owner, account) -> list:
 
 
 @pytest.mark.parametrize("kind", KEPT)
-def test_a_report_is_identified_and_mapped(owner_browser, account, owner, raw_folder, kind):
+def test_a_report_is_identified_and_mapped(owner_browser, owner, raw_folder, kind):
+    account = add_account(owner_browser, reports.REPORTS[kind].marketplace)
     headers = HEADERS[kind]
     upload = inspected(owner_browser, table(headers))
     response = identify(owner_browser, upload, account)
@@ -151,7 +257,8 @@ def test_a_report_is_identified_and_mapped(owner_browser, account, owner, raw_fo
     (sheet,) = file["sheets"]
     assert (file["problem"], sheet["is_used"], sheet["header_row"]) == (None, True, 2)
     assert [column["header"] for column in sheet["columns"]] == headers, "every column is shown, kept or not"
-    assert {c["header"]: c["field"] for c in sheet["columns"] if c["field"]} == KEPT[kind]
+    kept = {reports.normal(column["header"]): column["field"] for column in sheet["columns"] if column["field"]}
+    assert kept == KEPT[kind]
     assert mappings(owner, account) == [], "nothing is kept before the member accepts it"
 
     mapped = map_columns(owner_browser, upload)
@@ -169,10 +276,71 @@ def test_every_field_is_allowed_by_the_database(owner):
         assert owner.execute(allowed, [json.dumps(KEPT[kind])]).fetchone() == (True,)
 
 
-@pytest.mark.parametrize("word", ["buyer", "ship", "recipient", "phone", "email", "address", "city", "name", "iban"])
-def test_no_known_column_can_hold_buyer_data(word):
+DROPPED = {
+    "amazon_ae_all_orders": "product-name ship-city ship-state ship-postal-code ship-country",
+    "noon_statement_detail": "awb_nr sku shipped_date",
+    "noon_transactions": "Contract Title",
+    "noon_statement_report": "Product Title|Noon SKU|Status",
+    "noon_payout_summary": "Bank Account (IBAN)|Bank Reference",
+}
+
+
+@pytest.mark.parametrize("kind", DROPPED)
+def test_columns_that_must_never_be_kept(kind):
+    names = DROPPED[kind].split("|") if "|" in DROPPED[kind] or kind == "noon_transactions" else DROPPED[kind].split()
+    for name in names:
+        assert name in HEADERS[kind]
+        assert reports.field_of(kind, name) is None, name
+
+
+def test_no_known_column_can_hold_buyer_data():
+    never = set("buyer customer recipient phone email address city state postal country iban bank awb contract".split())
     for report in reports.REPORTS.values():
-        assert not [header for header in report.fields if word in header]
+        for header in report.fields:
+            assert not never & set(re.split(r"[^a-z]+", header)), header
+
+
+def test_the_known_headers_are_written_as_they_are_compared():
+    for report in reports.REPORTS.values():
+        assert [reports.normal(header) for header in report.fields] == list(report.fields)
+        assert report.signature | report.optional <= set(report.fields.values())
+
+
+def test_a_noon_export_with_the_names_that_were_noted(owner_browser, owner):
+    account = add_account(owner_browser, "noon")
+    upload = inspected(owner_browser, table(NOON_NOTED))
+    assert identify(owner_browser, upload, account).json()["report_type"] == "noon_transactions"
+    assert map_columns(owner_browser, upload).json()["upload"]["state"] == "mapped"
+    kept = mappings(owner, account)[0][2]
+    assert kept == {
+        "reference-nr": "transaction_ref",
+        "order-nr": "order_ref",
+        "item-nr": "item_ref",
+        "partner-skus": "marketplace_sku",
+        "transaction-date": "posted_on",
+        "transaction-type": "line_type",
+        "currency": "currency",
+        "net-proceeds": "sale_amount",
+        "referral-fee-including-vat": "fee_referral",
+        "fullfilment-&-logistics-fees-including-vat": "fee_fulfilment",
+        "shipping-credits/subsidies": "shipping_credit",
+        "non-order-fees": "non_order_fee",
+        "others-including-vat": "other_amount",
+        "total": "net_amount",
+    }, "the name tells whether VAT is in the fee"
+
+
+def test_a_fee_with_and_without_vat_side_by_side(owner_browser, raw_folder):
+    account = add_account(owner_browser, "noon")
+    upload = inspected(owner_browser, table([*NOON_TRANSACTIONS, "Referral Fee including VAT"]))
+    identify(owner_browser, upload, account)
+    body = ended(map_columns(owner_browser, upload), "repeated_columns", raw_folder)
+    assert "referral-fee / referral-fee-including-vat" in body["files"][0]["problem"]["detail"]
+
+
+def test_a_noon_report_in_another_currency_is_not_read(owner_browser):
+    """The demo layouts have the currency in their headers."""
+    assert reports.recognise([header.replace("AED", "SAR") for header in NOON_STATEMENT]) is None
 
 
 def test_a_new_column_is_dropped_and_its_name_is_not_stored(owner_browser, account, owner, caplog):
@@ -245,7 +413,7 @@ def test_several_files_of_the_same_report(owner_browser, account, owner):
 def test_a_report_needs_all_of_its_marks(kind):
     assert reports.recognise(HEADERS[kind]) == kind
     for mark in reports.REPORTS[kind].signature:
-        assert reports.recognise([header for header in HEADERS[kind] if header != mark]) is None
+        assert reports.recognise([h for h in HEADERS[kind] if reports.field_of(kind, h) != mark]) is None
 
 
 def test_an_unknown_report_ends_the_upload(owner_browser, account, raw_folder, owner):
@@ -284,17 +452,17 @@ def test_a_processed_file_is_not_taken_again(owner_browser, account, owner, raw_
 
 
 @pytest.mark.parametrize("kind", KEPT)
-def test_a_missing_column_ends_the_upload(owner_browser, account, raw_folder, owner, kind):
-    needed = [h for h in KEPT[kind] if h != "posted-date-time"]
+def test_a_missing_column_ends_the_upload(owner_browser, raw_folder, owner, kind):
+    account = add_account(owner_browser, reports.REPORTS[kind].marketplace)
+    optional = reports.REPORTS[kind].optional
     assert reports.missing(kind, HEADERS[kind]) == []
-    for header in needed:
-        assert reports.missing(kind, [h for h in HEADERS[kind] if h != header]) == [header]
-    upload = inspected(owner_browser, table([h for h in HEADERS[kind] if h not in ("sku", "currency")]))
+    for header, field in KEPT[kind].items():
+        without = [h for h in HEADERS[kind] if reports.normal(h) != header]
+        assert reports.missing(kind, without) == ([] if field in optional else [header])
+    upload = inspected(owner_browser, table([h for h in HEADERS[kind] if reports.field_of(kind, h) != "currency"]))
     assert identify(owner_browser, upload, account).json()["upload"]["state"] == "identified"
     body = ended(map_columns(owner_browser, upload), "missing_columns", raw_folder)
-    assert "no column for currency, sku" in body["files"][0]["problem"]["detail"].replace(
-        "sku, currency", "currency, sku"
-    )
+    assert "no column for currency" in body["files"][0]["problem"]["detail"]
     assert mappings(owner, account) == []
 
 
@@ -320,6 +488,8 @@ def test_a_dropped_column_may_appear_twice(owner_browser, account):
 
 def test_the_account_must_fit(owner_browser, account, browser, new_organization, owner):
     noon = add_account(owner_browser, "noon", "Main shop")
+    noon_file = inspected(owner_browser, table(NOON_STATEMENT))
+    refused(identify(owner_browser, noon_file, account), 409, "the chosen account is for Amazon.ae")
     upload = inspected(owner_browser, table(SETTLEMENT))
     refused(identify(owner_browser, upload, noon), 409, "the chosen account is for Noon")
     refused(identify(owner_browser, upload, str(uuid.uuid4())), 404, "account was not found")

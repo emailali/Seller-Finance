@@ -162,7 +162,9 @@ marketplace statement reference and period.
 ## Column mappings
 
 `app.mapping_is_allowed` lists the only fields that a column may be mapped to. Migration 11 added `amount`, `amount_type` and
-`order_status`, which the Amazon.ae reports need.
+`order_status`, which the Amazon.ae reports need. Migration 12 added the fields for Noon. A Noon row holds several amounts, so each
+kind has a field: `sale_amount`, `refund_amount`, `net_amount`, `reserve_amount`, `price_adjustment`, `order_subsidy`,
+`non_order_subsidy`, `shipping_credit`, `other_amount`, `other_order_fee`, `non_order_fee` and six that start with `fee_`.
 
 ## Quarantine
 

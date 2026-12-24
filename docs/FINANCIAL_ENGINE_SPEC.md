@@ -42,7 +42,14 @@ The product owner's rule (2026-12-24): Amazon publishes no fixed list of `amount
 know goes to quarantine with its name. It is shown as unmapped. It is never dropped, and never added to a figure.
 
 - The meaning of an Amazon line comes from three columns together: `transaction-type`, `amount-type` and `amount-description`.
-- Whether `item-price` in the orders report includes VAT is not confirmed yet. Check it on a real export before Validate uses it.
+- A Noon row holds several amounts. Validate must check that they add up to the row's own total, so that an amount in a column that
+  was dropped is noticed.
+- Noon's statement detail report states its fees without VAT and gives the VAT as separate lines. Real transactions exports can say
+  "including VAT" in the header instead. The stored mapping keeps the header that was found, so Validate can tell. It never guesses.
+- In the Noon transactions export, payouts and balance transfers are rows like any other. They are not sales or fees.
+- Noon does not document whether deductions are negative. Check it on a real export.
+- Whether `item-price` in the orders report includes VAT is not confirmed yet. The product owner checks it on a real export. Until
+  then Validate must not assume it.
 
 ## VAT fields
 

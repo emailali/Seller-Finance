@@ -31,10 +31,11 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones. Works on staging
 - [x] Day 13: Identify and Map for the Amazon.ae settlement (V2) and all orders reports. Only listed columns are kept.
   Works on staging, where migration 11 is applied
+- [x] Day 14: Identify and Map for Noon: the demo statement and payout summary, and the two exports that Noon documents
 
 ## Open decisions
 
-None block Day 14. These were chosen on Days 11 to 13 and can still change:
+None block Day 15. These were chosen on Days 11 to 14 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
@@ -90,6 +91,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
   visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
 - [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
+  Also check whether Amazon's `item-price` includes VAT, and the signs and dates of the Noon amounts.
   The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
@@ -101,7 +103,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 11: upload contract (C12), streaming upload, limits
 - [x] Day 12: Inspect in a sandboxed process, hostile-file tests
 - [x] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
-- [ ] Day 14: Identify and Map for Noon
+- [x] Day 14: Identify and Map for Noon
 - [ ] Day 15: Validate and quarantine
 - [ ] Day 16: Preview, Confirm, Process
 - [ ] Day 17: raw-file deletion, sweeper, failure tests. The sweeper needs a safe way to find overdue files in
@@ -126,9 +128,8 @@ All approved by the product owner on 2026-12-23.
 - [ ] Day 29: Gate S in staging
 - [ ] Day 30: fixes, sign-off, production decision
 
-Days 13 and 14 use the headers of a demo workbook that the product owner sent on 2026-12-24. For Day 14, real Noon exports can
-differ from it: `Reference Nr`, `Net Proceeds`, `Referral Fee including VAT`, `Fullfilment & Logistics Fees including VAT` (spelled like
-that), `Shipping Credits/Subsidies`, `Non-Order Fees`, `Others including VAT` and `Total`. Payouts can appear in catch-all rows.
+Days 13 and 14 use the headers of a demo workbook that the product owner sent on 2026-12-24, and Noon's own help pages. None of them
+has been compared with a real export yet.
 
 ## Open from the frontend audit
 

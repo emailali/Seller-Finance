@@ -85,8 +85,14 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   `header_row` is a guess until Identify knows the report.
 - **One report type for each upload.** If the files hold more than one known report, Identify answers 409 until `report_type` says which.
   A sheet that is not used is listed with `is_used: false`, so the screen can say that nothing of it is imported.
-- **Known reports** are in `backend/app/reports.py`: the Amazon.ae settlement report (V2) and the Amazon.ae all orders report. Their
-  headers come from a demo workbook.
+- **Known reports** are in `backend/app/reports.py`:
+
+  | Report | Headers from |
+  | --- | --- |
+  | Amazon.ae settlement (V2), Amazon.ae all orders | The demo workbook |
+  | Noon statement report, Noon payout summary | The demo workbook |
+  | Noon statement detail report | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report) |
+  | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
 - **An unknown report, a file that was processed before, or a missing column** ends the upload and deletes its raw files. A wrong

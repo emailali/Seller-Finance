@@ -1,0 +1,24 @@
+-- The fields that Noon's reports need. A Noon row holds several amounts at once, so each kind of amount has a field of its own.
+-- None of them can hold buyer data. The bank account, IBAN and bank reference of a payout have no field on purpose.
+create or replace function app.mapping_is_allowed(mapping jsonb) returns boolean
+  language sql immutable
+  set search_path = pg_catalog
+as $$
+  select jsonb_typeof(mapping) = 'object'
+    and mapping <> '{}'::jsonb
+    and not exists (
+      select from jsonb_each(case when jsonb_typeof(mapping) = 'object' then mapping else '{}'::jsonb end) as pair
+      where jsonb_typeof(pair.value) <> 'string'
+        or pair.value #>> '{}' not in (
+          'statement_ref', 'payout_ref', 'order_ref', 'marketplace_sku', 'quantity', 'line_type', 'fee_name',
+          'posted_at', 'posted_on', 'period_start', 'period_end', 'currency',
+          'amount_ex_vat', 'vat_amount', 'amount_inc_vat', 'vat_rate',
+          'opening_balance', 'closing_balance', 'stated_total', 'payout_amount', 'paid_on',
+          'amount', 'amount_type', 'order_status',
+          'statement_date', 'ordered_on', 'delivered_on', 'returned_on', 'item_ref', 'transaction_ref',
+          'sale_amount', 'refund_amount', 'fee_referral', 'fee_fulfilment', 'fee_shipping', 'fee_payment',
+          'fee_adjustment', 'fee_vat', 'shipping_credit', 'other_order_fee', 'order_subsidy', 'non_order_fee',
+          'non_order_subsidy', 'price_adjustment', 'other_amount', 'reserve_amount', 'net_amount', 'payout_status'
+        )
+    )
+$$;

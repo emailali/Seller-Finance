@@ -28,6 +28,11 @@ SETTLEMENT = (
     "settlement-id settlement-start-date settlement-end-date deposit-date total-amount currency transaction-type "
     "order-id amount-type amount-description amount posted-date sku quantity-purchased buyer-name"
 ).split()
+PAYOUTS = (
+    "Payout ID|Period Start|Period End|Payout Date|Bank Account (IBAN)|Currency|Total Sales (AED)|Total Returns (AED)|"
+    "Total Commissions (AED)|Total Fulfillment/Shipping (AED)|Total VAT on Fees (AED)|Reserve / Hold (AED)|"
+    "Net Payout Amount (AED)|Bank Reference|Payout Status"
+).split("|")
 UPLOADS = "/v1/uploads"
 ENTRY = {
     "amount": "105.00",
@@ -129,6 +134,7 @@ def run() -> None:
         uploads(a, b)
         hostile_file(a)
         report(a, b)
+        noon_payouts(a)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -266,13 +272,13 @@ def hostile_file(a: Person) -> None:
         a.call("POST", f"{path}/cancel")
 
 
-def account(person: Person) -> str:
+def account(person: Person, marketplace: str = "amazon_ae") -> str:
     """The one of an earlier check, because an account cannot be deleted."""
-    name = "Staging check"
     _, accounts = person.call("GET", ACCOUNTS)
-    found = [item["id"] for item in accounts if item["display_name"] == name]
+    name = "Staging check"
+    found = [item["id"] for item in accounts if (item["marketplace"], item["display_name"]) == (marketplace, name)]
     if not found:
-        _, created = person.call("POST", ACCOUNTS, {"marketplace": "amazon_ae", "display_name": name})
+        _, created = person.call("POST", ACCOUNTS, {"marketplace": marketplace, "display_name": name})
         found = [created["id"]]
     return found[0]
 
@@ -303,6 +309,30 @@ def report(a: Person, b: Person) -> None:
             columns = mapped["files"][0]["sheets"][0]["columns"]
             dropped = [column["header"] for column in columns if column["field"] is None]
             check("and the unknown column is dropped", dropped == ["buyer-name"], dropped)
+    finally:
+        a.call("POST", f"{path}/cancel")
+
+
+def noon_payouts(a: Person) -> None:
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("a fourth upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    try:
+        a.call("POST", f"{path}/files?file_type=csv", (",".join(PAYOUTS) + "\nINVENTED-1,2026-01-01\n").encode())
+        a.call("POST", f"{path}/inspect")
+        status, _ = a.call("POST", f"{path}/identify", {"marketplace_account_id": account(a)})
+        check("a Noon report does not fit an Amazon.ae account", status == 409, status)
+        status, found = a.call("POST", f"{path}/identify", {"marketplace_account_id": account(a, "noon")})
+        check("a Noon payout summary is recognised", found.get("report_type") == "noon_payout_summary", found)
+        status, mapped = a.call("POST", f"{path}/map")
+        done = status == 200 and mapped["upload"]["state"] == "mapped"
+        check("its columns are mapped too", done, (status, mapped))
+        if done:
+            columns = mapped["files"][0]["sheets"][0]["columns"]
+            dropped = [column["header"] for column in columns if column["field"] is None]
+            check("the bank account is dropped", dropped == ["Bank Account (IBAN)", "Bank Reference"], dropped)
     finally:
         a.call("POST", f"{path}/cancel")
 

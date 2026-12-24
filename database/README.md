@@ -25,6 +25,7 @@ isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
 | `20261223000900_sessions` | `sessions` and its policies |
 | `20261223001000_member_management` | Creating organizations, managing members, and the three roles in the database |
 | `20261224001100_mapping_fields_for_amazon` | Three more fields that a marketplace column may be mapped to |
+| `20261224001200_mapping_fields_for_noon` | The fields that Noon's reports need |
 
 ## Apply
 
