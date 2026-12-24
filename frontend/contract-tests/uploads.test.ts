@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { beforeAll, test } from "vitest";
 import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
-import { FILE_PROBLEMS, UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
+import { FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES, type Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
 
 const UPLOAD = ["created_at", "failure_code", "files", "id", "state"];
@@ -82,6 +82,43 @@ test("inspect opens the files, and one bad file ends the upload", async () => {
   await owner.run((api) => api.cancelUpload(good.id));
 });
 
+const SETTLEMENT = [
+  "settlement-id", "settlement-start-date", "settlement-end-date", "deposit-date", "total-amount", "currency",
+  "transaction-type", "order-id", "amount-type", "amount-description", "amount", "posted-date", "sku",
+  "quantity-purchased", "buyer-name",
+].join("\t");
+
+test("a report is identified and mapped, and unknown columns are dropped", async () => {
+  const account = await owner.run((api) => api.addMarketplaceAccount("amazon_ae", "Main shop"));
+  assert.equal(owner.last.status, 201);
+  assert.deepEqual(await owner.run((api) => api.listMarketplaceAccounts()), [account]);
+  await owner.refused(409, /already an account/, (api) => api.addMarketplaceAccount("amazon_ae", "Main shop"));
+
+  const { id } = await owner.run((api) => api.startUpload());
+  const file = await owner.run((api) => api.addUploadFile(id, csv(`${SETTLEMENT}\nS-1\t1`), "csv"));
+  await owner.refused(409, /not ready/, (api) => api.identifyUpload(id, account.id));
+  await owner.run((api) => api.inspectUpload(id));
+  await owner.refused(404, /account was not found/, (api) => api.identifyUpload(id, UNKNOWN));
+  await owner.refused(409, /is not in these files/, (api) => api.identifyUpload(id, account.id, "amazon_ae_all_orders"));
+  const found = await owner.run((api) => api.identifyUpload(id, account.id));
+  assert.equal(checkWire(found.upload).state, "identified");
+  assert.deepEqual([found.report_type, found.files[0].file_id], ["amazon_ae_settlement_v2", file.id]);
+  const { columns, is_used } = found.files[0].sheets[0];
+  assert.deepEqual([is_used, columns.length], [true, 15]);
+  assert.deepEqual(columns.filter((column) => !column.field), [{ header: "buyer-name", field: null }]);
+  const mapped = await owner.run((api) => api.mapUpload(id));
+  assert.equal(mapped.upload.state, "mapped");
+  assert.deepEqual(mapped.files, found.files);
+  await owner.run((api) => api.cancelUpload(id));
+
+  const other = await owner.run((api) => api.startUpload());
+  await owner.run((api) => api.addUploadFile(other.id, csv(), "csv"));
+  await owner.run((api) => api.inspectUpload(other.id));
+  const refusal = await owner.run((api) => api.identifyUpload(other.id, account.id));
+  assert.deepEqual([refusal.upload.state, refusal.report_type], ["failed", null]);
+  assert.equal(refusal.files[0].problem?.code, "unknown_report");
+});
+
 test("files that are refused", async () => {
   const { id } = await owner.run((api) => api.startUpload());
   await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, csv(), "xlsx"));
@@ -148,6 +185,10 @@ test("both sides know the same states and file types", async () => {
   assert.deepEqual(schemas.Upload.properties.state.enum, [...UPLOAD_STATES]);
   assert.deepEqual(schemas.UploadFile.properties.file_type.enum, [...UPLOAD_FILE_TYPES]);
   assert.deepEqual(schemas.FileProblem.properties.code.enum, [...FILE_PROBLEMS]);
+  const problems = schemas.ReportFileProblem.properties.code.anyOf.flatMap((part: { enum: string[] }) => part.enum);
+  assert.deepEqual(problems, [...REPORT_PROBLEMS]);
+  assert.deepEqual(schemas.ReportSheet.properties.report_type.anyOf[0].enum, [...REPORT_TYPES]);
+  assert.deepEqual(schemas.MarketplaceAccount.properties.marketplace.enum, [...SELLER_MARKETPLACES]);
 });
 
 test("a browser may send a file, and only from the app", async () => {

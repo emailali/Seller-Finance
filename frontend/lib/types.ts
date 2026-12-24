@@ -184,3 +184,42 @@ export interface Inspection {
   upload: Upload;
   files: InspectedFile[];
 }
+
+export const SELLER_MARKETPLACES = ["amazon_ae", "noon"] as const;
+
+export interface MarketplaceAccount {
+  id: string;
+  marketplace: (typeof SELLER_MARKETPLACES)[number];
+  display_name: string;
+}
+
+export const REPORT_TYPES = ["amazon_ae_settlement_v2", "amazon_ae_all_orders"] as const;
+export type ReportType = (typeof REPORT_TYPES)[number];
+
+export const REPORT_PROBLEMS = [
+  ...FILE_PROBLEMS, "unknown_report", "already_processed", "missing_columns", "repeated_columns",
+] as const;
+
+export interface ReportSheet {
+  name: string | null;
+  is_hidden: boolean;
+  report_type: ReportType | null;
+  /** False for a sheet that is not the chosen report. Say so, because nothing of it is imported. */
+  is_used: boolean;
+  header_row: number | null;
+  /** A column without a field is dropped. Empty for a sheet that is not used. */
+  columns: { header: string; field: string | null }[];
+}
+
+/** The answer of both Identify and Map. Shown once and not kept. */
+export interface Identification {
+  upload: Upload;
+  marketplace_account_id: string;
+  /** Null if a file could not be identified. */
+  report_type: ReportType | null;
+  files: {
+    file_id: string;
+    problem: { code: (typeof REPORT_PROBLEMS)[number]; detail: string } | null;
+    sheets: ReportSheet[];
+  }[];
+}

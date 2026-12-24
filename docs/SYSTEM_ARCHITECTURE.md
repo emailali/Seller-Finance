@@ -38,7 +38,7 @@ Upload -> Inspect -> Identify -> Map -> Validate -> Preview -> Confirm -> Proces
 | --- | --- | --- | --- |
 | 1. Upload | Streams the file to temporary storage under size limits and takes its SHA-256 | Too large, or the wrong type | No |
 | 2. Inspect | Opens it under resource limits. Reads sheets, encoding, headers and row count | ZIP bomb, macro, encryption, or unreadable | No |
-| 3. Identify | Finds marketplace, report type and statement period from the headers | Unknown report, or the hash was already processed | No |
+| 3. Identify | Finds marketplace and report type from the headers. The statement period is in the rows, so Validate reads it | Unknown report, or the hash was already processed | No |
 | 4. Map | Maps columns to an allowlist. Anything not on it, buyer PII included, is dropped here | A required column is missing | No |
 | 5. Validate | Parses dates and Decimals, classifies each line, runs the balance tests | Totals cannot be parsed. Unknown lines go to quarantine | No |
 | 6. Preview | Shows period, totals, quarantined lines, dropped columns and duplicates | | No |
@@ -58,13 +58,17 @@ Rules:
 1. `POST /v1/uploads` starts an upload and returns it. It is a batch in the state `uploaded`.
 2. `POST /v1/uploads/{id}/files?file_type=csv|xlsx`, once per file. The body is the file itself, sent as `application/octet-stream`.
 3. `POST /v1/uploads/{id}/inspect` opens every file. The upload becomes `inspected`, or `failed` with a `failure_code`.
-4. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+4. `POST /v1/uploads/{id}/identify` with `{ marketplace_account_id, report_type? }` finds the report. The upload becomes `identified`.
+5. `POST /v1/uploads/{id}/map` accepts the columns that Identify showed. The upload becomes `mapped`.
+6. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
 Upload      id, state, failure_code | null, created_at, files[]
 UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null
 Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
+Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[] }
+            its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null }
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
 
@@ -79,6 +83,14 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **One bad file ends the upload** and deletes all its raw files. The answer says which file it was and why.
 - **What Inspect finds is shown and not stored.** In a file without a header row, the first line is data and can hold a buyer's name.
   `header_row` is a guess until Identify knows the report.
+- **One report type for each upload.** If the files hold more than one known report, Identify answers 409 until `report_type` says which.
+  A sheet that is not used is listed with `is_used: false`, so the screen can say that nothing of it is imported.
+- **Known reports** are in `backend/app/reports.py`: the Amazon.ae settlement report (V2) and the Amazon.ae all orders report. Their
+  headers come from a demo workbook.
+- **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
+  keeps the app's own names, and one version for each layout of a report.
+- **An unknown report, a file that was processed before, or a missing column** ends the upload and deletes its raw files. A wrong
+  marketplace account does not.
 - **Sizes and counts** are JSON numbers. They are never money.
 
 ## Rebuild and Enrich are separate operations

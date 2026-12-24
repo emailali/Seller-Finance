@@ -50,7 +50,8 @@ not to keep copies.
 
 ## Buyer PII (approved: never retained)
 
-- Mapping is an **allowlist**. A new column in a marketplace file is dropped by default.
+- Mapping is an **allowlist**. A new column in a marketplace file is dropped by default. For Amazon.ae orders that includes the city,
+  state, postal code and country of the buyer, and the product name.
 - Never stored: buyer name, email, phone, address, gift message, payment details.
 - Preview shows the names of dropped columns, never their values.
 - Quarantined lines follow the same allowlist.

@@ -1,7 +1,8 @@
 import { toFils } from "./money.ts";
 import {
-  EXPENSE_CATEGORIES, FILE_PROBLEMS, UPLOAD_FILE_TYPES, UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
-  type ExpenseList, type Inspection, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
+  EXPENSE_CATEGORIES, FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES,
+  UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
+  type ExpenseList, type Identification, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
 } from "./types.ts";
 
 /**
@@ -191,4 +192,47 @@ export function checkInspection(value: unknown): Inspection {
     }
   }
   return value as Inspection;
+}
+
+export function checkMarketplaceAccount(value: unknown): MarketplaceAccount {
+  const account = object(value, "account");
+  text(account.id, "account.id");
+  oneOf(account.marketplace, SELLER_MARKETPLACES, "account.marketplace");
+  text(account.display_name, "account.display_name");
+  return value as MarketplaceAccount;
+}
+
+export const checkMarketplaceAccounts = (value: unknown): MarketplaceAccount[] =>
+  list(value, "accounts").map(checkMarketplaceAccount);
+
+export function checkIdentification(value: unknown): Identification {
+  const body = object(value, "identification");
+  checkUpload(body.upload);
+  text(body.marketplace_account_id, "marketplace_account_id");
+  if (body.report_type !== null) oneOf(body.report_type, REPORT_TYPES, "report_type");
+  for (const item of list(body.files, "files")) {
+    const file = object(item, "files");
+    text(file.file_id, "files.file_id");
+    // A missing value must not read as "no problem".
+    if (file.problem !== null) {
+      const problem = object(file.problem, "files.problem");
+      oneOf(problem.code, REPORT_PROBLEMS, "files.problem.code");
+      text(problem.detail, "files.problem.detail");
+    }
+    for (const part of list(file.sheets, "files.sheets")) {
+      const sheet = object(part, "sheets");
+      if (sheet.name !== null) text(sheet.name, "sheets.name");
+      flag(sheet.is_hidden, "sheets.is_hidden");
+      flag(sheet.is_used, "sheets.is_used");
+      if (sheet.report_type !== null) oneOf(sheet.report_type, REPORT_TYPES, "sheets.report_type");
+      if (sheet.header_row !== null) count(sheet.header_row, "sheets.header_row");
+      for (const entry of list(sheet.columns, "sheets.columns")) {
+        const column = object(entry, "columns");
+        text(column.header, "columns.header");
+        // A missing value must not read as "dropped".
+        if (column.field !== null) text(column.field, "columns.field");
+      }
+    }
+  }
+  return value as Identification;
 }

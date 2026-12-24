@@ -28,15 +28,19 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
   administrator command (D14). Works on staging
 - [x] Day 11: the upload contract (C12), streaming upload with limits, private storage, and cancelling with a confirmed deletion.
   Works on staging
-- [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones
+- [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones. Works on staging
+- [x] Day 13: Identify and Map for the Amazon.ae settlement (V2) and all orders reports. Only listed columns are kept
 
 ## Open decisions
 
-None block Day 13. These were chosen on Days 11 and 12 and can still change:
+None block Day 14. These were chosen on Days 11 to 13 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
 - One bad file ends the whole upload, as the pipeline table says. The other files then have to be sent again
+- One upload holds one type of report. A workbook with several needs one upload for each
+- The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
+  payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
 - A CSV file in an older encoding is refused with the advice to save it as CSV UTF-8
 
 ## Decisions made
@@ -84,6 +88,8 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 10, GitHub: private repository, first CI run passed on 2026-12-23, and a manual workflow for the staging migrations
 - [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
   visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
+- [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
+  The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
   shares nothing with staging
@@ -93,7 +99,7 @@ All approved by the product owner on 2026-12-23.
 **Ingestion**
 - [x] Day 11: upload contract (C12), streaming upload, limits
 - [x] Day 12: Inspect in a sandboxed process, hostile-file tests
-- [ ] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
+- [x] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
 - [ ] Day 14: Identify and Map for Noon
 - [ ] Day 15: Validate and quarantine
 - [ ] Day 16: Preview, Confirm, Process
@@ -119,8 +125,9 @@ All approved by the product owner on 2026-12-23.
 - [ ] Day 29: Gate S in staging
 - [ ] Day 30: fixes, sign-off, production decision
 
-Days 13 and 14 need the header rows of real exports. On 2026-12-24 the product owner sent the headers of a demo workbook, in which
-some Amazon settlement columns are missing. They are enough to start, not to finish.
+Days 13 and 14 use the headers of a demo workbook that the product owner sent on 2026-12-24. For Day 14, real Noon exports can
+differ from it: `Reference Nr`, `Net Proceeds`, `Referral Fee including VAT`, `Fullfilment & Logistics Fees including VAT` (spelled like
+that), `Shipping Credits/Subsidies`, `Non-Order Fees`, `Others including VAT` and `Total`. Payouts can appear in catch-all rows.
 
 ## Open from the frontend audit
 

@@ -1,11 +1,12 @@
 import {
-  checkExpense, checkExpenseList, checkFlags, checkInspection, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
+  checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
+  checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Inspection, Marketplace, Me, OverviewResponse, Upload, UploadFile,
-  UploadFileType, UploadList,
+  AdvisorFlag, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
+  ReportType, UploadFileType, UploadList,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -60,6 +61,12 @@ export interface UploadsApi {
   addUploadFile(id: string, file: Blob, type: UploadFileType, signal?: AbortSignal): Promise<UploadFile>;
   /** Opens every file, which can take a minute. One bad file ends the upload, so look at `upload.state`. */
   inspectUpload(id: string): Promise<Inspection>;
+  listMarketplaceAccounts(): Promise<MarketplaceAccount[]>;
+  addMarketplaceAccount(marketplace: MarketplaceAccount["marketplace"], name: string): Promise<MarketplaceAccount>;
+  /** Finds the report. Give `report` only if the files hold more than one. An unknown report ends the upload. */
+  identifyUpload(id: string, accountId: string, report?: ReportType): Promise<Identification>;
+  /** Accepts the columns that Identify showed. */
+  mapUpload(id: string): Promise<Identification>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -154,6 +161,16 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     addUploadFile: (id, file, type, signal) =>
       request(`${upload(id)}/files?file_type=${type}`, checkUploadFile, { method: "POST", file, signal }),
     inspectUpload: (id) => request(`${upload(id)}/inspect`, checkInspection, { method: "POST" }),
+    listMarketplaceAccounts: () => request("/v1/marketplace-accounts", checkMarketplaceAccounts),
+    addMarketplaceAccount: (marketplace, name) =>
+      request("/v1/marketplace-accounts", checkMarketplaceAccount, {
+        method: "POST", body: { marketplace, display_name: name },
+      }),
+    identifyUpload: (id, accountId, report) =>
+      request(`${upload(id)}/identify`, checkIdentification, {
+        method: "POST", body: { marketplace_account_id: accountId, report_type: report ?? null },
+      }),
+    mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),

@@ -36,6 +36,14 @@ Definitions follow the sample engine in `frontend/lib/mock-api.ts`. Refunds redu
 The bridge from contribution to payout is an explanation. It is always labelled "Explanation only — not proof of
 profit". The frontend's `profit_to_payout_bridge` field keeps its name.
 
+## Labels from the marketplaces
+
+The product owner's rule (2026-12-24): Amazon publishes no fixed list of `amount-description` values, so a label that the app does not
+know goes to quarantine with its name. It is shown as unmapped. It is never dropped, and never added to a figure.
+
+- The meaning of an Amazon line comes from three columns together: `transaction-type`, `amount-type` and `amount-description`.
+- Whether `item-price` in the orders report includes VAT is not confirmed yet. Check it on a real export before Validate uses it.
+
 ## VAT fields
 
 Each sale, refund and fee line stores three amounts and says where the VAT came from:

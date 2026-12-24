@@ -159,6 +159,11 @@ old row and adding a new one.
 at Identify. Overlapping statements with different hashes are caught by the statement's natural key: account,
 marketplace statement reference and period.
 
+## Column mappings
+
+`app.mapping_is_allowed` lists the only fields that a column may be mapped to. Migration 11 added `amount`, `amount_type` and
+`order_status`, which the Amazon.ae reports need.
+
 ## Quarantine
 
 `quarantined_lines` keeps the reason, the row number, the amount if it could be read, and allowlisted fields. It never

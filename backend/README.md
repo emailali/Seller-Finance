@@ -18,6 +18,8 @@ Uploaded files are opened and described, but no figures are read from them yet, 
 | `app/admin.py` | The command that creates an organization |
 | `app/auth.py`, `app/organizations.py`, `app/expenses.py`, `app/uploads.py` | Endpoints |
 | `app/inspection.py`, `app/inspect_worker.py` | Open an uploaded file in a locked-down process |
+| `app/identification.py`, `app/reports.py` | Recognise a report by its headers, and the list of columns that are kept |
+| `app/marketplace_accounts.py` | The seller accounts that uploads belong to |
 | `app/raw_files.py` | Where uploaded files wait: a private Supabase bucket, or a local folder |
 | `app/requests.py` | What every request body has in common |
 | `app/audit.py` | Writes to `audit_events` |
@@ -86,6 +88,9 @@ the question. If the owner has no other organization, it opens at their next sig
 | `POST /v1/uploads` | Owner, accountant | Starts an upload |
 | `POST /v1/uploads/{id}/files?file_type=csv` | Owner, accountant | Adds one file, `csv` or `xlsx`. The body is the file itself |
 | `POST /v1/uploads/{id}/inspect` | Owner, accountant | Opens every file and describes its tables. One bad file ends the upload |
+| `POST /v1/uploads/{id}/identify` | Owner, accountant | Finds the report. Body: `{"marketplace_account_id", "report_type"}`, the second only if the files hold several |
+| `POST /v1/uploads/{id}/map` | Owner, accountant | Accepts the columns that Identify showed. All others are dropped |
+| `GET`, `POST /v1/marketplace-accounts` | Any member, owner or accountant | The marketplace accounts of the organization |
 | `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 
 Every change needs three things: an allowed `Origin`, JSON if there is a body (or a file, at the one address that takes files),
@@ -125,6 +130,7 @@ The full contract is in `docs/SYSTEM_ARCHITECTURE.md`.
 - **Opening a file** happens in `inspect_worker.py`, a process with no environment, network, files or other programs, 256 MB of
   memory and 60 seconds. That needs seccomp, a Linux feature. If the server does not have it, the API answers 503 and opens nothing.
   On a Mac or Windows computer in development, the process runs without these limits.
+- **A new report** goes in `reports.py`. Any column that is not listed there is dropped, so never list one that can hold buyer data.
 - **One at a time:** an inspection can take a processor for a minute, so the API runs one at once.
 
 | Status | Meaning |

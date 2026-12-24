@@ -17,7 +17,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Any, BinaryIO, Literal
+from typing import Annotated, Any, BinaryIO, Literal, get_args
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -66,7 +66,7 @@ State = Literal[
     "cancelled",
     "expired",
 ]
-_FINAL = ["processed", "failed", "cancelled", "expired"]
+FINAL_STATES = ["processed", "failed", "cancelled", "expired"]
 
 UtcTime = Annotated[datetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
@@ -158,7 +158,7 @@ def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: U
         """select id, state, failure_code, created_at from app.upload_batches
            where organization_id = %s and (%s::uuid is null or id = %s)
            order by state = any(%s), created_at desc, id limit %s""",
-        [organization_id, upload_id, upload_id, _FINAL, SHOWN],
+        [organization_id, upload_id, upload_id, FINAL_STATES, SHOWN],
     ).fetchall()
     files: dict[UUID, list[UploadFile]] = {batch["id"]: [] for batch in batches}
     for row in cursor.execute(
@@ -170,18 +170,18 @@ def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: U
     return [Upload(**batch, files=files[batch["id"]]) for batch in batches]
 
 
-def _one(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID) -> Upload:
+def read_upload(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID) -> Upload:
     found = _uploads(cursor, organization_id, upload_id)
     if not found:
-        raise _not_found()
+        raise not_found()
     return found[0]
 
 
-def _not_found() -> AppError:
+def not_found() -> AppError:
     return AppError("This upload was not found.", 404)
 
 
-def _lock_upload(connection: Connection, organization_id: UUID, upload_id: UUID) -> str:
+def lock_upload(connection: Connection, organization_id: UUID, upload_id: UUID) -> str:
     """Returns the state, which stays as it is until the transaction ends."""
     connection.execute("set local lock_timeout = '10s'")
     try:
@@ -192,7 +192,7 @@ def _lock_upload(connection: Connection, organization_id: UUID, upload_id: UUID)
     except LockNotAvailable:
         raise AppError("A file is still being saved to this upload. Try again in a moment.", 409) from None
     if row is None:
-        raise _not_found()
+        raise not_found()
     return str(row[0])
 
 
@@ -216,7 +216,7 @@ def list_uploads(member: CurrentMember) -> UploadList:
 @router.get("/{upload_id}")
 def get_upload(upload_id: UUID, member: CurrentMember) -> Upload:
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        return _one(cursor, member.organization_id, upload_id)
+        return read_upload(cursor, member.organization_id, upload_id)
 
 
 @router.post("", status_code=201)
@@ -225,7 +225,7 @@ def start_upload(member: CurrentMember) -> Upload:
         _lock_limits(connection, member.organization_id)
         waiting = cursor.execute(
             "select count(*) from app.upload_batches where organization_id = %s and state <> all(%s)",
-            [member.organization_id, _FINAL],
+            [member.organization_id, FINAL_STATES],
         ).fetchone()
         if waiting and waiting["count"] >= MAX_OPEN_UPLOADS:
             raise AppError(f"You already have {MAX_OPEN_UPLOADS} open uploads. Cancel one first.", 409)
@@ -287,7 +287,7 @@ async def _take_file(
 def cancel_upload(upload_id: UUID, member: CurrentMember, store: RawFiles) -> Upload:
     """Ends the upload and deletes its raw files. Calling it again retries a deletion that was not confirmed."""
     with member.transaction() as connection:
-        state = _lock_upload(connection, member.organization_id, upload_id)
+        state = lock_upload(connection, member.organization_id, upload_id)
         if state in ("confirmed", "processing", "processed", "failed", "expired"):
             raise AppError("This upload can no longer be cancelled.", 409)
         if state != "cancelled":
@@ -312,37 +312,16 @@ def inspect_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
 
     Calling it again is safe, and gives the same answer while the upload is still at this step.
     """
-    files = _files_to_inspect(member, upload_id)
-    places: threading.Semaphore = request.app.state.inspection_places
-    if not places.acquire(timeout=INSPECTION_WAIT_SECONDS):
-        raise AppError("Other files are being checked. Please try again in a moment.", 503, {"Retry-After": "10"})
-    try:
-        findings = _inspect_all(files, store, allow_no_limits=request.app.state.settings.is_development)
-    finally:
-        places.release()
-
+    steps: tuple[State, ...] = ("uploaded", "inspected")
+    files = files_to_open(member, upload_id, steps)
+    findings = open_files(files, store, request)
     problem = next((found.problem for found in findings.values() if found.problem), None)
-    with member.transaction() as connection:
-        state = _lock_upload(connection, member.organization_id, upload_id)
-        _require_inspectable(state)
-        if _waiting_files(connection, member.organization_id, upload_id) != files:
-            raise AppError("The files changed while they were being checked. Try again.", 409)
-        if problem or state == "uploaded":
-            connection.execute(
-                """update app.upload_batches set state = %s, failure_code = %s
-                   where organization_id = %s and id = %s""",
-                ["failed" if problem else "inspected", problem, member.organization_id, upload_id],
-            )
-            record(
-                connection,
-                member.organization_id,
-                member.user_id,
-                "upload.refused" if problem else "upload.inspected",
-                entity=("upload_batch", upload_id),
-                details={"problem": problem} if problem else None,
-            )
     if problem:
-        delete_raw_files(member, upload_id, store)
+        refuse_upload(member, upload_id, files, steps, problem, store)
+    else:
+        with member.transaction() as connection:
+            if lock_step(connection, member.organization_id, upload_id, files, steps) == "uploaded":
+                move_on(connection, member, upload_id, "inspected")
     return Inspection(
         upload=get_upload(upload_id, member),
         files=[
@@ -362,14 +341,18 @@ def inspect_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
 WaitingFile = tuple[UUID, str, str, str]
 
 
-def _require_inspectable(state: str) -> None:
-    if state in _FINAL:
+def _require_step(state: str, steps: tuple[State, ...]) -> None:
+    """`steps` are the state that a step starts from and the one it leads to, so that a step can be repeated."""
+    if state in FINAL_STATES:
         raise AppError("This upload has ended. Start a new one.", 409)
-    if state not in ("uploaded", "inspected"):
-        raise AppError("The files of this upload were already checked.", 409)
+    if state not in steps:
+        order = get_args(State)
+        if order.index(state) < order.index(steps[0]):
+            raise AppError("This upload is not ready for this step yet.", 409)
+        raise AppError("This upload is already past this step.", 409)
 
 
-def _waiting_files(connection: Connection, organization_id: UUID, upload_id: UUID) -> list[WaitingFile]:
+def waiting_files(connection: Connection, organization_id: UUID, upload_id: UUID) -> list[WaitingFile]:
     return connection.execute(
         """select id, file_type, sha256, storage_key from app.upload_files
            where organization_id = %s and upload_batch_id = %s and raw_deleted_at is null and raw_expires_at > now()
@@ -378,22 +361,77 @@ def _waiting_files(connection: Connection, organization_id: UUID, upload_id: UUI
     ).fetchall()
 
 
-def _files_to_inspect(member: Member, upload_id: UUID) -> list[WaitingFile]:
+def files_to_open(member: Member, upload_id: UUID, steps: tuple[State, ...]) -> list[WaitingFile]:
     with member.transaction() as connection:
         row = connection.execute(
             "select state from app.upload_batches where organization_id = %s and id = %s",
             [member.organization_id, upload_id],
         ).fetchone()
         if row is None:
-            raise _not_found()
-        _require_inspectable(row[0])
-        files = _waiting_files(connection, member.organization_id, upload_id)
+            raise not_found()
+        _require_step(row[0], steps)
+        files = waiting_files(connection, member.organization_id, upload_id)
     if not files:
         raise AppError("This upload has no files to check. Add one first.", 409)
     return files
 
 
-def _inspect_all(files: list[WaitingFile], store: RawFileStore, *, allow_no_limits: bool) -> dict[UUID, Findings]:
+def open_files(files: list[WaitingFile], store: RawFileStore, request: Request) -> dict[UUID, Findings]:
+    places: threading.Semaphore = request.app.state.inspection_places
+    if not places.acquire(timeout=INSPECTION_WAIT_SECONDS):
+        raise AppError("Other files are being checked. Please try again in a moment.", 503, {"Retry-After": "10"})
+    try:
+        return _open_all(files, store, allow_no_limits=request.app.state.settings.is_development)
+    finally:
+        places.release()
+
+
+def lock_step(
+    connection: Connection, organization_id: UUID, upload_id: UUID, files: list[WaitingFile], steps: tuple[State, ...]
+) -> str:
+    """Call this before saving what `files` showed. They were opened without a lock, so things may have changed."""
+    state = lock_upload(connection, organization_id, upload_id)
+    _require_step(state, steps)
+    if waiting_files(connection, organization_id, upload_id) != files:
+        raise AppError("The files changed while they were being checked. Try again.", 409)
+    return state
+
+
+def move_on(connection: Connection, member: Member, upload_id: UUID, state: State) -> None:
+    connection.execute(
+        "update app.upload_batches set state = %s where organization_id = %s and id = %s",
+        [state, member.organization_id, upload_id],
+    )
+    record(connection, member.organization_id, member.user_id, f"upload.{state}", entity=("upload_batch", upload_id))
+
+
+def refuse_upload(
+    member: Member,
+    upload_id: UUID,
+    files: list[WaitingFile],
+    steps: tuple[State, ...],
+    problem: str,
+    store: RawFileStore,
+) -> None:
+    with member.transaction() as connection:
+        lock_step(connection, member.organization_id, upload_id, files, steps)
+        connection.execute(
+            """update app.upload_batches set state = 'failed', failure_code = %s
+               where organization_id = %s and id = %s""",
+            [problem, member.organization_id, upload_id],
+        )
+        record(
+            connection,
+            member.organization_id,
+            member.user_id,
+            "upload.refused",
+            entity=("upload_batch", upload_id),
+            details={"problem": problem},
+        )
+    delete_raw_files(member, upload_id, store)
+
+
+def _open_all(files: list[WaitingFile], store: RawFileStore, *, allow_no_limits: bool) -> dict[UUID, Findings]:
     """All files together get the time of one, because the browser is waiting."""
     deadline = time.monotonic() + MAX_SECONDS
     findings = {}
@@ -451,7 +489,7 @@ def _check_before_receiving(member: Member, upload_id: UUID) -> None:
             [member.organization_id, upload_id],
         ).fetchone()
     if row is None:
-        raise _not_found()
+        raise not_found()
     _require_open(row[0])
 
 
@@ -536,7 +574,7 @@ def _save(
 
     # Cancel waits for this lock. So a file is never stored after its upload has ended.
     with member.transaction() as connection:
-        _require_open(_lock_upload(connection, member.organization_id, upload_id))
+        _require_open(lock_upload(connection, member.organization_id, upload_id))
         still_there = connection.execute(
             """select from app.upload_files
                where organization_id = %s and id = %s and raw_deleted_at is null and raw_expires_at > now()""",
@@ -555,7 +593,7 @@ def _register(
 ) -> tuple[dict[str, Any], str, bool]:
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
         _lock_limits(connection, member.organization_id)
-        _require_open(_lock_upload(connection, member.organization_id, upload_id))
+        _require_open(lock_upload(connection, member.organization_id, upload_id))
         waiting = cursor.execute(
             f"""select upload_batch_id, storage_key, raw_expires_at <= now() as is_overdue, {_FILE_COLUMNS}
                 from app.upload_files where organization_id = %s and raw_deleted_at is null""",

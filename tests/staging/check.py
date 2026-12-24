@@ -23,6 +23,11 @@ PASSWORD = os.environ.get("CHECK_PASSWORD", "")
 OWNER_A, OWNER_B, VIEWER = (f"{name}@{DOMAIN}" for name in ("check-owner-a", "check-owner-b", "check-viewer"))
 
 EXPENSES = "/v1/expenses"
+ACCOUNTS = "/v1/marketplace-accounts"
+SETTLEMENT = (
+    "settlement-id settlement-start-date settlement-end-date deposit-date total-amount currency transaction-type "
+    "order-id amount-type amount-description amount posted-date sku quantity-purchased buyer-name"
+).split()
 UPLOADS = "/v1/uploads"
 ENTRY = {
     "amount": "105.00",
@@ -123,6 +128,7 @@ def run() -> None:
         viewer(a, path)
         uploads(a, b)
         hostile_file(a)
+        report(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -257,6 +263,47 @@ def hostile_file(a: Person) -> None:
     check("a file with macros is refused", ended.get("failure_code") == "has_macros", (status, result))
     check("and deleted", bool(ended) and all(item["raw_deleted_at"] for item in ended["files"]), ended)
     if ended.get("state") != "failed":
+        a.call("POST", f"{path}/cancel")
+
+
+def account(person: Person) -> str:
+    """The one of an earlier check, because an account cannot be deleted."""
+    name = "Staging check"
+    _, accounts = person.call("GET", ACCOUNTS)
+    found = [item["id"] for item in accounts if item["display_name"] == name]
+    if not found:
+        _, created = person.call("POST", ACCOUNTS, {"marketplace": "amazon_ae", "display_name": name})
+        found = [created["id"]]
+    return found[0]
+
+
+def report(a: Person, b: Person) -> None:
+    content = "\t".join(SETTLEMENT) + "\nINVENTED-1\t2026-01-01\n"
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("a third upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    try:
+        a.call("POST", f"{path}/files?file_type=csv", content.encode())
+        a.call("POST", f"{path}/inspect")
+        own, foreign = account(a), account(b)
+        status, _ = a.call("POST", f"{path}/identify", {"marketplace_account_id": foreign})
+        check("A cannot use B's marketplace account", status == 404, status)
+        status, _ = b.call("POST", f"{path}/identify", {"marketplace_account_id": foreign})
+        check("B cannot identify A's upload", status == 404, status)
+        status, found = a.call("POST", f"{path}/identify", {"marketplace_account_id": own})
+        check("an Amazon.ae settlement is recognised", found.get("report_type") == "amazon_ae_settlement_v2", found)
+        status, _ = b.call("POST", f"{path}/map")
+        check("B cannot map it", status == 404, status)
+        status, mapped = a.call("POST", f"{path}/map")
+        done = status == 200 and mapped["upload"]["state"] == "mapped"
+        check("its columns are mapped", done, (status, mapped))
+        if done:
+            columns = mapped["files"][0]["sheets"][0]["columns"]
+            dropped = [column["header"] for column in columns if column["field"] is None]
+            check("and the unknown column is dropped", dropped == ["buyer-name"], dropped)
+    finally:
         a.call("POST", f"{path}/cancel")
 
 
