@@ -39,7 +39,8 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 16: Preview, Confirm and Process. Only what a member confirmed is saved, once, and all of it or nothing. The parser converts
   every row it understands and holds the rest for review with the reason (rule of 2026-12-24)
   Works on staging, where migration 14 is applied
-- [x] Day 17: raw files are deleted when their upload ends and at the latest after 24 hours, for every organization and after any crash
+- [x] Day 17: raw files are deleted when their upload ends and at the latest after 24 hours, for every organization and after any crash.
+  Runs on staging, where migration 15 is applied
 
 ## Open checks on a live export
 
