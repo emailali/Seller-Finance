@@ -1,0 +1,504 @@
+"""Steps 6 to 8: Preview shows what would be saved, Confirm accepts exactly that, and Process saves it.
+
+Process runs inside Confirm, in one transaction. Either everything is saved and the upload is `processed`, or nothing
+changed and the person can try again. Rows held for review are saved apart from the lines, and are in no total.
+"""
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import batched
+from typing import Annotated, Any
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Request
+from psycopg import Connection, sql
+from psycopg.errors import LockNotAvailable, UniqueViolation
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, StringConstraints
+
+from app.errors import AppError
+from app.expenses import IdempotencyKey, hash_of
+from app.identification import first_code, identified_as, processed_before, used_sheets
+from app.lines import RULES_VERSION
+from app.money import Money
+from app.reports import field_of
+from app.requests import RequestBody
+from app.sessions import CurrentMember, Member
+from app.uploads import (
+    RawFiles,
+    State,
+    Upload,
+    delete_raw_files,
+    files_to_open,
+    get_upload,
+    lock_step,
+    move_on,
+    read_upload,
+    refuse_upload,
+)
+from app.validation import Book, Reading, StatementCheck, Validation, imported_periods, read_everything
+
+ENGINE_VERSION = "import-1"
+_AT_ONCE = 2000
+
+
+class ReplacedStatement(BaseModel):
+    statement_ref: str
+    lines: int
+    total: Money
+
+
+class Replaces(BaseModel):
+    """Earlier imports of the same statements and orders. They are kept, but no longer count."""
+
+    statements: list[ReplacedStatement]
+    order_lines: int
+
+
+class DroppedColumns(BaseModel):
+    file_id: UUID
+    sheet: str | None
+    headers: list[str]
+
+
+class Preview(Validation):
+    preview_fingerprint: str | None  # null if the upload has ended
+    replaces: Replaces
+    dropped_columns: list[DroppedColumns]
+
+
+class ImportResult(Reading):
+    upload: Upload
+    confirmed_at: datetime
+    replaced: Replaces
+
+
+class ConfirmUpload(RequestBody):
+    preview_fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+@dataclass
+class _Plan:
+    """What saving would do to earlier imports."""
+
+    statement_ids: list[UUID]
+    replaces: Replaces
+    fingerprint: str
+
+
+router = APIRouter(prefix="/v1/uploads", tags=["uploads"])
+
+_CHANGED = "The result is no longer the same as the preview. Cancel this upload and start again."
+
+
+@router.post("/{upload_id}/preview")
+def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request: Request) -> Preview:
+    """Step 6. Saves only the fingerprint of the result. Confirm needs it."""
+    steps: tuple[State, ...] = ("validated", "previewed")
+    files = files_to_open(member, upload_id, steps)
+    with member.transaction() as connection:
+        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        imported = imported_periods(connection, member.organization_id, account_id, kind)
+    with read_everything(files, store, request, account_id, kind, imported) as (book, problems, findings):
+        plan = _Plan([], Replaces(statements=[], order_lines=0), "")
+        if problems:
+            refuse_upload(member, upload_id, files, steps, first_code(problems), store)
+        else:
+            with member.transaction() as connection:
+                state = lock_step(connection, member.organization_id, upload_id, files, steps)
+                plan = _plan(connection, member, book)
+                if state == "validated":
+                    connection.execute(
+                        "update app.upload_batches set preview_fingerprint = %s where organization_id = %s and id = %s",
+                        [plan.fingerprint, member.organization_id, upload_id],
+                    )
+                    move_on(connection, member, upload_id, "previewed")
+                elif _stored_fingerprint(connection, member, upload_id) != plan.fingerprint:
+                    raise AppError(_CHANGED, 409)
+        return Preview(
+            upload=get_upload(upload_id, member),
+            problems=problems,
+            preview_fingerprint=plan.fingerprint or None,
+            replaces=plan.replaces,
+            dropped_columns=[
+                DroppedColumns(
+                    file_id=file_id,
+                    sheet=sheet.name,
+                    headers=[header for header in sheet.headers if header and not field_of(kind, header)],
+                )
+                for file_id, found in findings.items()
+                for sheet in used_sheets(found, kind)
+            ],
+            **book.result(),
+        )
+
+
+@router.post("/{upload_id}/confirm")
+def confirm_upload(
+    upload_id: UUID,
+    body: ConfirmUpload,
+    member: CurrentMember,
+    store: RawFiles,
+    request: Request,
+    idempotency_key: IdempotencyKey,
+) -> ImportResult:
+    """Steps 7 and 8. Send the same key again on a retry: it saves once and gives the same answer."""
+    steps: tuple[State, ...] = ("previewed", "confirmed")
+    request_hash = hash_of(
+        {"operation": "upload.confirm", "upload": str(upload_id), "preview": body.preview_fingerprint}
+    )
+    with member.transaction() as connection:
+        if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
+            return _saved_result(connection, member, upload_id)
+    files = files_to_open(member, upload_id, steps)
+    with member.transaction() as connection:
+        if _stored_fingerprint(connection, member, upload_id) != body.preview_fingerprint:
+            raise AppError("This is not the preview of this upload. Open the preview again.", 409)
+        account_id, kind = identified_as(connection, member.organization_id, upload_id)
+        imported = imported_periods(connection, member.organization_id, account_id, kind)
+
+    with read_everything(files, store, request, account_id, kind, imported) as (book, problems, _):
+        if problems:  # it was fine a moment ago, so this is a busy server and not the file
+            raise AppError("The files could not be read again. Nothing was saved. Please try again.", 503)
+        try:
+            with member.transaction() as connection:
+                _lock_account(connection, account_id)
+                if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
+                    return _saved_result(connection, member, upload_id)
+                lock_step(connection, member.organization_id, upload_id, files, steps)
+                if processed_before(connection, member.organization_id, [file[2] for file in files], upload_id):
+                    raise AppError("One of these files was saved by another upload meanwhile.", 409)
+                plan = _plan(connection, member, book)
+                if plan.fingerprint != body.preview_fingerprint:
+                    raise AppError(_CHANGED, 409)
+                connection.execute(
+                    """update app.upload_batches
+                       set state = 'confirmed', confirmed_at = now(), confirmed_by = %s,
+                           confirm_idempotency_key = %s, confirm_request_hash = %s
+                       where organization_id = %s and id = %s""",
+                    [member.user_id, idempotency_key, request_hash, member.organization_id, upload_id],
+                )
+                move_on(connection, member, upload_id, "processing")
+                _save(connection, member, upload_id, book, plan)
+                move_on(connection, member, upload_id, "processed")
+        except UniqueViolation as error:
+            if error.diag.constraint_name != "upload_batches_confirm_key_idx":
+                raise
+            raise AppError("This Idempotency-Key was already used for something else.", 409) from None
+    delete_raw_files(member, upload_id, store)
+    return get_result(upload_id, member)
+
+
+@router.get("/{upload_id}/result")
+def get_result(upload_id: UUID, member: CurrentMember) -> ImportResult:
+    """What was saved and what is held for review, as it was at that moment."""
+    with member.transaction() as connection:
+        return _saved_result(connection, member, upload_id)
+
+
+def _saved_result(connection: Connection, member: Member, upload_id: UUID) -> ImportResult:
+    with connection.cursor(row_factory=dict_row) as cursor:
+        upload = read_upload(cursor, member.organization_id, upload_id)
+    row = connection.execute(
+        """select b.confirmed_at, r.results from app.upload_batches b
+           join app.calculation_runs r on r.organization_id = b.organization_id and r.upload_batch_id = b.id
+           where b.organization_id = %s and b.id = %s and b.state = 'processed' and r.engine_version = %s
+           order by r.started_at limit 1""",
+        [member.organization_id, upload_id, ENGINE_VERSION],
+    ).fetchone()
+    if row is None:
+        raise AppError("This upload was not saved.", 409)
+    return ImportResult(upload=upload, confirmed_at=row[0], **row[1])
+
+
+def _is_retry(connection: Connection, member: Member, upload_id: UUID, key: str, request_hash: str) -> bool:
+    row = connection.execute(
+        """select id, confirm_request_hash from app.upload_batches
+           where organization_id = %s and confirm_idempotency_key = %s""",
+        [member.organization_id, key],
+    ).fetchone()
+    if row is None:
+        return False
+    if tuple(row) != (upload_id, request_hash):
+        raise AppError("This Idempotency-Key was already used for something else.", 409)
+    return True
+
+
+def _stored_fingerprint(connection: Connection, member: Member, upload_id: UUID) -> str | None:
+    row = connection.execute(
+        "select preview_fingerprint from app.upload_batches where organization_id = %s and id = %s",
+        [member.organization_id, upload_id],
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _lock_account(connection: Connection, account_id: UUID) -> None:
+    """Two uploads must not both find that a statement is new."""
+    connection.execute("set local lock_timeout = '30s'")
+    try:
+        connection.execute("select pg_advisory_xact_lock(hashtextextended('import:' || %s, 0))", [str(account_id)])
+    except LockNotAvailable:
+        raise AppError("Another upload is being saved. Nothing was saved here. Please try again.", 409) from None
+
+
+# What to save
+
+
+def _statements(book: Book) -> Iterator[tuple[str | None, str, StatementCheck]]:
+    """The name in the rows, the reference to save, and the facts. One without any date has no converted row."""
+    for name, statement in book.statements.items():
+        found = book.check(name, statement)
+        if not found.period_start or not found.period_end:
+            continue
+        if name is None:
+            yield name, f"export-{found.period_start:%Y%m%d}-{found.period_end:%Y%m%d}", found
+        elif book.kind == "noon_payout_summary":  # must not take the place of the statement with the same number
+            yield name, f"payout-{name}", found
+        else:
+            yield name, name, found
+
+
+def _plan(connection: Connection, member: Member, book: Book) -> _Plan:
+    refs = [ref for _, ref, _ in _statements(book)]
+    old = connection.execute(
+        """select s.id, s.statement_ref, count(l.id), coalesce(sum(l.amount_inc_vat), 0) from app.statements s
+           left join app.statement_lines l on l.organization_id = s.organization_id and l.statement_id = s.id
+           where s.organization_id = %s and s.marketplace_account_id = %s and s.superseded_at is null
+             and s.statement_ref = any(%s)
+           group by s.id, s.statement_ref order by s.statement_ref, s.id""",
+        [member.organization_id, book.account_id, refs],
+    ).fetchall()
+    orders = 0
+    orders_digest = ""
+    if book.kind == "amazon_ae_all_orders":
+        _load_orders(connection, book)
+        row = connection.execute(
+            """select count(*), coalesce(md5(string_agg(o.id::text, ',' order by o.id)), '') from app.order_lines o
+               where o.organization_id = %s and o.marketplace_account_id = %s and o.superseded_at is null
+                 and (o.order_ref, o.marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)""",
+            [member.organization_id, book.account_id],
+        ).fetchone()
+        assert row
+        orders, orders_digest = row
+    return _Plan(
+        statement_ids=[row[0] for row in old],
+        replaces=Replaces(
+            statements=[ReplacedStatement(statement_ref=ref, lines=lines, total=total) for _, ref, lines, total in old],
+            order_lines=orders,
+        ),
+        fingerprint=book.fingerprint([[str(row[0]) for row in old], orders, orders_digest]),
+    )
+
+
+def _load_orders(connection: Connection, book: Book) -> None:
+    connection.execute("create temp table new_orders (order_ref text, sku text) on commit drop")
+    for rows in batched((row for row in book.kept_rows() if row["order"]), _AT_ONCE):
+        connection.execute(
+            "insert into pg_temp.new_orders select distinct * from unnest(%s::text[], %s::text[])",
+            [[row["order_ref"] for row in rows], [row["sku"] for row in rows]],
+        )
+
+
+def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, plan: _Plan) -> None:
+    organization = member.organization_id
+    connection.execute(
+        "update app.statements set superseded_at = now() where organization_id = %s and id = any(%s)",
+        [organization, plan.statement_ids],
+    )
+    if book.kind == "amazon_ae_all_orders":
+        connection.execute(
+            """update app.order_lines set superseded_at = now()
+               where organization_id = %s and marketplace_account_id = %s and superseded_at is null
+                 and (order_ref, marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)""",
+            [organization, book.account_id],
+        )
+    statements: dict[str | None, UUID] = {}
+    for name, ref, found in _statements(book):
+        statements[name] = uuid4()
+        facts = book.reader.amazon.statements.get(name or "")
+        connection.execute(
+            """insert into app.statements
+                 (id, organization_id, marketplace_account_id, upload_batch_id, statement_ref, period_start, period_end,
+                  period_is_from_rows, stated_total, currency)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'AED')""",
+            [
+                statements[name],
+                organization,
+                book.account_id,
+                upload_id,
+                ref,
+                found.period_start,
+                found.period_end,
+                found.period_is_from_rows,
+                facts.total if facts and facts.currency == "aed" else None,
+            ],
+        )
+        if facts and facts.total is not None and facts.currency == "aed":
+            _insert(
+                connection,
+                "payouts",
+                _PAYOUTS,
+                [(organization, statements[name], name, facts.total, facts.paid_on, "AED")],
+            )
+    for rows in batched(book.kept_rows(), _AT_ONCE):
+        _insert(connection, "payouts", _PAYOUTS, _payouts(organization, statements, rows))
+        _insert(connection, "statement_lines", _LINES, _lines(organization, statements, rows))
+        _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
+        _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
+
+    reading = Reading(**book.result())
+    results = reading.model_dump(mode="json") | {"replaced": plan.replaces.model_dump(mode="json")}
+    outcomes = {
+        "line_completeness": "passed",
+        "statement_balance": {found.statement_ref or "": found.balance for found in reading.converted.statements},
+    }
+    connection.execute(
+        """insert into app.calculation_runs
+             (organization_id, upload_batch_id, engine_version, rules_version, status, results, test_outcomes,
+              started_by, finished_at)
+           values (%s, %s, %s, %s, 'succeeded', %s, %s, %s, now())""",
+        [
+            organization,
+            upload_id,
+            ENGINE_VERSION,
+            RULES_VERSION,
+            Jsonb(_without_numbers(results)),
+            Jsonb(outcomes),
+            member.user_id,
+        ],
+    )
+
+
+def _without_numbers(value: Any) -> Any:
+    """The database refuses JSON numbers in results. Reading turns the counts back."""
+    if isinstance(value, dict):
+        return {name: _without_numbers(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_without_numbers(item) for item in value]
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+
+
+Columns = dict[str, str]
+Row = dict[str, Any]
+_PAYOUTS: Columns = {
+    "organization_id": "uuid",
+    "statement_id": "uuid",
+    "payout_ref": "text",
+    "amount": "numeric",
+    "paid_on": "date",
+    "currency": "text",
+}
+_PLACE: Columns = {
+    "organization_id": "uuid",
+    "upload_file_id": "uuid",
+    "sheet_number": "int2",
+    "row_number": "int4",
+}
+_LINES: Columns = _PLACE | {
+    "component": "int2",
+    "statement_id": "uuid",
+    "order_ref": "text",
+    "line_type": "text",
+    "fee_name": "text",
+    "posted_at": "timestamptz",
+    "posted_on": "date",
+    "amount_inc_vat": "numeric",
+    "vat_treatment": "text",
+    "currency": "text",
+}
+_ORDERS: Columns = _PLACE | {
+    "marketplace_account_id": "uuid",
+    "order_ref": "text",
+    "marketplace_sku": "text",
+    "quantity": "int4",
+    "sold_on": "date",
+    "amount_inc_vat": "numeric",
+    "printed_vat": "numeric",
+    "currency": "text",
+}
+_HELD: Columns = _PLACE | {
+    "statement_id": "uuid",
+    "reason": "text",
+    "order_ref": "text",
+    "marketplace_sku": "text",
+    "fee_name": "text",
+    "posted_on": "date",
+    "amount": "numeric",
+    "currency_text": "text",
+}
+
+
+def _insert(connection: Connection, table: str, columns: Columns, rows: Iterable[tuple[Any, ...]]) -> None:
+    values = list(zip(*rows, strict=True))
+    if values:
+        query = sql.SQL("insert into app.{} ({}) select * from unnest({})").format(
+            sql.Identifier(table),
+            sql.SQL(", ").join(map(sql.Identifier, columns)),
+            sql.SQL(", ").join(sql.SQL("%s::{}[]").format(sql.Identifier(kind)) for kind in columns.values()),
+        )
+        connection.execute(query, [list(column) for column in values])
+
+
+def _place(organization: UUID, row: Row) -> tuple[Any, ...]:
+    return organization, UUID(row["file"]), row["sheet"], row["row"]
+
+
+def _payouts(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+    for row in rows:
+        if row["payout"]:
+            ref, paid_on, amount = row["payout"]
+            yield organization, statements[row["statement"]], ref, amount, paid_on, "AED"
+
+
+def _lines(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+    for row in rows:
+        for component, (line_type, amount, name) in enumerate(row["lines"], start=1):
+            yield (
+                *_place(organization, row),
+                component,
+                statements[row["statement"]],
+                row["order_ref"],
+                line_type,
+                name,
+                row["posted_at"],
+                row["posted_on"],
+                amount,
+                "unknown",
+                "AED",
+            )
+
+
+def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+    for row in rows:
+        if row["order"]:
+            quantity, price, vat = row["order"]
+            yield (
+                *_place(organization, row),
+                account_id,
+                row["order_ref"],
+                row["sku"],
+                quantity,
+                row["posted_on"],
+                price,
+                vat,
+                "AED",
+            )
+
+
+def _held(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+    for row in rows:
+        if row["reason"]:
+            sku = row["sku"]
+            yield (
+                *_place(organization, row),
+                statements.get(row["statement"]),
+                row["reason"],
+                row["order_ref"],
+                sku if sku and "@" not in sku else None,
+                row["name"],
+                row["posted_on"],
+                row["amount"],
+                row["currency"],
+            )

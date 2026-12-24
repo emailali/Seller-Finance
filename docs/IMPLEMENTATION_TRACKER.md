@@ -1,6 +1,6 @@
 # Implementation tracker
 
-Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
+Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 
 ## Complete
 
@@ -36,9 +36,22 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 15: Validate reads every row, quarantines what it does not understand and runs the balance tests. It stores nothing.
   Works on staging, where migration 13 is applied
 
+- [x] Day 16: Preview, Confirm and Process. Only what a member confirmed is saved, once, and all of it or nothing. The parser converts
+  every row it understands and holds the rest for review with the reason (rule of 2026-12-24)
+
+## Open checks on a live export
+
+A gate before the first real seller, set by the product owner on 2026-12-24. They stop no conversion, and every result lists them.
+
+- [ ] Whether Noon writes fees and deductions as negative numbers
+- [ ] Which header real Noon exports use for the partner SKU
+- [ ] Whether Amazon's `item-price` in the orders report includes VAT
+- [ ] How dates are written, such as 01/02/2026
+- [ ] Which labels real Amazon settlements use
+
 ## Open decisions
 
-None block Day 16. These were chosen on Days 11 to 15 and can still change:
+None block Day 17. These were chosen on Days 11 to 16 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
@@ -46,7 +59,9 @@ None block Day 16. These were chosen on Days 11 to 15 and can still change:
 - One upload holds one type of report. A workbook with several needs one upload for each
 - The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
   payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
-- A date with slashes, such as 01/02/2026, is quarantined and not guessed. To check on a live export
+- A date such as 01/02/2026 is read only if other dates in the same file prove the order. Otherwise the row is held
+- A newer import of the same statement or order line replaces the older one. The preview says so first
+- A row on the last day of an earlier Noon export is held, because it may already be saved
 - A statement that does not balance can go on to Preview, with its difference shown
 - A CSV file in an older encoding is refused with the advice to save it as CSV UTF-8
 
@@ -96,7 +111,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
   visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
 - [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
-  Also check whether Amazon's `item-price` includes VAT, and the signs and dates of the Noon amounts.
+  The five questions are under "Open checks on a live export".
   The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
@@ -110,10 +125,10 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
 - [x] Day 14: Identify and Map for Noon
 - [x] Day 15: Validate and quarantine
-- [ ] Day 16: Preview, Confirm, Process
+- [x] Day 16: Preview, Confirm, Process, and holding unclear rows instead of ending an upload
 - [ ] Day 17: raw-file deletion, sweeper, failure tests. The sweeper needs a safe way to find overdue files in
   every organization, because `app_backend` sees one organization at a time and only as a member (D13)
-- [ ] Day 18: upload screen
+- [ ] Day 18: upload screen. It shows what was converted next to what is held for review, with the reasons
 
 **Financial engine**
 - [ ] Day 19: Decimal core and VAT fields

@@ -2,7 +2,8 @@
 
 It needs only Python, and three users who all have the password in CHECK_PASSWORD. The first two each own exactly one
 organization. The third belongs to none, and joins the first organization during the check. See docs/STAGING_SETUP.md.
-It deletes what it creates. Deleted entries stay in the history, as they do for everyone. Never use it on production.
+It deletes what it creates, except one saved statement, which each new check replaces. Deleted entries stay in the
+history, as they do for everyone. Never use it on production.
 """
 
 import hashlib
@@ -286,7 +287,9 @@ def account(person: Person, marketplace: str = "amazon_ae") -> str:
 
 def report(a: Person, b: Person) -> None:
     facts = "INVENTED-1\t2026-01-01\t2026-01-14\t2026-01-16\t{}\tAED\t"
-    row = "INVENTED-1\t\t\t\t\t\tOrder\t404-1\tItemPrice\t{}\t{}\t2026-01-05\tCUP\t1\tInvented Buyer"
+    # New each time, because a file can be saved only once. The statement replaces the one of the last check.
+    order = f"404-{uuid.uuid4().hex[:12]}"
+    row = f"INVENTED-1\t\t\t\t\t\tOrder\t{order}\tItemPrice\t{{}}\t{{}}\t2026-01-05\tCUP\t1\tInvented Buyer"
     rows = [facts.format("88.00"), row.format("Principal", "100.00"), row.format("Never seen", "-12.50")]
     content = "\n".join(["\t".join(SETTLEMENT), *rows])
     status, upload = a.call("POST", UPLOADS)
@@ -319,15 +322,39 @@ def report(a: Person, b: Person) -> None:
         done = status == 200 and read["upload"]["state"] == "validated"
         check("its rows are read", done, (status, read))
         if done:
-            (statement,) = read["statements"]
+            (statement,) = read["converted"]["statements"]
             gap = (statement["balance"], statement["read_total"], statement["difference"])
             check("a gap of 0.50 is found", gap == ("failed", "87.50", "-0.50"), gap)
-            labels = [(entry["label"], entry["amount"]) for entry in read["unknown_labels"]]
-            check("an unknown label is quarantined", labels == [("Order / ItemPrice / Never seen", "-12.50")], labels)
+            labels = [(entry["label"], entry["amount"]) for entry in read["held_for_review"]["unknown_labels"]]
+            check(
+                "an unknown label is held for review", labels == [("Order / ItemPrice / Never seen", "-12.50")], labels
+            )
             check("and is in no total", [total["amount"] for total in statement["totals"]] == ["100.00"], statement)
             check("no buyer is in the answer", "Invented Buyer" not in str(read), read)
+        save(a, b, path)
     finally:
         a.call("POST", f"{path}/cancel")
+
+
+def save(a: Person, b: Person, path: str) -> None:
+    status, shown = a.call("POST", f"{path}/preview")
+    counts = shown.get("rows", {})
+    both = (counts.get("converted"), counts.get("held_for_review"))
+    check("the preview shows what is converted and what is held", both == (1, 1), (status, shown))
+    body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+    key = {"Idempotency-Key": f"check-{path[-36:]}"}
+    status, _ = b.call("POST", f"{path}/confirm", body, **key)
+    check("B cannot confirm it", status == 404, status)
+    status, _ = a.call("POST", f"{path}/confirm", {"preview_fingerprint": "0" * 64}, **key)
+    check("another preview cannot be confirmed", status == 409, status)
+    status, saved = a.call("POST", f"{path}/confirm", body, **key)
+    done = status == 200 and saved["upload"]["state"] == "processed"
+    check("what was confirmed is saved", done and saved["converted"] == shown["converted"], (status, saved))
+    status, again = a.call("POST", f"{path}/confirm", body, **key)
+    check("a retry saves nothing twice", (status, again) == (200, saved), (status, again))
+    status, _ = b.call("GET", f"{path}/result")
+    check("B cannot see the result", status == 404, status)
+    check("the raw file is deleted", done and all(f["raw_deleted_at"] for f in saved["upload"]["files"]), saved)
 
 
 def noon_payouts(a: Person) -> None:
@@ -351,7 +378,7 @@ def noon_payouts(a: Person) -> None:
             dropped = [column["header"] for column in columns if column["field"] is None]
             check("the bank account is dropped", dropped == ["Bank Account (IBAN)", "Bank Reference"], dropped)
         status, read = a.call("POST", f"{path}/validate")
-        found = [payout["amount"] for payout in read.get("payouts", [])]
+        found = [payout["amount"] for payout in read.get("converted", {}).get("payouts", [])]
         check("a Noon payout adds up", found == ["750.00"], (status, read))
     finally:
         a.call("POST", f"{path}/cancel")

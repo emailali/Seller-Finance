@@ -27,6 +27,7 @@ isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
 | `20261224001100_mapping_fields_for_amazon` | Three more fields that a marketplace column may be mapped to |
 | `20261224001200_mapping_fields_for_noon` | The fields that Noon's reports need |
 | `20261224001300_quarantine_reasons` | Two more reasons for quarantine: an unreadable reference, and amounts that do not add up |
+| `20261224001400_importing` | What saving an upload needs: the sheet number, the printed VAT of an order, and six more reasons for quarantine |
 
 ## Apply
 

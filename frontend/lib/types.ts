@@ -200,8 +200,7 @@ export const REPORT_TYPES = [
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const REPORT_PROBLEMS = [
-  ...FILE_PROBLEMS, "unknown_report", "already_processed", "missing_columns", "repeated_columns", "no_rows",
-  "unreadable_statement", "unsupported_currency", "too_many_statements",
+  ...FILE_PROBLEMS, "unknown_report", "already_processed", "no_rows", "too_many_statements",
 ] as const;
 
 export interface ReportSheet {
@@ -213,6 +212,10 @@ export interface ReportSheet {
   header_row: number | null;
   /** A column without a field is dropped. Empty for a sheet that is not used. */
   columns: { header: string; field: string | null }[];
+  /** Rows that need one of these will be held for review. The upload goes on. */
+  missing_columns: string[];
+  /** Two columns for one thing. Only the rows in which they differ will be held for review. */
+  double_columns: string[];
 }
 
 /** The answer of both Identify and Map. Shown once and not kept. */
@@ -229,45 +232,93 @@ export interface Identification {
 }
 
 export const LINE_TYPES = ["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"] as const;
-export const QUARANTINE_REASONS = [
-  "unknown_line_type", "unreadable_amount", "unreadable_date", "unreadable_reference", "unsupported_currency",
-  "amounts_do_not_add_up",
+export const HELD_REASONS = [
+  "unknown_line_type", "unreadable_amount", "unreadable_date", "unreadable_reference", "missing_sku",
+  "unsupported_currency", "amounts_do_not_add_up", "conflicting_signs", "conflicting_columns",
+  "conflicting_statement_facts", "duplicate_payout", "period_already_imported",
 ] as const;
 export const BALANCES = ["passed", "failed", "not_possible"] as const;
+export const LIVE_CHECKS = [
+  "noon_fee_sign", "noon_partner_sku_header", "amazon_item_price_vat", "date_format", "amazon_labels",
+] as const;
 
-/** What the rows of an upload say. Shown and not kept. None of these amounts is a profit. */
-export interface Validation {
-  upload: Upload;
+export interface LineTotal {
+  line_type: (typeof LINE_TYPES)[number];
+  lines: number;
+  amount: string;
+}
+
+/** What the rows of an upload say: what was converted, and what is held for review. None of these amounts is a profit. */
+export interface Reading {
   marketplace_account_id: string;
   report_type: ReportType;
+  /** read = converted + ignored + held_for_review */
+  rows: { read: number; converted: number; ignored: Record<string, number>; held_for_review: number };
+  converted: {
+    totals: LineTotal[];
+    statements: {
+      statement_ref: string | null;
+      period_start: string | null;
+      period_end: string | null;
+      /** True if the report does not state its period clearly. */
+      period_is_from_rows: boolean;
+      /** Facts of the statement that are unreadable or contradict each other. They are not used. */
+      unclear: string[];
+      totals: LineTotal[];
+      held_amount: string;
+      /** With the held rows, so that a gap stays visible. */
+      read_total: string;
+      stated_total: string | null;
+      difference: string | null;
+      /** "not_possible" if the report states no clear total. That is not the same as passed. */
+      balance: (typeof BALANCES)[number];
+    }[];
+    payouts: { payout_ref: string; paid_on: string | null; amount: string }[];
+    /** Null means that nobody knows yet whether the item price includes VAT. Say so next to it. */
+    orders: {
+      orders: number; quantity: number; item_price: string; vat: string; item_price_includes_vat: null;
+    } | null;
+  };
+  /** In none of the converted totals. Show it next to them, with the reasons. */
+  held_for_review: {
+    rows: number;
+    amount: string;
+    reasons: { reason: (typeof HELD_REASONS)[number]; detail: string; rows: number; amount: string }[];
+    /** The marketplace's own labels that this app does not know, most frequent first. */
+    unknown_labels: { label: string | null; rows: number; amount: string }[];
+    /** The first 100. `rows` has the full number. */
+    items: {
+      file_id: string; sheet: string | null; row_number: number; reason: (typeof HELD_REASONS)[number];
+      detail: string; label: string | null; order_ref: string | null; amount: string | null;
+    }[];
+  };
+  /** Questions that only a real export can answer. They do not stop anything. */
+  to_check_on_a_live_export: { code: (typeof LIVE_CHECKS)[number]; detail: string }[];
+}
+
+/** Shown and not kept. */
+export interface Validation extends Reading {
+  upload: Upload;
   /** By file. If there is one, the upload has ended and there are no figures. */
   problems: Record<string, { code: (typeof REPORT_PROBLEMS)[number]; detail: string }>;
-  /** read = understood + ignored + quarantined */
-  rows: { read: number; understood: number; ignored: Record<string, number>; quarantined: number };
-  statements: {
-    statement_ref: string | null;
-    period_start: string | null;
-    period_end: string | null;
-    /** Without quarantined lines. */
-    totals: { line_type: (typeof LINE_TYPES)[number]; lines: number; amount: string }[];
-    quarantined_amount: string;
-    /** With quarantined lines, so that a gap stays visible. */
-    read_total: string;
-    stated_total: string | null;
-    difference: string | null;
-    /** "not_possible" if the report states no total. That is not the same as passed. */
-    balance: (typeof BALANCES)[number];
-  }[];
-  payouts: { payout_ref: string; paid_on: string | null; amount: string }[];
-  /** Null means that nobody knows yet whether the item price includes VAT. Say so next to it. */
-  orders: {
-    orders: number; quantity: number; item_price: string; vat: string; item_price_includes_vat: null;
-  } | null;
-  /** The first 100. `rows.quarantined` has the full number. */
-  quarantined: {
-    file_id: string; sheet: string | null; row_number: number; reason: (typeof QUARANTINE_REASONS)[number];
-    detail: string; label: string | null; order_ref: string | null; amount: string | null;
-  }[];
-  /** The marketplace's own labels that this app does not know, most frequent first. They are in no total. */
-  unknown_labels: { label: string | null; rows: number; amount: string }[];
+}
+
+/** Earlier imports that would no longer count, because this upload has the same statements or orders. */
+export interface Replaces {
+  statements: { statement_ref: string; lines: number; total: string }[];
+  order_lines: number;
+}
+
+export interface Preview extends Validation {
+  /** Send it with Confirm. Null if the upload has ended. */
+  preview_fingerprint: string | null;
+  replaces: Replaces;
+  dropped_columns: { file_id: string; sheet: string | null; headers: string[] }[];
+}
+
+/** What was saved, as it was at that moment. */
+export interface ImportResult extends Reading {
+  upload: Upload;
+  confirmed_at: string;
+  replaced: Replaces;
 }

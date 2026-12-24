@@ -39,11 +39,11 @@ Upload -> Inspect -> Identify -> Map -> Validate -> Preview -> Confirm -> Proces
 | 1. Upload | Streams the file to temporary storage under size limits and takes its SHA-256 | Too large, or the wrong type | No |
 | 2. Inspect | Opens it under resource limits. Reads sheets, encoding, headers and row count | ZIP bomb, macro, encryption, or unreadable | No |
 | 3. Identify | Finds marketplace and report type from the headers. The statement period is in the rows, so Validate reads it | Unknown report, or the hash was already processed | No |
-| 4. Map | Maps columns to an allowlist. Anything not on it, buyer PII included, is dropped here | A required column is missing | No |
-| 5. Validate | Parses dates and Decimals, classifies each line, runs the balance tests | Totals cannot be parsed. Unknown lines go to quarantine | No |
-| 6. Preview | Shows period, totals, quarantined lines, dropped columns and duplicates | | No |
+| 4. Map | Maps columns to an allowlist. Anything not on it, buyer PII included, is dropped here. Known other spellings of a header are accepted. A missing column is named | | No |
+| 5. Validate | Parses dates and Decimals, classifies each line, runs the balance tests. What is unclear is held for review (quarantine) | No row at all, or more than 1,000 statements | No |
+| 6. Preview | Shows what was converted, what is held for review and why, the dropped columns, and which earlier imports it replaces | | No |
 | 7. Confirm | A member accepts exactly what was previewed | The preview has changed or expired | No |
-| 8. Process | Writes everything in one transaction and starts a calculation run | Any error rolls everything back | **Yes** |
+| 8. Process | Runs inside Confirm. Writes everything in one transaction, keeps the shown result, then deletes the raw files | Any error rolls everything back | **Yes** |
 
 Rules:
 
@@ -61,7 +61,10 @@ Rules:
 4. `POST /v1/uploads/{id}/identify` with `{ marketplace_account_id, report_type? }` finds the report. The upload becomes `identified`.
 5. `POST /v1/uploads/{id}/map` accepts the columns that Identify showed. The upload becomes `mapped`.
 6. `POST /v1/uploads/{id}/validate` reads every row. The upload becomes `validated`. Nothing of what it finds is stored.
-7. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+7. `POST /v1/uploads/{id}/preview` reads the rows again and shows the same, with a `preview_fingerprint`. The upload becomes `previewed`.
+8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
+9. `GET /v1/uploads/{id}/result` shows what was saved, as it was at that moment.
+10. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
 Upload      id, state, failure_code | null, created_at, files[]
@@ -69,12 +72,19 @@ UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_d
 Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
 Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[] }
-            its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null }
-Validation  upload, marketplace_account_id, report_type, problems { file_id: { code, detail } },
-            rows { read, understood, ignored { reason: count }, quarantined }, statements[], payouts[], orders | null,
-            quarantined[] (the first 100), unknown_labels[] { label, rows, amount }
-            its statements: statement_ref | null, period_start, period_end, totals[] { line_type, lines, amount },
-            quarantined_amount, read_total, stated_total | null, difference | null, balance
+            its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null },
+            missing_columns[], double_columns[]
+Reading     marketplace_account_id, report_type, rows { read, converted, ignored { reason: count }, held_for_review },
+            converted { totals[], statements[], payouts[], orders | null },
+            held_for_review { rows, amount, reasons[] { reason, detail, rows, amount },
+                              unknown_labels[] { label, rows, amount }, items[] (the first 100) },
+            to_check_on_a_live_export[] { code, detail }
+            its statements: statement_ref | null, period_start | null, period_end | null, period_is_from_rows, unclear[],
+            totals[] { line_type, lines, amount }, held_amount, read_total, stated_total | null, difference | null, balance
+Validation  upload, problems { file_id: { code, detail } }, and a Reading
+Preview     a Validation, preview_fingerprint | null, replaces { statements[] { statement_ref, lines, total }, order_lines },
+            dropped_columns[] { file_id, sheet | null, headers[] }
+Result      upload, confirmed_at, replaced (as `replaces`), and a Reading
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
 
@@ -101,11 +111,16 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
-- **An unknown report, a file that was processed before, or a missing column** ends the upload and deletes its raw files. A wrong
-  marketplace account does not.
-- **Validate** quarantines a row that it does not understand and goes on. Only a report that cannot be trusted as a whole ends the upload:
-  `no_rows`, `unreadable_statement`, `unsupported_currency` or `too_many_statements`. A statement that does not balance does not
-  end it. It is shown with its difference.
+- **What still ends an upload:** a file that cannot be opened safely (Inspect), an unknown report, a file that was saved before, no
+  rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
+- **Everything else is converted or held.** An odd row, label or header never ends an upload (the product owner's rule of 2026-12-24).
+  `rows.read` is always the sum of converted, ignored and held rows. The rules are in `FINANCIAL_ENGINE_SPEC.md`.
+- **The screen shows both sides:** `converted` and `held_for_review`, with the reasons. Also `to_check_on_a_live_export`: five questions
+  that only a real export can answer. They stop nothing.
+- **Confirm saves exactly the preview.** The fingerprint covers every row, how it was read, and what it replaces. If anything of that
+  changed, Confirm answers 409 and saves nothing. Send the same `Idempotency-Key` again on a retry: it gives the same answer.
+- **Replacing:** a statement with the same number, or an order line with the same order and SKU, takes the place of the earlier import.
+  The preview lists that first. The old rows stay in the database and no longer count.
 - **`balance` is `not_possible`** if the report states no total of its own, as in all Noon statement reports. The screen must not show that as passed.
 - **Sizes and counts** are JSON numbers. They are never money.
 

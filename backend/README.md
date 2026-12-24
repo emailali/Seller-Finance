@@ -90,7 +90,10 @@ the question. If the owner has no other organization, it opens at their next sig
 | `POST /v1/uploads/{id}/inspect` | Owner, accountant | Opens every file and describes its tables. One bad file ends the upload |
 | `POST /v1/uploads/{id}/identify` | Owner, accountant | Finds the report. Body: `{"marketplace_account_id", "report_type"}`, the second only if the files hold several |
 | `POST /v1/uploads/{id}/map` | Owner, accountant | Accepts the columns that Identify showed. All others are dropped |
-| `POST /v1/uploads/{id}/validate` | Owner, accountant | Reads every row, runs the balance tests and shows what it did not understand. Stores nothing |
+| `POST /v1/uploads/{id}/validate` | Owner, accountant | Reads every row, runs the balance tests, and shows what is converted and what is held for review. Stores no row |
+| `POST /v1/uploads/{id}/preview` | Owner, accountant | Shows what would be saved and replaced, with a fingerprint |
+| `POST /v1/uploads/{id}/confirm` | Owner, accountant | Saves exactly that preview, once. Needs an `Idempotency-Key` header |
+| `GET /v1/uploads/{id}/result` | Member | What was saved and what is held |
 | `GET`, `POST /v1/marketplace-accounts` | Any member, owner or accountant | The marketplace accounts of the organization |
 | `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 
@@ -126,8 +129,8 @@ The full contract is in `docs/SYSTEM_ARCHITECTURE.md`.
   stored only while its upload is locked and open, so cancelling never leaves one behind.
 - **While it arrives,** the file is in a temporary file without a name, which disappears with the process.
 - **One process only:** the limit on files at the same time is in memory, like the sign-in limits.
-- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, a file is deleted only when its upload is cancelled or
-  refused.
+- **Not built:** nothing deletes a file after 24 hours yet (Day 17). Until then, a file is deleted only when its upload is
+  cancelled, refused or saved.
 - **Opening a file** happens in `inspect_worker.py`, a process with no environment, network, files or other programs, 256 MB of
   memory and 60 seconds. That needs seccomp, a Linux feature. If the server does not have it, the API answers 503 and opens nothing.
   On a Mac or Windows computer in development, the process runs without these limits.

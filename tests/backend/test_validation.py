@@ -7,7 +7,7 @@ from decimal import Decimal as D
 import pytest
 from app import inspection, validation
 from app.inspection import Number, Pick, read_rows
-from app.lines import CannotValidate, Reader, amazon_line_type
+from app.lines import Layout, Reader, Record, amazon_line_type, key
 from psycopg import sql
 from test_identification import (
     NOON_NOTED,
@@ -83,7 +83,7 @@ def validated(person, content, marketplace="amazon_ae", **more) -> dict:
     body = response.json()
     assert body["upload"]["state"] == "validated", body["problems"]
     rows = body["rows"]
-    assert rows["read"] == rows["understood"] + sum(rows["ignored"].values()) + rows["quarantined"]
+    assert rows["read"] == rows["converted"] + sum(rows["ignored"].values()) + rows["held_for_review"]
     return body
 
 
@@ -93,21 +93,23 @@ def totals(statement) -> dict:
 
 def test_a_settlement_that_balances(owner_browser, raw_folder):
     body = validated(owner_browser, report(SETTLEMENT, [FACTS, *LINES]))
-    assert body["rows"] == {"read": 5, "understood": 4, "ignored": {"statement_header": 1}, "quarantined": 0}
-    (statement,) = body["statements"]
+    assert body["rows"] == {"read": 5, "converted": 4, "ignored": {"statement_header": 1}, "held_for_review": 0}
+    (statement,) = body["converted"]["statements"]
     assert totals(statement) == {"sale": "100.00", "vat": "5.00", "fee": "-15.00", "reserve_held": "-7.50"}
     assert {name: value for name, value in statement.items() if name != "totals"} == {
         "statement_ref": "S-1",
         "period_start": "2026-01-01",
         "period_end": "2026-01-14",
-        "quarantined_amount": "0.00",
+        "period_is_from_rows": False,
+        "unclear": [],
+        "held_amount": "0.00",
         "read_total": "82.50",
         "stated_total": "82.50",
         "difference": "0.00",
         "balance": "passed",
     }
-    assert body["payouts"] == [{"payout_ref": "S-1", "paid_on": "2026-01-16", "amount": "82.50"}]
-    assert (body["orders"], body["quarantined"], body["unknown_labels"], body["problems"]) == (None, [], [], {})
+    assert body["converted"]["payouts"] == [{"payout_ref": "S-1", "paid_on": "2026-01-16", "amount": "82.50"}]
+    assert (body["converted"]["orders"], body["held_for_review"]["items"], body["problems"]) == (None, [], {})
     assert len(stored(raw_folder)) == 1, "Process still needs the file"
 
 
@@ -126,12 +128,12 @@ def test_an_unknown_label_is_shown_and_in_no_total(owner_browser):
     rows = [FACTS | {"total-amount": "89.00"}, *LINES, odd, odd]
     body = validated(owner_browser, report(SETTLEMENT, rows))
     name = "Order / ItemPrice / Eid Surprise"
-    assert body["unknown_labels"] == [{"label": name, "rows": 2, "amount": "6.50"}]
-    (statement,) = body["statements"]
+    assert body["held_for_review"]["unknown_labels"] == [{"label": name, "rows": 2, "amount": "6.50"}]
+    (statement,) = body["converted"]["statements"]
     assert "3.25" not in str(statement["totals"]) and sum(map(D, totals(statement).values())) == D("82.50")
-    assert (statement["quarantined_amount"], statement["read_total"]) == ("6.50", "89.00")
+    assert (statement["held_amount"], statement["read_total"]) == ("6.50", "89.00")
     assert statement["balance"] == "passed", "the rows were all read, even though two are not understood"
-    first = body["quarantined"][0]
+    first = body["held_for_review"]["items"][0]
     assert (first["row_number"], first["reason"], first["label"]) == (7, "unknown_line_type", name)
     assert (first["order_ref"], first["amount"], first["sheet"]) == ("404-1", "3.25", None)
 
@@ -147,12 +149,12 @@ def test_an_unknown_label_is_shown_and_in_no_total(owner_browser):
         ({"settlement-id": ""}, "unreadable_reference", "-100.00"),
     ],
 )
-def test_a_planted_error_is_quarantined(owner_browser, change, reason, difference):
+def test_a_planted_error_is_held(owner_browser, change, reason, difference):
     body = validated(owner_browser, report(SETTLEMENT, [FACTS, LINES[0] | change, *LINES[1:]]))
-    (row,) = body["quarantined"]
+    (row,) = body["held_for_review"]["items"]
     assert (row["reason"], row["row_number"], row["detail"]) == (reason, 3, validation.REASONS[reason])
     assert "Fatima" not in json.dumps(body)
-    statement = next(s for s in body["statements"] if s["statement_ref"])
+    statement = next(s for s in body["converted"]["statements"] if s["statement_ref"])
     assert statement["difference"] == difference
     assert statement["balance"] == ("passed" if difference == "0.00" else "failed")
 
@@ -167,27 +169,43 @@ def test_a_planted_error_is_quarantined(owner_browser, change, reason, differenc
     ],
 )
 def test_a_statement_that_does_not_balance_is_shown_as_failed(owner_browser, rows, difference):
-    (statement,) = validated(owner_browser, report(SETTLEMENT, [FACTS, *rows]))["statements"]
+    (statement,) = validated(owner_browser, report(SETTLEMENT, [FACTS, *rows]))["converted"]["statements"]
     assert (statement["balance"], statement["difference"]) == ("failed", difference)
 
 
 @pytest.mark.parametrize(
-    ("facts", "code", "says"),
+    ("facts", "reason", "unclear"),
     [
-        ([{"total-amount": ""}], "unreadable_statement", "no period, total or currency"),
-        ([{"total-amount": "82,5"}], "unreadable_statement", "cannot be read"),
-        ([{"settlement-start-date": "01/01/2026"}], "unreadable_statement", "cannot be read"),
-        ([{}, {"total-amount": "82.51"}], "unreadable_statement", "two different things"),
-        ([{"currency": "USD"}], "unsupported_currency", "not in AED"),
-        ([{"currency": ""}], "unreadable_statement", "no period, total or currency"),
+        ([{"total-amount": "82,5"}], "unreadable_amount", ["total"]),
+        ([{}, {"total-amount": "82.51"}], "conflicting_statement_facts", ["total"]),
+        ([{"settlement-start-date": "01/02/2026"}], "unreadable_date", ["period_start"]),
+        ([{}, {"settlement-end-date": "2026-01-15"}], "conflicting_statement_facts", ["period_end"]),
+        ([{"total-amount": ""}], None, []),
+        ([{"settlement-start-date": "", "settlement-end-date": ""}], None, []),
     ],
 )
-def test_a_settlement_that_cannot_be_trusted_ends_the_upload(owner_browser, raw_folder, facts, code, says):
-    upload = ready(owner_browser, report(SETTLEMENT, [*(FACTS | change for change in facts), *LINES]))
-    body = ended(validate(owner_browser, upload), code, raw_folder)
-    (problem,) = body["problems"].values()
-    assert problem["code"] == code and says in problem["detail"]
-    assert (body["statements"], body["payouts"], body["rows"]["read"]) == ([], [], 0), "no figures of a refused file"
+def test_unclear_facts_are_held_and_the_lines_are_still_converted(owner_browser, facts, reason, unclear):
+    body = validated(owner_browser, report(SETTLEMENT, [*(FACTS | change for change in facts), *LINES]))
+    assert body["rows"]["converted"] == 4
+    assert {row["reason"] for row in body["held_for_review"]["items"]} == ({reason} if reason else set())
+    (statement,) = body["converted"]["statements"]
+    assert statement["unclear"] == unclear
+    if statement["stated_total"] is None:
+        assert (statement["balance"], statement["difference"]) == ("not_possible", None)
+        assert body["converted"]["payouts"] == [], "a total that is not clear is no payout"
+    else:
+        assert statement["balance"] == "passed"
+        assert statement["period_is_from_rows"] is True
+        assert (statement["period_start"], statement["period_end"]) == ("2026-01-05", "2026-01-05")
+
+
+@pytest.mark.parametrize("currency", ["USD", ""])
+def test_a_settlement_in_another_currency_is_held_as_a_whole(owner_browser, currency):
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS | {"currency": currency}, *LINES]))
+    assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (0, 5)
+    (reason,) = body["held_for_review"]["reasons"]
+    assert (reason["reason"], reason["amount"]) == ("unsupported_currency", "0.00"), "dollars are not added up as AED"
+    assert (body["converted"]["totals"], body["converted"]["payouts"]) == ([], [])
 
 
 def test_repeated_facts_and_several_settlements_and_files(owner_browser):
@@ -197,12 +215,20 @@ def test_repeated_facts_and_several_settlements_and_files(owner_browser):
         report(SETTLEMENT, [FACTS | row for row in LINES[2:]]),  # the rest of S-1, with its facts on each row
     ]
     body = validated(owner_browser, files)
-    assert [(s["statement_ref"], s["balance"]) for s in body["statements"]] == [("S-1", "passed"), ("S-2", "passed")]
-    assert [payout["amount"] for payout in body["payouts"]] == ["82.50", "100.00"]
+    assert [(s["statement_ref"], s["balance"]) for s in body["converted"]["statements"]] == [
+        ("S-1", "passed"),
+        ("S-2", "passed"),
+    ]
+    assert [payout["amount"] for payout in body["converted"]["payouts"]] == ["82.50", "100.00"]
 
 
 def test_a_report_without_rows(owner_browser, raw_folder):
     ended(validate(owner_browser, ready(owner_browser, report(SETTLEMENT, []))), "no_rows", raw_folder)
+
+
+def test_an_empty_report_does_not_stop_the_other_file(owner_browser):
+    body = validated(owner_browser, [report(SETTLEMENT, []), report(SETTLEMENT, [FACTS, *LINES])])
+    assert (body["problems"], body["rows"]["converted"]) == ({}, 4)
 
 
 def test_too_many_statements(owner_browser, raw_folder, monkeypatch):
@@ -217,8 +243,14 @@ def test_only_the_first_quarantined_rows_are_sent(owner_browser, monkeypatch):
     monkeypatch.setattr(validation, "MAX_LABELS", 3)
     odd = [line("Order", "New", f"Label {number}", "1") for number in range(5)]
     body = validated(owner_browser, report(SETTLEMENT, [FACTS, *odd]))
-    assert (body["rows"]["quarantined"], len(body["quarantined"]), len(body["unknown_labels"])) == (5, 2, 2)
-    assert body["unknown_labels"][0] == {"label": None, "rows": 2, "amount": "2.00"}, "the rest is counted together"
+    assert (
+        body["rows"]["held_for_review"],
+        len(body["held_for_review"]["items"]),
+        len(body["held_for_review"]["unknown_labels"]),
+    ) == (5, 2, 2)
+    assert body["held_for_review"]["unknown_labels"][0] == {"label": None, "rows": 2, "amount": "2.00"}, (
+        "the rest is counted together"
+    )
 
 
 @pytest.mark.parametrize(
@@ -229,7 +261,7 @@ def test_only_the_first_quarantined_rows_are_sent(owner_browser, monkeypatch):
         (("refund", "itemprice", "tax"), "vat"),
         (("order", "promotion", "principal"), "sale"),
         (("refund", "itemfees", "refundcommission"), "fee"),
-        (("othertransaction", "othertransaction", "previousreserveamountbalance"), "reserve_released"),
+        (("other-transaction", "other-transaction", "Previous Reserve Amount Balance"), "reserve_released"),
         (("othertransaction", "othertransaction", "warehousedamage"), "adjustment"),
         (("servicefee", "costofadvertising", "transactiontotalamount"), "fee"),
         # Known words in the wrong place are not known
@@ -242,7 +274,7 @@ def test_only_the_first_quarantined_rows_are_sent(owner_browser, monkeypatch):
     ],
 )
 def test_amazon_labels(labels, kind):
-    assert amazon_line_type(*labels) == kind
+    assert amazon_line_type(*map(key, labels)) == kind
 
 
 # Amazon.ae orders
@@ -265,20 +297,20 @@ def test_orders(owner_browser):
     ]
     body = validated(owner_browser, report(ORDERS, rows))
     assert body["rows"]["ignored"] == {"cancelled": 1, "not_shipped": 1}
-    assert body["orders"] == {
+    assert body["converted"]["orders"] == {
         "orders": 2,
         "quantity": 4,
         "item_price": "100.00",
         "vat": "2.38",
         "item_price_includes_vat": None,
     }
-    assert [(row["row_number"], row["reason"], row["amount"]) for row in body["quarantined"]] == [
+    assert [(row["row_number"], row["reason"], row["amount"]) for row in body["held_for_review"]["items"]] == [
         (6, "unknown_line_type", "50.00"),
         (7, "unreadable_amount", "50.00"),
         (8, "unsupported_currency", None),
-        (9, "unreadable_reference", "50.00"),
+        (9, "missing_sku", "50.00"),
     ]
-    assert body["statements"] == body["payouts"] == []
+    assert body["converted"]["statements"] == body["converted"]["payouts"] == []
 
 
 # Noon
@@ -308,19 +340,19 @@ def test_noon_with_either_sign_gives_the_same_figures(owner_browser, sign):
         noon("Return", "-40.00", f"{other}4.00", f"{other}0.20", "-35.80"),
     ]
     body = validated(owner_browser, report(NOON_STATEMENT, rows, ","), "noon")
-    (statement,) = body["statements"]
+    (statement,) = body["converted"]["statements"]
     assert totals(statement) == {"sale": "100.00", "refund": "-40.00", "fee": "-6.00", "vat": "-0.30"}
     assert (statement["statement_ref"], statement["read_total"]) == ("P-1", "53.70")
     assert (statement["balance"], statement["stated_total"]) == ("not_possible", None), "never shown as passed"
-    assert (statement["period_start"], body["rows"]["quarantined"]) == ("2026-01-31", 0)
+    assert (statement["period_start"], body["rows"]["held_for_review"]) == ("2026-01-31", 0)
 
 
 @pytest.mark.parametrize(
     ("row", "reason", "amount"),
     [
         (noon("Order", "100.00", "-10.00", "", "89.99"), "amounts_do_not_add_up", "89.99"),
-        (noon("Order", "100.00", "10.00", "", "90.00"), "amounts_do_not_add_up", "90.00"),  # the other sign
-        (noon("Return", "40.00", "", "", "40.00"), "amounts_do_not_add_up", "40.00"),  # a refund that adds money
+        (noon("Order", "100.00", "10.00", "", "90.00"), "conflicting_signs", "90.00"),  # the other sign
+        (noon("Return", "40.00", "", "", "40.00"), "conflicting_signs", "40.00"),  # a refund that adds money
         (noon("Balance Transfer", "", "", "", "0"), "unknown_line_type", "0.00"),
         (noon("Payout", "", "", "", "-500.00"), "unknown_line_type", "-500.00"),
         (noon("Order", "100.00", "-10.00", "", "90.00", Currency="SAR"), "unsupported_currency", None),
@@ -332,9 +364,9 @@ def test_noon_with_either_sign_gives_the_same_figures(owner_browser, sign):
 def test_noon_rows_that_are_not_certain(owner_browser, row, reason, amount):
     good = noon("Order", "100.00", "-10.00", "-0.50", "89.50")
     body = validated(owner_browser, report(NOON_STATEMENT, [good, good, row], ","), "noon")
-    (found,) = body["quarantined"]
+    (found,) = body["held_for_review"]["items"]
     assert (found["row_number"], found["reason"], found["amount"]) == (4, reason, amount)
-    assert totals(body["statements"][0]) == {"sale": "200.00", "fee": "-20.00", "vat": "-1.00"}
+    assert totals(body["converted"]["statements"][0]) == {"sale": "200.00", "fee": "-20.00", "vat": "-1.00"}
 
 
 def test_payouts_among_noon_transactions_are_not_sales(owner_browser):
@@ -358,13 +390,13 @@ def test_payouts_among_noon_transactions_are_not_sales(owner_browser):
         row("Balance Transfer", other="85", total="85"),
     ]
     body = validated(owner_browser, report(NOON_NOTED, rows, ","), "noon")
-    assert body["payouts"] == [{"payout_ref": "PAY-1", "paid_on": "2026-01-10", "amount": "-85.00"}]
-    assert totals(body["statements"][0]) == {"sale": "100.00", "fee": "-10.00", "adjustment": "-5.00"}
-    assert [r["reason"] for r in body["quarantined"]] == ["unreadable_reference", "unknown_line_type"]
+    assert body["converted"]["payouts"] == [{"payout_ref": "PAY-1", "paid_on": "2026-01-10", "amount": "-85.00"}]
+    assert totals(body["converted"]["statements"][0]) == {"sale": "100.00", "fee": "-10.00", "adjustment": "-5.00"}
+    assert [r["reason"] for r in body["held_for_review"]["items"]] == ["unreadable_reference", "unknown_line_type"]
 
 
 def read(kind, *rows):
-    return list(Reader(kind).read(lambda: iter(rows)))
+    return list(Reader(kind).read(lambda: map(Record, rows)))
 
 
 def test_a_named_noon_fee():
@@ -393,18 +425,125 @@ def test_the_noon_payout_summary(owner_browser):
 
     rows = [payout("P-1", "1,000.00", "100", "150", "750.00"), payout("P-2", "1000", "0", "150", "840")]
     body = validated(owner_browser, report(NOON_PAYOUTS, rows, ";"), "noon")
-    assert body["payouts"] == [{"payout_ref": "P-1", "paid_on": "2026-01-31", "amount": "750.00"}]
-    assert (body["statements"], body["quarantined"][0]["reason"]) == ([], "amounts_do_not_add_up")
+    assert body["converted"]["payouts"] == [{"payout_ref": "P-1", "paid_on": "2026-01-31", "amount": "750.00"}]
+    assert (body["converted"]["statements"], body["held_for_review"]["items"][0]["reason"]) == (
+        [],
+        "amounts_do_not_add_up",
+    )
     assert "AE07" not in json.dumps(body)
 
 
-def test_a_settlement_is_read_without_the_database():
-    reader = Reader("amazon_ae_settlement_v2")
-    row = {"statement_ref": "1", "amount": "5", "line_type": "Order", "amount_type": "ItemPrice"}
-    outcomes = list(reader.read(lambda: iter([row | {"fee_name": "Principal", "posted_on": "2026-01-01"}])))
-    assert outcomes[0].lines[0].amount == D(5)
-    with pytest.raises(CannotValidate, match="unreadable_statement"):
-        reader.amazon.check()
+def test_the_facts_can_stand_on_the_last_row():
+    line = {"statement_ref": "1", "amount": "5", "line_type": "Order", "amount_type": "ItemPrice"}
+    line |= {"fee_name": "Principal", "posted_on": "2026-01-01"}
+    first, second = read("amazon_ae_settlement_v2", line, {"statement_ref": "1", "currency": "AED"})
+    assert (first.lines[0].amount, second.ignored) == (D(5), "statement_header")
+
+
+# Two columns for one thing
+
+
+def test_a_fee_with_and_without_vat(owner_browser):
+    """Rows in which only one of the two is filled are clear. The others are held with both names."""
+    headers = [*NOON_NOTED, "Referral Fee"]
+
+    def row(with_vat, without, total):
+        shared = {"Reference Nr": "R", "Transaction Date": "2026-01-10", "Transaction Type": "Order", "Currency": "AED"}
+        fees = {"Referral Fee including VAT": with_vat, "Referral Fee": without}
+        return shared | fees | {"Net Proceeds": "100", "Total": total}
+
+    rows = [row("-10.50", "", "89.50"), row("", "-10", "90"), row("-10.50", "-10", "89.50"), row("0", "0.00", "100")]
+    body = validated(owner_browser, report(headers, rows, ","), "noon")
+    assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (3, 1)
+    (held,) = body["held_for_review"]["items"]
+    assert (held["row_number"], held["reason"], held["amount"]) == (4, "conflicting_columns", "89.50")
+    assert held["label"] == "referral-fee-including-vat / referral-fee"
+    assert body["converted"]["totals"] == [
+        {"line_type": "fee", "lines": 2, "amount": "-20.50"},
+        {"line_type": "sale", "lines": 3, "amount": "300.00"},
+    ]
+
+
+def test_the_name_of_a_fee_says_that_vat_is_in_it():
+    layout = Layout([("referral-fee", "fee_referral"), ("referral-fee-including-vat", "fee_referral")])
+    assert layout.record(["", "-1"]).including_vat == {"fee_referral"}
+    assert layout.record(["-1", ""]).including_vat == set()
+    assert layout.record(["-1", "-1.00"]).conflicts == {}
+    assert layout.record(["-1", "-1.05"]).conflicts == {"fee_referral": "referral-fee / referral-fee-including-vat"}
+
+
+# Dates with slashes
+
+
+@pytest.mark.parametrize(
+    ("other", "read_as"),
+    [("31/01/2026", "2026-02-01"), ("01/31/2026", "2026-01-02"), ("02/02/2026", None)],
+)
+def test_slashes_are_read_if_the_file_proves_their_order(owner_browser, other, read_as):
+    rows = [noon("Order", "1", "", "", "1", **{"Statement Date": day}) for day in ("01/02/2026", other)]
+    body = validated(owner_browser, report(NOON_STATEMENT, rows, ","), "noon")
+    held = body["held_for_review"]["items"]
+    if read_as:
+        assert held == []
+        (statement,) = body["converted"]["statements"]
+        assert read_as in (statement["period_start"], statement["period_end"])
+    else:
+        assert [(row["row_number"], row["reason"]) for row in held] == [(2, "unreadable_date")]
+
+
+def test_two_orders_of_slashes_in_one_file_prove_nothing(owner_browser):
+    days = ("31/01/2026", "01/31/2026", "01/02/2026")
+    rows = [noon("Order", "1", "", "", "1", **{"Statement Date": day}) for day in days]
+    body = validated(owner_browser, report(NOON_STATEMENT, rows, ","), "noon")
+    assert [row["row_number"] for row in body["held_for_review"]["items"]] == [4], "the first two can mean one day only"
+
+
+def test_as_many_rows_with_one_sign_as_with_the_other():
+    base = {"statement_date": "2026-01-01", "currency": "AED", "line_type": "Order", "sale_amount": "10"}
+    rows = [base | {"fee_referral": fee, "net_amount": "9"} for fee in ("1", "-1")] + [base | {"net_amount": "10"}]
+    assert [row.reason for row in read("noon_statement_report", *rows)] == ["conflicting_signs"] * 2 + [None]
+
+
+# Labels, headers and products that are written a little differently
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        ("ORDER", "Item Fees", "FBA per unit fulfilment fees"),
+        ("Order", "ItemFees", "FBAPerUnitFulfillmentFee"),
+        ("order", "item_fees", "Commissions"),
+    ],
+)
+def test_a_known_label_with_another_spelling(owner_browser, labels):
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS, line(*labels, "-1.00")]))
+    assert body["converted"]["totals"] == [{"line_type": "fee", "lines": 1, "amount": "-1.00"}]
+
+
+@pytest.mark.parametrize("label", ["FBA Per Unit Fulfillment Fee Adjustment", "Commision", "Principal 2", "عمولة"])
+def test_a_similar_label_is_not_the_same(owner_browser, label):
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS, line("Order", "ItemFees", label, "-1.00")]))
+    assert body["converted"]["totals"] == []
+    assert body["held_for_review"]["unknown_labels"][0]["label"] == f"Order / ItemFees / {label}"
+
+
+def test_a_strange_product_never_breaks_an_upload(owner_browser):
+    products = ["x" * 5000, "كوب أحمر", "=cmd()", "a/b\\c", "MUG@HOME", "someone@example.com", "", "🫖"]
+    rows = [line("Order", "ItemPrice", "Principal", "1.00", sku=product) for product in products]
+    assert validated(owner_browser, report(SETTLEMENT, [FACTS, *rows]))["rows"]["converted"] == len(products)
+
+
+def test_the_open_checks_are_shown_with_every_result(owner_browser):
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS, *LINES]))
+    assert [check["code"] for check in body["to_check_on_a_live_export"]] == ["date_format", "amazon_labels"]
+    codes = {code for code, _, _ in validation.TO_CHECK}
+    assert codes == {
+        "noon_fee_sign",
+        "noon_partner_sku_header",
+        "amazon_item_price_vat",
+        "date_format",
+        "amazon_labels",
+    }
 
 
 # The rows, as the locked-down process gives them
@@ -469,7 +608,7 @@ def excel_settlement(dates="") -> bytes:
 
 def test_an_excel_settlement(owner_browser, tmp_path):
     raw = excel_settlement()
-    (statement,) = validated(owner_browser, raw, file_type="xlsx")["statements"]
+    (statement,) = validated(owner_browser, raw, file_type="xlsx")["converted"]["statements"]
     assert (statement["read_total"], statement["difference"], statement["balance"]) == ("0.30", "0.00", "passed")
     pick = Pick(sheet=1, header_row=2, columns=[15, 7])
     rows, _, _ = rows_of(raw, "xlsx", pick, tmp_path=tmp_path)

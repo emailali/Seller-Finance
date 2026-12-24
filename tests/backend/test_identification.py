@@ -330,12 +330,14 @@ def test_a_noon_export_with_the_names_that_were_noted(owner_browser, owner):
     }, "the name tells whether VAT is in the fee"
 
 
-def test_a_fee_with_and_without_vat_side_by_side(owner_browser, raw_folder):
+def test_a_fee_with_and_without_vat_side_by_side(owner_browser):
+    """Shown to the person. Validate then holds only the rows in which the two disagree."""
     account = add_account(owner_browser, "noon")
     upload = inspected(owner_browser, table([*NOON_TRANSACTIONS, "Referral Fee including VAT"]))
     identify(owner_browser, upload, account)
-    body = ended(map_columns(owner_browser, upload), "repeated_columns", raw_folder)
-    assert "referral-fee / referral-fee-including-vat" in body["files"][0]["problem"]["detail"]
+    body = map_columns(owner_browser, upload).json()
+    assert (body["upload"]["state"], body["files"][0]["problem"]) == ("mapped", None)
+    assert body["files"][0]["sheets"][0]["double_columns"] == ["referral-fee / referral-fee-including-vat"]
 
 
 def test_a_noon_report_in_another_currency_is_not_read(owner_browser):
@@ -452,7 +454,7 @@ def test_a_processed_file_is_not_taken_again(owner_browser, account, owner, raw_
 
 
 @pytest.mark.parametrize("kind", KEPT)
-def test_a_missing_column_ends_the_upload(owner_browser, raw_folder, owner, kind):
+def test_a_missing_column_is_named_and_does_not_end_the_upload(owner_browser, owner, kind):
     account = add_account(owner_browser, reports.REPORTS[kind].marketplace)
     optional = reports.REPORTS[kind].optional
     assert reports.missing(kind, HEADERS[kind]) == []
@@ -461,9 +463,10 @@ def test_a_missing_column_ends_the_upload(owner_browser, raw_folder, owner, kind
         assert reports.missing(kind, without) == ([] if field in optional else [header])
     upload = inspected(owner_browser, table([h for h in HEADERS[kind] if reports.field_of(kind, h) != "currency"]))
     assert identify(owner_browser, upload, account).json()["upload"]["state"] == "identified"
-    body = ended(map_columns(owner_browser, upload), "missing_columns", raw_folder)
-    assert "no column for currency" in body["files"][0]["problem"]["detail"]
-    assert mappings(owner, account) == []
+    body = map_columns(owner_browser, upload).json()
+    assert body["upload"]["state"] == "mapped"
+    assert body["files"][0]["sheets"][0]["missing_columns"][0].startswith("currency")
+    assert "currency" not in mappings(owner, account)[0][2].values()
 
 
 def test_the_time_column_is_optional(owner_browser, account, owner):
@@ -473,11 +476,40 @@ def test_the_time_column_is_optional(owner_browser, account, owner):
     assert "posted-date-time" not in mappings(owner, account)[0][2]
 
 
-def test_a_column_that_appears_twice(owner_browser, account, raw_folder):
+def test_a_column_that_appears_twice(owner_browser, account):
     upload = inspected(owner_browser, table([*SETTLEMENT, "Amount"]))
     identify(owner_browser, upload, account)
-    body = ended(map_columns(owner_browser, upload), "repeated_columns", raw_folder)
-    assert "for amount." in body["files"][0]["problem"]["detail"]
+    body = map_columns(owner_browser, upload).json()
+    assert (body["upload"]["state"], body["files"][0]["sheets"][0]["double_columns"]) == ("mapped", ["amount"])
+
+
+@pytest.mark.parametrize(
+    ("kind", "header", "field"),
+    [
+        ("noon_transactions", "Partner SKUs/SKUs", "marketplace_sku"),
+        ("noon_transactions", "PARTNER  SKU", "marketplace_sku"),
+        ("noon_statement_detail", "Partner SKUs / SKUs", "marketplace_sku"),
+        ("noon_transactions", "Fullfilment & Logistics Fees", "fee_fulfilment"),
+        ("noon_transactions", "Fulfilment and Logistics Fee (incl. VAT)", "fee_fulfilment"),
+        ("noon_transactions", "Order No.", "order_ref"),
+        ("noon_statement_report", "Item Number", "item_ref"),
+        ("noon_statement_report", "Gross Sales", "sale_amount"),
+        # Not the same thing, so they are dropped
+        ("noon_transactions", "SKU", None),
+        ("noon_transactions", "Referral Fee excluding VAT", None),
+        ("noon_transactions", "Referral Fee VAT", None),
+        ("noon_statement_report", "Gross Sales (SAR)", None),
+        ("noon_statement_report", "Gross Sales (AED) last year", None),
+        ("amazon_ae_all_orders", "item-price-2", None),
+    ],
+)
+def test_other_ways_to_write_a_header(kind, header, field):
+    assert reports.field_of(kind, header) == field
+
+
+def test_two_headers_with_one_meaning_never_have_different_fields():
+    with pytest.raises(ValueError, match="too similar"):
+        reports.Report("noon", "test", frozenset(), {"fee": "fee_vat", "fees": "fee_name"})
 
 
 def test_a_dropped_column_may_appear_twice(owner_browser, account):

@@ -1,12 +1,13 @@
 import {
   checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
+  checkImportResult, checkPreview,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AdvisorFlag, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
-  ReportType, UploadFileType, UploadList, Validation,
+  ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -67,8 +68,12 @@ export interface UploadsApi {
   identifyUpload(id: string, accountId: string, report?: ReportType): Promise<Identification>;
   /** Accepts the columns that Identify showed. */
   mapUpload(id: string): Promise<Identification>;
-  /** Reads every row. Unknown rows are quarantined, and a statement that cannot be read ends the upload. */
+  /** Reads every row. What is not understood is held for review, and the rest is converted. */
   validateUpload(id: string): Promise<Validation>;
+  previewUpload(id: string): Promise<Preview>;
+  /** Saves exactly what this preview showed. Use one key for each confirmation, and send it again on a retry. */
+  confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string): Promise<ImportResult>;
+  uploadResult(id: string): Promise<ImportResult>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -174,6 +179,11 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       }),
     mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
     validateUpload: (id) => request(`${upload(id)}/validate`, checkValidation, { method: "POST" }),
+    previewUpload: (id) => request(`${upload(id)}/preview`, checkPreview, { method: "POST" }),
+    confirmUpload: (id, previewFingerprint, key) => request(`${upload(id)}/confirm`, checkImportResult, {
+      method: "POST", body: { preview_fingerprint: previewFingerprint }, key,
+    }),
+    uploadResult: (id) => request(`${upload(id)}/result`, checkImportResult),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),

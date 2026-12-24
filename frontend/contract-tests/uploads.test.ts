@@ -119,7 +119,7 @@ test("a report is identified and mapped, and unknown columns are dropped", async
   assert.equal(refusal.files[0].problem?.code, "unknown_report");
 });
 
-test("rows are read, and what is unknown or does not balance is shown", async () => {
+test("rows are read, shown and saved after a confirmation", async () => {
   const [account] = await owner.run((api) => api.listMarketplaceAccounts());
   const row = (values: Record<string, string>) => SETTLEMENT.split("\t").map((name) => values[name] ?? "").join("\t");
   const facts = {
@@ -145,18 +145,36 @@ test("rows are read, and what is unknown or does not balance is shown", async ()
   };
   const found = await validated("88.00");
   assert.equal(checkWire(found.upload).state, "validated");
-  assert.deepEqual(found.rows, { read: 3, understood: 1, ignored: { statement_header: 1 }, quarantined: 1 });
-  const [statement] = found.statements;
+  assert.deepEqual(found.rows, { read: 3, converted: 1, ignored: { statement_header: 1 }, held_for_review: 1 });
+  const [statement] = found.converted.statements;
   assert.deepEqual([statement.balance, statement.read_total, statement.difference], ["failed", "87.50", "-0.50"]);
   assert.deepEqual(statement.totals, [{ line_type: "sale", lines: 1, amount: "100.00" }]);
-  assert.deepEqual(found.unknown_labels, [{ label: "Order / ItemPrice / Never seen", rows: 1, amount: "-12.50" }]);
-  assert.equal(found.quarantined[0].reason, "unknown_line_type");
+  assert.deepEqual(found.held_for_review.unknown_labels, [{ label: "Order / ItemPrice / Never seen", rows: 1, amount: "-12.50" }]);
+  assert.equal(found.held_for_review.items[0].reason, "unknown_line_type");
   assert.doesNotMatch(JSON.stringify(found), /Fatima/);
-  await owner.run((api) => api.cancelUpload(found.upload.id));
+  assert.deepEqual(found.to_check_on_a_live_export.map((check) => check.code), ["date_format", "amazon_labels"]);
 
-  const refusal = await validated("");
-  assert.equal(refusal.upload.state, "failed");
-  assert.equal(Object.values(refusal.problems)[0].code, "unreadable_statement");
+  const { id } = found.upload;
+  await owner.refused(409, /was not saved/, (api) => api.uploadResult(id));
+  const preview = await owner.run((api) => api.previewUpload(id));
+  assert.deepEqual(preview.converted, found.converted);
+  assert.deepEqual(preview.replaces, { statements: [], order_lines: 0 });
+  assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
+  const fingerprint = preview.preview_fingerprint ?? "";
+  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1"));
+  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1"));
+  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1"));
+  assert.equal(checkWire(result.upload).state, "processed");
+  assert.deepEqual([result.converted, result.held_for_review], [preview.converted, preview.held_for_review]);
+  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1")), result);
+  assert.deepEqual(await owner.run((api) => api.uploadResult(id)), result);
+
+  const unclear = await validated("");
+  assert.equal(unclear.upload.state, "validated");
+  assert.equal(unclear.converted.statements[0].balance, "not_possible");
+  const newer = await owner.run((api) => api.previewUpload(unclear.upload.id));
+  assert.deepEqual(newer.replaces.statements, [{ statement_ref: "S-1", lines: 1, total: "100.00" }]);
+  await owner.run((api) => api.cancelUpload(unclear.upload.id));
 });
 
 test("files that are refused", async () => {

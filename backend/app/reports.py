@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, get_args
 
 from app.marketplace_accounts import Marketplace
@@ -33,17 +33,59 @@ class Report:
     signature: frozenset[str]  # a sheet with a column for each of these fields is this report
     fields: dict[str, str]  # header to allowlisted field. Headers with the same field are other names for one column
     optional: frozenset[str] = frozenset()  # fields
+    _by_meaning: dict[str, str] = field(init=False, default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for header, name in self.fields.items():
+            if self.fields[self._by_meaning.setdefault(meaning(header), header)] != name:
+                raise ValueError(f"{header} is too similar to another column of the {self.title}")
+
+    def known(self, header: str) -> str | None:
+        """The name in `fields` for a header from a file, or None if the column is dropped."""
+        name = normal(header)
+        return name if name in self.fields else self._by_meaning.get(meaning(header))
 
     def found(self, headers: list[str]) -> dict[str, list[str]]:
-        """Each field, with the headers that hold it."""
-        names = [normal(header) for header in headers]
+        """Each field, with the known headers that hold it."""
+        names = [name for header in headers if (name := self.known(header))]
         return {
-            field: [name for name in names if self.fields.get(name) == field]
+            field: [name for name in names if self.fields[name] == field]
             for field in dict.fromkeys(self.fields.values())
         }
 
     def usual_header(self, field: str) -> str:
         return next(header for header, known in self.fields.items() if known == field)
+
+
+def normal(header: str) -> str:
+    """Forgives what a spreadsheet program changes: capitals, spaces at the ends, and a space or _ for a hyphen."""
+    return re.sub(r"[\s_-]+", "-", unicodedata.normalize("NFKC", header).strip().casefold())
+
+
+_SPELLINGS = {
+    "fullfilment": "fulfillment",  # Noon's own
+    "fulfilment": "fulfillment",
+    "fullfillment": "fulfillment",
+    "logistic": "logistics",
+    "no": "number",
+    "nr": "number",
+    "num": "number",
+    "incl": "including",
+    "inc": "including",
+}
+
+
+def words(text: str) -> list[str]:
+    """The words of a header or label without capitals, signs, plurals and known typos. No other word is changed."""
+    found = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())
+    found = [_SPELLINGS.get(word, word) for word in found]
+    return [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in found]
+
+
+def meaning(header: str) -> str:
+    """Two headers with the same meaning are the same column. "Including VAT" stays a difference, and so does another
+    currency. AED can go, because no report is in any other, and each row still has to say its currency."""
+    return "-".join(word for word in words(header) if word not in ("aed", "and"))
 
 
 def _any(field: str, *headers: str) -> dict[str, str]:
@@ -54,6 +96,8 @@ def _fee(field: str, *headers: str) -> dict[str, str]:
     """Real Noon exports can say "including VAT". The stored mapping keeps the name found, so Validate can tell."""
     return _any(field, *headers, *(f"{header}-including-vat" for header in headers))
 
+
+_PARTNER_SKU = _any("marketplace_sku", "partner-sku", "partner-skus", "partner-skus/skus")
 
 REPORTS: dict[ReportType, Report] = {
     "amazon_ae_settlement_v2": Report(
@@ -106,7 +150,7 @@ REPORTS: dict[ReportType, Report] = {
             "order-nr": "order_ref",
             "item-nr": "item_ref",
             **_any("transaction_ref", "reference-number", "reference-nr"),
-            "partner-sku": "marketplace_sku",
+            **_PARTNER_SKU,
             "fee-name": "fee_name",
             "item-status": "order_status",
             "ordered-date": "ordered_on",
@@ -136,7 +180,7 @@ REPORTS: dict[ReportType, Report] = {
             "order-date": "ordered_on",
             "transaction-date": "posted_on",
             "title": "fee_name",  # a product, a fee or a payout, depending on the row
-            **_any("marketplace_sku", "partner-sku", "partner-skus"),
+            **_PARTNER_SKU,
             "transaction-type": "line_type",
             "currency": "currency",
             "net-proceeds": "sale_amount",
@@ -144,9 +188,6 @@ REPORTS: dict[ReportType, Report] = {
             **_fee(
                 "fee_fulfilment",
                 "fulfillment-&-logistic-fee",
-                "fulfillment-&-logistics-fee",
-                "fulfillment-&-logistics-fees",
-                "fulfilment-&-logistics-fees",
                 "fullfilment-&-logistics-fees",
             ),
             **_any("shipping_credit", "shipping-credits", "shipping-credits/subsidies"),
@@ -157,7 +198,7 @@ REPORTS: dict[ReportType, Report] = {
             **_fee("other_amount", "others"),
             "total": "net_amount",
         },
-        # Real files can have other names. Validate notices a dropped amount, because each row must add up to its total.
+        # Validate notices a dropped amount, because each row must add up to its total.
         optional=frozenset(
             {"item_ref", "ordered_on", "fee_name", "other_order_fee", "order_subsidy", "non_order_subsidy"}
         ),
@@ -171,7 +212,7 @@ REPORTS: dict[ReportType, Report] = {
             "invoice-date": "posted_on",
             "order-nr": "order_ref",
             "item-nr": "item_ref",
-            "partner-sku": "marketplace_sku",
+            **_PARTNER_SKU,
             "transaction-type": "line_type",
             "currency": "currency",
             "quantity": "quantity",
@@ -181,7 +222,7 @@ REPORTS: dict[ReportType, Report] = {
             "shipping-/-directship-fee-(aed)": "fee_shipping",
             "payment-/-cod-fee-(aed)": "fee_payment",
             "penalties-/-adjustments-(aed)": "fee_adjustment",
-            "vat-on-fees-5%-(aed)": "fee_vat",
+            **_any("fee_vat", "vat-on-fees-5%-(aed)", "vat-on-fees-(aed)"),
             "net-payable-(aed)": "net_amount",
             "payout-id": "payout_ref",
         },
@@ -211,11 +252,6 @@ assert set(REPORTS) == set(get_args(ReportType))
 MARKETPLACES: dict[Marketplace, str] = {"amazon_ae": "Amazon.ae", "noon": "Noon"}
 
 
-def normal(header: str) -> str:
-    """Forgives what a spreadsheet program changes: capitals, spaces at the ends, and a space or _ for a hyphen."""
-    return re.sub(r"[\s_-]+", "-", unicodedata.normalize("NFKC", header).strip().casefold())
-
-
 def recognise(headers: list[str]) -> ReportType | None:
     for kind, report in REPORTS.items():
         found = report.found(headers)
@@ -226,10 +262,13 @@ def recognise(headers: list[str]) -> ReportType | None:
 
 def field_of(kind: ReportType, header: str) -> str | None:
     """None means that the column is dropped."""
-    return REPORTS[kind].fields.get(normal(header))
+    report = REPORTS[kind]
+    known = report.known(header)
+    return report.fields[known] if known else None
 
 
 def missing(kind: ReportType, headers: list[str]) -> list[str]:
+    """Shown to the person. The rows are still read, and those that need the column are held for review."""
     report = REPORTS[kind]
     return [
         report.usual_header(field)
@@ -239,13 +278,13 @@ def missing(kind: ReportType, headers: list[str]) -> list[str]:
 
 
 def repeated(kind: ReportType, headers: list[str]) -> list[str]:
-    """Columns that are kept and appear twice, also under another name, so it is unclear which one counts."""
+    """Columns that are kept and appear twice, also under another name. A row with two different values is held."""
     return [" / ".join(dict.fromkeys(names)) for names in REPORTS[kind].found(headers).values() if len(names) > 1]
 
 
 def mapping(kind: ReportType, headers: list[str]) -> dict[str, str]:
     """What is stored. It has the names from the list above only, never a name that came from a file."""
-    present = {normal(header) for header in headers}
+    present = {REPORTS[kind].known(header) for header in headers}
     return {header: field for header, field in REPORTS[kind].fields.items() if header in present}
 
 

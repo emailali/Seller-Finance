@@ -171,8 +171,16 @@ kind has a field: `sale_amount`, `refund_amount`, `net_amount`, `reserve_amount`
 `quarantined_lines` keeps the reason, the row number, the amount if it could be read, and allowlisted fields. It never
 keeps the full raw row, because an unknown column may contain buyer PII. The table has typed columns only. Quarantined lines are in no total.
 
-To settle before Process writes rows (Day 16): `row_number` is unique for a file, but a workbook can hold the same report on several
-sheets. And a Noon transactions export names no statement, while `statements.statement_ref` is required.
+Migration 14 settled two questions for Process:
+
+- **Sheet:** a workbook can hold the same report on several sheets, so a row is now unique by file, `sheet_number` and `row_number`.
+- **Reference:** `statement_ref` is `export-<first day>-<last day>` for an export that names no statement, and `payout-<number>` for a row of a
+  payout summary, so that it does not replace the statement with the same number. `period_is_from_rows` is true when the report did
+  not state its period.
+
+It also added the new quarantine reasons, `order_lines.printed_vat`, and `order_lines.price_includes_vat`, which is empty until it is known.
+
+The shown result of an import is kept in `calculation_runs` with `engine_version = 'import-1'`. It is not a calculation of a report.
 
 ## Buyer PII
 

@@ -232,7 +232,8 @@ test("no endpoint was added without a decision about its contract test", async (
     "POST /v1/expenses/{id}/restore", "POST /v1/expenses/{id}/reverse",
     "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
     "POST /v1/uploads/{id}/inspect", "POST /v1/uploads/{id}/cancel",
-    "POST /v1/uploads/{id}/identify", "POST /v1/uploads/{id}/map", "POST /v1/uploads/{id}/validate", "GET /v1/marketplace-accounts",
+    "POST /v1/uploads/{id}/identify", "POST /v1/uploads/{id}/map", "POST /v1/uploads/{id}/validate", "POST /v1/uploads/{id}/preview",
+    "POST /v1/uploads/{id}/confirm", "GET /v1/uploads/{id}/result", "GET /v1/marketplace-accounts",
     "POST /v1/marketplace-accounts",
   ];
   assert.deepEqual(described.sort(), known.sort());

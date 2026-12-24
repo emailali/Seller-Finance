@@ -137,7 +137,7 @@ def _check_vat(amount: Decimal, vat_amount: Decimal | None) -> None:
         raise AppError("The VAT amount must not be more than the amount.", 422)
 
 
-def _hash(content: dict[str, str | None]) -> str:
+def hash_of(content: dict[str, str | None]) -> str:
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -153,7 +153,7 @@ def _create_hash(body: NewExpense) -> str:
         "note": body.note,
         "treatment": body.treatment,
     }
-    return _hash(content)
+    return hash_of(content)
 
 
 router = APIRouter(prefix="/v1/expenses", tags=["expenses"])
@@ -332,7 +332,7 @@ def reverse_expense(
 ) -> Expense:
     """Adds an entry that cancels this one. Use one key for each reversal, and send it again on every retry."""
     asked_date = body.date if body else None
-    request_hash = _hash(
+    request_hash = hash_of(
         {
             "operation": "expense.reverse",
             "reversal_of": str(expense_id),

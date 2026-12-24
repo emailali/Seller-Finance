@@ -1,6 +1,6 @@
 import { toFils } from "./money.ts";
 import {
-  BALANCES, LINE_TYPES, QUARANTINE_REASONS, type Validation,
+  BALANCES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, type ImportResult, type Preview, type Validation,
   EXPENSE_CATEGORIES, FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES,
   UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
   type ExpenseList, type Identification, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
@@ -233,6 +233,9 @@ export function checkIdentification(value: unknown): Identification {
         // A missing value must not read as "dropped".
         if (column.field !== null) text(column.field, "columns.field");
       }
+      for (const key of ["missing_columns", "double_columns"]) {
+        for (const header of list(sheet[key], `sheets.${key}`)) text(header, `sheets.${key}`);
+      }
     }
   }
   return value as Identification;
@@ -242,58 +245,120 @@ const orNull = (value: unknown, check: (value: unknown, name: string) => void, n
   if (value !== null) check(value, name);
 };
 
-export function checkValidation(value: unknown): Validation {
-  const body = object(value, "validation");
+function checkTotals(value: unknown) {
+  for (const part of list(value, "totals")) {
+    const total = object(part, "totals");
+    oneOf(total.line_type, LINE_TYPES, "totals.line_type");
+    count(total.lines, "totals.lines");
+    amount(total.amount, "totals.amount");
+  }
+}
+
+function checkReading(body: Json) {
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
   oneOf(body.report_type, REPORT_TYPES, "report_type");
-  for (const entry of Object.values(object(body.problems, "problems"))) {
-    const problem = object(entry, "problems");
-    oneOf(problem.code, REPORT_PROBLEMS, "problems.code");
-    text(problem.detail, "problems.detail");
-  }
   const rows = object(body.rows, "rows");
-  for (const key of ["read", "understood", "quarantined"]) count(rows[key], `rows.${key}`, 0);
+  for (const key of ["read", "converted", "held_for_review"]) count(rows[key], `rows.${key}`, 0);
   for (const number of Object.values(object(rows.ignored, "rows.ignored"))) count(number, "rows.ignored");
-  for (const item of list(body.statements, "statements")) {
+
+  const converted = object(body.converted, "converted");
+  checkTotals(converted.totals);
+  for (const item of list(converted.statements, "statements")) {
     const statement = object(item, "statements");
     orNull(statement.statement_ref, text, "statements.statement_ref");
     for (const key of ["period_start", "period_end"]) orNull(statement[key], day, `statements.${key}`);
-    for (const key of ["quarantined_amount", "read_total"]) amount(statement[key], `statements.${key}`);
+    flag(statement.period_is_from_rows, "statements.period_is_from_rows");
+    for (const fact of list(statement.unclear, "statements.unclear")) text(fact, "statements.unclear");
+    for (const key of ["held_amount", "read_total"]) amount(statement[key], `statements.${key}`);
     for (const key of ["stated_total", "difference"]) orNull(statement[key], amount, `statements.${key}`);
     oneOf(statement.balance, BALANCES, "statements.balance");
-    for (const part of list(statement.totals, "statements.totals")) {
-      const total = object(part, "totals");
-      oneOf(total.line_type, LINE_TYPES, "totals.line_type");
-      count(total.lines, "totals.lines");
-      amount(total.amount, "totals.amount");
-    }
+    checkTotals(statement.totals);
   }
-  for (const item of list(body.payouts, "payouts")) {
+  for (const item of list(converted.payouts, "payouts")) {
     const payout = object(item, "payouts");
     text(payout.payout_ref, "payouts.payout_ref");
     orNull(payout.paid_on, day, "payouts.paid_on");
     amount(payout.amount, "payouts.amount");
   }
-  if (body.orders !== null) {
-    const orders = object(body.orders, "orders");
+  if (converted.orders !== null) {
+    const orders = object(converted.orders, "orders");
     for (const key of ["orders", "quantity"]) count(orders[key], `orders.${key}`, 0);
     for (const key of ["item_price", "vat"]) amount(orders[key], `orders.${key}`);
     if (orders.item_price_includes_vat !== null) fail("orders.item_price_includes_vat");
   }
-  for (const item of list(body.quarantined, "quarantined")) {
-    const row = object(item, "quarantined");
-    for (const key of ["file_id", "detail"]) text(row[key], `quarantined.${key}`);
-    for (const key of ["sheet", "label", "order_ref"]) orNull(row[key], text, `quarantined.${key}`);
-    count(row.row_number, "quarantined.row_number");
-    oneOf(row.reason, QUARANTINE_REASONS, "quarantined.reason");
-    orNull(row.amount, amount, "quarantined.amount");
+
+  const held = object(body.held_for_review, "held_for_review");
+  count(held.rows, "held_for_review.rows", 0);
+  amount(held.amount, "held_for_review.amount");
+  for (const item of list(held.reasons, "reasons")) {
+    const reason = object(item, "reasons");
+    oneOf(reason.reason, HELD_REASONS, "reasons.reason");
+    text(reason.detail, "reasons.detail");
+    count(reason.rows, "reasons.rows");
+    amount(reason.amount, "reasons.amount");
   }
-  for (const item of list(body.unknown_labels, "unknown_labels")) {
+  for (const item of list(held.unknown_labels, "unknown_labels")) {
     const entry = object(item, "unknown_labels");
     orNull(entry.label, text, "unknown_labels.label");
     count(entry.rows, "unknown_labels.rows");
     amount(entry.amount, "unknown_labels.amount");
   }
+  for (const item of list(held.items, "items")) {
+    const row = object(item, "items");
+    for (const key of ["file_id", "detail"]) text(row[key], `items.${key}`);
+    for (const key of ["sheet", "label", "order_ref"]) orNull(row[key], text, `items.${key}`);
+    count(row.row_number, "items.row_number");
+    oneOf(row.reason, HELD_REASONS, "items.reason");
+    orNull(row.amount, amount, "items.amount");
+  }
+  for (const item of list(body.to_check_on_a_live_export, "to_check_on_a_live_export")) {
+    const check = object(item, "to_check_on_a_live_export");
+    oneOf(check.code, LIVE_CHECKS, "to_check_on_a_live_export.code");
+    text(check.detail, "to_check_on_a_live_export.detail");
+  }
+}
+
+function checkReplaces(value: unknown) {
+  const replaces = object(value, "replaces");
+  count(replaces.order_lines, "replaces.order_lines", 0);
+  for (const item of list(replaces.statements, "replaces.statements")) {
+    const statement = object(item, "replaces.statements");
+    text(statement.statement_ref, "replaces.statement_ref");
+    count(statement.lines, "replaces.lines", 0);
+    amount(statement.total, "replaces.total");
+  }
+}
+
+export function checkValidation(value: unknown): Validation {
+  const body = object(value, "validation");
+  checkReading(body);
+  for (const entry of Object.values(object(body.problems, "problems"))) {
+    const problem = object(entry, "problems");
+    oneOf(problem.code, REPORT_PROBLEMS, "problems.code");
+    text(problem.detail, "problems.detail");
+  }
   return value as Validation;
+}
+
+export function checkPreview(value: unknown): Preview {
+  checkValidation(value);
+  const body = object(value, "preview");
+  orNull(body.preview_fingerprint, text, "preview_fingerprint");
+  checkReplaces(body.replaces);
+  for (const item of list(body.dropped_columns, "dropped_columns")) {
+    const dropped = object(item, "dropped_columns");
+    text(dropped.file_id, "dropped_columns.file_id");
+    orNull(dropped.sheet, text, "dropped_columns.sheet");
+    for (const header of list(dropped.headers, "dropped_columns.headers")) text(header, "dropped_columns.headers");
+  }
+  return value as Preview;
+}
+
+export function checkImportResult(value: unknown): ImportResult {
+  const body = object(value, "result");
+  checkReading(body);
+  text(body.confirmed_at, "confirmed_at");
+  checkReplaces(body.replaced);
+  return value as ImportResult;
 }

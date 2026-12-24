@@ -53,25 +53,43 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
 | --- | --- | --- |
 | Amount | `1250.50`, `-12`, `1,250.50`, at most 4 decimals | `1,50`, `(12.00)`, `AED 5`, `1e3`. An empty amount is missing, not zero |
 | Amount that Excel stores as a number | The stored text, rounded to the 15 digits that Excel shows. Never a float | More than 4 decimals after that |
-| Date | `2026-01-31`, `31.01.2026`, with or without a time, and Excel dates | `01/02/2026`, because it can be January or February |
+| Date | `2026-01-31`, `31.01.2026`, with or without a time, and Excel dates | `01/02/2026`, unless other dates prove the order |
 | Time with a zone | The date in the UAE | |
 | Time without a zone | The date as printed | |
+| Date with slashes | `31/01/2026` and `01/31/2026`, which can be read in one way only. `01/02/2026` is read if such dates in the same file prove the order | `01/02/2026` if nothing proves it, or if two dates disagree |
+| Product code | Anything up to 100 characters. It never stops a line of a statement | An order line without a usable code |
 | Order, statement or payout number | Letters, digits, `-` and `_`, up to 64 | All else, because it could be a name or a phone number |
 
 - **Sign of Noon's deductions:** Noon does not say whether a fee of 10 is written as 10 or -10. For each file, Validate tries both and
-  takes the one with which more rows give their own stated total. A row that then does not fit is quarantined.
+  takes the one with which more rows give their own stated total. A row that then does not fit is held as `amounts_do_not_add_up`, or as
+  `conflicting_signs` if it fits the other way only. If neither way wins, no such row is converted.
 - **Noon transactions:** a row called Payment or Payout is a payout, not a sale or a fee. A balance transfer is unknown and is quarantined.
 - **Amazon orders** are not lines of a statement. Cancelled, pending and unshipped orders are counted as ignored. Whether `item-price`
   includes VAT is not known, and the answer says so.
+- **Two columns for one fee**, such as "Referral Fee" and "Referral Fee including VAT": a row in which both have the same amount, or only
+  one is filled, is converted. A row in which they differ is held as `conflicting_columns`.
+- **Headers and labels:** capitals, spaces, signs, plurals and a short list of known spellings ("Fullfilment", "Nr", "incl.") make no
+  difference. No other similar name is accepted. "Including VAT" and another currency always stay a difference.
+- **Amazon statement facts** (period, total, payout date) that are unreadable or contradict each other are not used and are named in
+  `unclear`. The lines are still converted, and the balance is then `not_possible`.
 - **"Including VAT" fees** are shown as they are printed. Splitting the VAT off is part of the VAT fields (Day 19).
 
 **To confirm on live exports before a real seller:** all headers, `item-price` with or without VAT, the sign of Noon's deductions, the header
-of the partner SKU, the way dates are written (one with slashes would send every row to quarantine), and the Amazon and Noon labels in
+of the partner SKU, the way dates are written (unclear ones with slashes are held), and the Amazon and Noon labels in
 `lines.py`. The Amazon labels come from an unofficial list.
 - In the Noon transactions export, payouts and balance transfers are rows like any other. They are not sales or fees.
 - Noon does not document whether deductions are negative. Check it on a real export.
 - Whether `item-price` in the orders report includes VAT is not confirmed yet. The product owner checks it on a real export. Until
   then Validate must not assume it.
+
+## What is saved (Confirm, `backend/app/importing.py`)
+
+- Lines, payouts, order lines and held rows, with their sheet and row number. Amounts are saved as printed, with
+  `vat_treatment = 'unknown'` until Day 19. `price_includes_vat` of an order line is empty, because nobody knows it yet.
+- A Noon export that names no statement is saved as `export-<first day>-<last day>`. Rows of a later export inside that period are
+  ignored as already imported. A row on the last day of it is held, because the earlier export may have been made during that day.
+- **One source for each figure (Days 20 to 23):** a Noon transactions export, a Noon statement and a Noon payout summary can describe the same
+  money. All can be saved, and the app cannot always tell that they overlap. No figure may add one kind to another.
 
 ## VAT fields
 
@@ -139,6 +157,9 @@ VAT does not add up, or its amounts do not give the total that the row states.
 - It is in no reported figure, but it **is** in the statement balance, so the gap stays visible.
 - While lines are quarantined, every figure they could affect is at best `incomplete`.
 - A line leaves quarantine only through a new rule version followed by a Rebuild, or a member's recorded decision.
+- Every held row has one exact reason, from the list `REASONS` in `backend/app/validation.py`. It is saved apart from the lines, with
+  that reason, when the member confirms.
+- Holding rows never changes a stated total, and no total is adjusted to make a balance pass.
 - Nothing is guessed. A similar fee name is a suggestion for a person, not a classification.
 
 ## Statuses

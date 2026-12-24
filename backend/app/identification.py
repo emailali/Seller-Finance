@@ -42,11 +42,7 @@ from app.uploads import (
 ReportProblem = Literal[
     "unknown_report",
     "already_processed",
-    "missing_columns",
-    "repeated_columns",
     "no_rows",
-    "unreadable_statement",
-    "unsupported_currency",
     "too_many_statements",
 ]
 
@@ -68,6 +64,8 @@ class ReportSheet(BaseModel):
     is_used: bool  # false for a sheet that is not the chosen report. Nothing of it is imported
     header_row: int | None
     columns: list[Column]  # only for a sheet that is used
+    missing_columns: list[str]  # rows that need one of these will be held for review
+    double_columns: list[str]  # rows in which the two have different values will be held for review
 
 
 class ReportFile(BaseModel):
@@ -109,7 +107,7 @@ def identify_upload(
         if file_id not in problems and not any(recognise(sheet.headers) for sheet in found.sheets):
             problems[file_id] = ReportFileProblem(code="unknown_report", detail=_unknown_report())
     with member.transaction() as connection:
-        for file_id in _processed_before(connection, member.organization_id, [file[2] for file in files], upload_id):
+        for file_id in processed_before(connection, member.organization_id, [file[2] for file in files], upload_id):
             problems.setdefault(
                 file_id, ReportFileProblem(code="already_processed", detail="This file was already processed.")
             )
@@ -139,14 +137,14 @@ def identify_upload(
 
 @router.post("/{upload_id}/map")
 def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request: Request) -> Identification:
-    """Step 4. Keeps the columns that Identify showed with a field. A report without a needed column ends the upload."""
+    """Step 4. Keeps the columns that Identify showed with a field. A missing column does not end the upload."""
     steps: tuple[State, ...] = ("identified", "mapped")
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
         account_id, kind = identified_as(connection, member.organization_id, upload_id)
     findings = open_files(files, store, request)
 
-    problems = column_problems(findings, kind)
+    problems = file_problems(findings)
     if problems:
         refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, account_id, kind, findings, problems)
@@ -158,19 +156,6 @@ def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request:
                     _keep_mapping(connection, member, account_id, kind, sheet.headers)
             move_on(connection, member, upload_id, "mapped")
     return _answer(member, upload_id, account_id, kind, findings, problems)
-
-
-def column_problems(findings: dict[UUID, Findings], kind: ReportType) -> Problems:
-    problems = file_problems(findings)
-    for file_id, found in findings.items():
-        for sheet in used_sheets(found, kind):
-            if lacking := missing(kind, sheet.headers):
-                detail = f"This report has no column for {', '.join(lacking)}. Download it from the marketplace again."
-                problems.setdefault(file_id, ReportFileProblem(code="missing_columns", detail=detail))
-            elif twice := repeated(kind, sheet.headers):
-                detail = f"This report has more than one column for {', '.join(twice)}."
-                problems.setdefault(file_id, ReportFileProblem(code="repeated_columns", detail=detail))
-    return problems
 
 
 def _marketplace(connection: Connection, organization_id: UUID, account_id: UUID) -> Any:
@@ -202,7 +187,7 @@ def _unknown_report() -> str:
     return f"No known report was found in this file. The app can read these: {known}."
 
 
-def _processed_before(connection: Connection, organization_id: UUID, hashes: list[str], upload_id: UUID) -> list[UUID]:
+def processed_before(connection: Connection, organization_id: UUID, hashes: list[str], upload_id: UUID) -> list[UUID]:
     rows = connection.execute(
         """select here.id from app.upload_files here
            where here.organization_id = %s and here.upload_batch_id = %s and here.sha256 = any(%s) and exists (
@@ -295,6 +280,8 @@ def _answer(
             columns=[Column(header=header, field=field_of(found, header)) for header in sheet.headers]
             if found and used
             else [],
+            missing_columns=missing(found, sheet.headers) if found and used else [],
+            double_columns=repeated(found, sheet.headers) if found and used else [],
         )
 
     return Identification(

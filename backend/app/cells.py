@@ -6,6 +6,7 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from zoneinfo import ZoneInfo
 
 from app.inspection import Cell, Number
+from app.reports import words
 
 UAE = ZoneInfo("Asia/Dubai")
 
@@ -63,13 +64,26 @@ def quantity(cell: Cell) -> int | None:
 
 _TIME = r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?\s?(Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2})?)?"
 _YEAR_FIRST = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})" + _TIME, re.ASCII)
+_SLASHES = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})" + _TIME, re.ASCII)
 _DAY_FIRST = re.compile(r"([0-9]{2})\.([0-9]{2})\.([0-9]{4})" + _TIME, re.ASCII)
 
 
-def moment(cell: Cell, *, dates_from_1904: bool = False) -> tuple[date, datetime | None] | None:
+def day_comes_first(cell: Cell) -> bool | None:
+    """What a date with slashes proves. 31/01/2026 has the day first, 01/31/2026 has not, 01/02/2026 is unclear."""
+    match = None if isinstance(cell, Number) else _SLASHES.fullmatch(text_of(cell))
+    if match is None:
+        return None
+    first, second = int(match.group(1)), int(match.group(2))
+    return True if first > 12 >= second else False if second > 12 >= first else None
+
+
+def moment(
+    cell: Cell, *, dates_from_1904: bool = False, day_first: bool | None = None
+) -> tuple[date, datetime | None] | None:
     """The date in the UAE, and the exact time if the cell names its time zone. None for an empty cell.
 
-    01/02/2026 is not read, because it can be January or February. A time without a zone keeps the date as printed.
+    01/02/2026 is January or February. It is read only if `day_first` is known from the other dates of the same file.
+    A time without a zone keeps the date as printed.
     """
     text = text_of(cell)
     if not text:
@@ -84,6 +98,14 @@ def moment(cell: Cell, *, dates_from_1904: bool = False) -> tuple[date, datetime
             year, month, day = match.group(1, 2, 3)
         elif match := _DAY_FIRST.fullmatch(text):
             day, month, year = match.group(1, 2, 3)
+        elif match := _SLASHES.fullmatch(text):
+            first, second, year = match.group(1, 2, 3)
+            order = day_comes_first(cell)
+            if order is None:
+                order = True if first == second else day_first  # 05/05/2026 is the same either way
+            if order is None:
+                raise Unreadable
+            day, month = (first, second) if order else (second, first)
         else:
             raise Unreadable
         hour, minute, second, zone = match.group(4, 5, 6, 7)
@@ -130,6 +152,12 @@ def label(cell: Cell) -> str | None:
     return text if text and "@" not in text else None
 
 
+def sku(cell: Cell) -> str | None:
+    """Any product code or name that fits the database. None for one that looks like an email address."""
+    text = text_of(cell)
+    return text if text and len(text) <= 100 and not re.search(r"@\S+\.\S", text) else None
+
+
 def key(cell: Cell) -> str:
-    """For comparing labels: letters and digits only, in lower case."""
-    return re.sub(r"[^a-z0-9]", "", text_of(cell).lower())
+    """For comparing labels: without capitals, signs, plurals and known typos, and with the words joined."""
+    return "".join(words(text_of(cell)))

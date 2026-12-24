@@ -9,7 +9,7 @@ For engineers. It describes required behaviour and what exists today. It is not 
 | Uploads exist | In the API, with no screen yet. Synthetic files only until Gate S |
 | A cancelled or refused upload deletes its raw files | Yes, tested. `raw_deleted_at` is set only after the store confirms |
 | Raw files are deleted after 24 hours | **No.** Nothing does it until Day 17 |
-| Raw files are deleted after processing | **Not enforced. Do not claim it** |
+| Raw files are deleted after processing | Tried at once after saving, and `raw_deleted_at` says whether it worked. Nothing tries again until Day 17. **Do not claim it yet** |
 | Expenses are stored on a server | Yes. Only a demo build keeps them in the browser |
 | Tenants are isolated | Built and tested, also on staging. Gate S is still open |
 
@@ -30,7 +30,7 @@ Gate S.
 
 ## Raw-file lifecycle (required, partly built)
 
-Built on Days 11 and 12: rule 1, rule 2 for `cancelled` and `failed`, and rule 4. The store is a private bucket in Supabase Storage. The API refuses to use
+Built on Days 11 to 16: rule 1, rule 2 for `cancelled`, `failed` and `processed`, and rule 4. The store is a private bucket in Supabase Storage. The API refuses to use
 it when it is public or [keeps versions](https://supabase.com/blog/storage-versioning), because a versioned bucket keeps every
 deleted file. Supabase's database backups
 [do not include stored files](https://supabase.com/docs/guides/platform/backups).
