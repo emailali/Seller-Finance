@@ -29,7 +29,8 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 11: the upload contract (C12), streaming upload with limits, private storage, and cancelling with a confirmed deletion.
   Works on staging
 - [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones. Works on staging
-- [x] Day 13: Identify and Map for the Amazon.ae settlement (V2) and all orders reports. Only listed columns are kept
+- [x] Day 13: Identify and Map for the Amazon.ae settlement (V2) and all orders reports. Only listed columns are kept.
+  Works on staging, where migration 11 is applied
 
 ## Open decisions
 
