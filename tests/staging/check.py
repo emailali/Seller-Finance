@@ -313,8 +313,10 @@ def report(a: Person, b: Person) -> None:
     facts = "INVENTED-1\t2026-01-01\t2026-01-14\t2026-01-16\t{}\tAED\t"
     # New each time, because a file can be saved only once. The statement replaces the one of the last check.
     order = f"404-{uuid.uuid4().hex[:12]}"
-    row = f"INVENTED-1\t\t\t\t\t\tOrder\t{order}\tItemPrice\t{{}}\t{{}}\t2026-01-05\tCUP\t1\tInvented Buyer"
-    rows = [facts.format("88.00"), row.format("Principal", "100.00"), row.format("Never seen", "-12.50")]
+    row = f"INVENTED-1\t\t\t\t\t\tOrder\t{order}\tItemPrice\t{{}}\t{{}}\t{{}}\tCUP\t1\tInvented Buyer"
+    rows = [facts.format("88.00"), row.format("Never seen", "-12.50", "2026-01-05")]
+    # Without a date and wholly in quotes, as in a file of the product owner that was once held as a whole
+    rows.append('"' + row.format("Principal", "100.00", "") + '"')
     content = "\n".join(["\t".join(SETTLEMENT), *rows])
     status, upload = a.call("POST", UPLOADS)
     if status != 201:
@@ -349,6 +351,7 @@ def report(a: Person, b: Person) -> None:
             (statement,) = read["converted"]["statements"]
             gap = (statement["balance"], statement["read_total"], statement["difference"])
             check("a gap of 0.50 is found", gap == ("failed", "87.50", "-0.50"), gap)
+            check("a quoted row without a date is read", statement.get("rows_without_date") == 1, statement)
             labels = [(entry["label"], entry["amount"]) for entry in read["held_for_review"]["unknown_labels"]]
             check(
                 "an unknown label is held for review", labels == [("Order / ItemPrice / Never seen", "-12.50")], labels

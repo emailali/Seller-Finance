@@ -146,6 +146,7 @@ def test_an_unknown_label_is_shown_and_in_no_total(owner_browser):
         ({"amount": ""}, "unreadable_amount", "-100.00"),
         ({"posted-date": "05/01/2026"}, "unreadable_date", "0.00"),
         ({"order-id": "Fatima Example"}, "unreadable_reference", "0.00"),
+        ({"order-id": "Villa 7 Fatima"}, "unreadable_reference", "0.00"),
         ({"settlement-id": ""}, "unreadable_reference", "-100.00"),
     ],
 )

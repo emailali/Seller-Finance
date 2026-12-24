@@ -132,6 +132,7 @@ def test_statement_numbers_may_have_separators(cell, number):
         (None, "empty"),
         ("  ", "empty"),
         ("1.12233E+10", "rounded by a spreadsheet program, digits are lost"),
+        ("1.12233E10", "rounded by a spreadsheet program, digits are lost"),
         ("2E+10", "rounded by a spreadsheet program, digits are lost"),
         (Number("1.5"), "rounded by a spreadsheet program, digits are lost"),
         (Number("1234567890123456"), "too long"),
