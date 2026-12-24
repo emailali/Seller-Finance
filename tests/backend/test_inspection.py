@@ -76,11 +76,11 @@ def excel(**changes) -> Findings:
 @pytest.mark.parametrize(
     ("content", "encoding", "delimiter"),
     [
-        ("ref,amount\nA-1,10.00\n".encode(), "utf-8", ","),
+        (b"ref,amount\nA-1,10.00\n", "utf-8", ","),
         ("ref,amount\nA-1,10.00\n".encode("utf-8-sig"), "utf-8", ","),
-        ("ref;amount\r\nA-1;10,00\r\n".encode(), "utf-8", ";"),
+        (b"ref;amount\r\nA-1;10,00\r\n", "utf-8", ";"),
         ('ref\tamount\nA-1\t"1,250.50"\n'.encode("utf-16"), "utf-16", "\t"),
-        ("ref|amount\nA-1|10".encode(), "utf-8", "|"),
+        (b"ref|amount\nA-1|10", "utf-8", "|"),
     ],
 )
 def test_csv_dialects(content, encoding, delimiter):
@@ -154,7 +154,7 @@ def test_every_problem_has_a_sentence_and_the_worker_uses_no_other():
     ("content", "problem"),
     [
         ("name,city\nزيد,دبي\n".encode("cp1256"), "unknown_encoding"),
-        ("a,b\n1,\0".encode(), "not_text"),
+        (b"a,b\n1,\0", "not_text"),
         ("just one column\n1\n2\n", "no_table"),
         ("\n\n ,\t, \n", "no_table"),
         ('a,b\n"1"x,2\n', "broken_file"),

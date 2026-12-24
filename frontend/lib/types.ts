@@ -200,7 +200,8 @@ export const REPORT_TYPES = [
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 export const REPORT_PROBLEMS = [
-  ...FILE_PROBLEMS, "unknown_report", "already_processed", "missing_columns", "repeated_columns",
+  ...FILE_PROBLEMS, "unknown_report", "already_processed", "missing_columns", "repeated_columns", "no_rows",
+  "unreadable_statement", "unsupported_currency", "too_many_statements",
 ] as const;
 
 export interface ReportSheet {
@@ -225,4 +226,48 @@ export interface Identification {
     problem: { code: (typeof REPORT_PROBLEMS)[number]; detail: string } | null;
     sheets: ReportSheet[];
   }[];
+}
+
+export const LINE_TYPES = ["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"] as const;
+export const QUARANTINE_REASONS = [
+  "unknown_line_type", "unreadable_amount", "unreadable_date", "unreadable_reference", "unsupported_currency",
+  "amounts_do_not_add_up",
+] as const;
+export const BALANCES = ["passed", "failed", "not_possible"] as const;
+
+/** What the rows of an upload say. Shown and not kept. None of these amounts is a profit. */
+export interface Validation {
+  upload: Upload;
+  marketplace_account_id: string;
+  report_type: ReportType;
+  /** By file. If there is one, the upload has ended and there are no figures. */
+  problems: Record<string, { code: (typeof REPORT_PROBLEMS)[number]; detail: string }>;
+  /** read = understood + ignored + quarantined */
+  rows: { read: number; understood: number; ignored: Record<string, number>; quarantined: number };
+  statements: {
+    statement_ref: string | null;
+    period_start: string | null;
+    period_end: string | null;
+    /** Without quarantined lines. */
+    totals: { line_type: (typeof LINE_TYPES)[number]; lines: number; amount: string }[];
+    quarantined_amount: string;
+    /** With quarantined lines, so that a gap stays visible. */
+    read_total: string;
+    stated_total: string | null;
+    difference: string | null;
+    /** "not_possible" if the report states no total. That is not the same as passed. */
+    balance: (typeof BALANCES)[number];
+  }[];
+  payouts: { payout_ref: string; paid_on: string | null; amount: string }[];
+  /** Null means that nobody knows yet whether the item price includes VAT. Say so next to it. */
+  orders: {
+    orders: number; quantity: number; item_price: string; vat: string; item_price_includes_vat: null;
+  } | null;
+  /** The first 100. `rows.quarantined` has the full number. */
+  quarantined: {
+    file_id: string; sheet: string | null; row_number: number; reason: (typeof QUARANTINE_REASONS)[number];
+    detail: string; label: string | null; order_ref: string | null; amount: string | null;
+  }[];
+  /** The marketplace's own labels that this app does not know, most frequent first. They are in no total. */
+  unknown_labels: { label: string | null; rows: number; amount: string }[];
 }

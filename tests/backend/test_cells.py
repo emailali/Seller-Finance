@@ -1,0 +1,113 @@
+"""How one cell is read. A wrong guess here would be a wrong figure everywhere."""
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+import pytest
+from app.cells import Unreadable, amount, key, label, moment, quantity, reference
+from app.inspection import Number
+
+
+@pytest.mark.parametrize(
+    ("cell", "value"),
+    [
+        ("100", "100"),
+        ("-12.34", "-12.34"),
+        (" 1,234,567.89 ", "1234567.89"),
+        ("0.0001", "0.0001"),
+        ("5.10000", "5.1"),
+        ("99999999999999.9999", "99999999999999.9999"),
+        (Number("19.989999999999998"), "19.99"),  # how Excel stores 19.99
+        (Number("-0.30000000000000004"), "-0.3"),
+        (Number("1.5E-2"), "0.015"),
+        (Number("1E+3"), "1000"),
+    ],
+)
+def test_amounts(cell, value):
+    assert amount(cell) == Decimal(value)
+
+
+@pytest.mark.parametrize("cell", [None, "", "   "])
+def test_an_empty_cell_is_not_zero(cell):
+    assert (amount(cell), quantity(cell), moment(cell), reference(cell), label(cell)) == (None,) * 5
+
+
+@pytest.mark.parametrize(
+    "cell",
+    ["1,50", "1.234,56", "12,34,567", "(12.00)", "12.00-", "+5", "AED 5", "5 AED", "1e3", "NaN", "Infinity", "٣", "--1"]
+    + ["0.00001", "100000000000000", ".5", "5.", "1 000", "=1+1", "9" * 41]
+    + [Number("NaN"), Number("1E+99"), Number("0.00001"), Number("1,5"), Number("1" * 41)],
+)
+def test_unclear_amounts_are_not_guessed(cell):
+    with pytest.raises(Unreadable):
+        amount(cell)
+
+
+def test_quantities():
+    assert (quantity("2"), quantity(Number("3.0")), quantity("-1")) == (2, 3, -1)
+    for cell in ("1.5", "1000001", "two"):
+        with pytest.raises(Unreadable):
+            quantity(cell)
+
+
+@pytest.mark.parametrize(
+    ("cell", "day", "exact"),
+    [
+        ("2026-01-31", date(2026, 1, 31), None),
+        ("31.01.2026", date(2026, 1, 31), None),
+        ("2026-01-31 23:30:00", date(2026, 1, 31), None),
+        ("31.01.2026 21:30:00 UTC", date(2026, 2, 1), datetime(2026, 1, 31, 21, 30, tzinfo=UTC)),  # 01:30 in Dubai
+        ("2026-01-31T19:59:59Z", date(2026, 1, 31), datetime(2026, 1, 31, 19, 59, 59, tzinfo=UTC)),
+        ("2026-01-31T20:00:00+00:00", date(2026, 2, 1), datetime(2026, 1, 31, 20, tzinfo=UTC)),
+        ("2026-02-01T00:10:00.123+04:00", date(2026, 2, 1), datetime(2026, 1, 31, 20, 10, tzinfo=UTC)),
+        (Number("46053"), date(2026, 1, 31), None),
+        (Number("46053.99"), date(2026, 1, 31), None),
+    ],
+)
+def test_dates(cell, day, exact):
+    assert moment(cell) == (day, exact)
+
+
+def test_the_other_calendar_of_excel():
+    assert moment(Number("44591"), dates_from_1904=True) == (date(2026, 1, 31), None)
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "01/02/2026",
+        "1.2.2026",
+        "2026-02-30",
+        "31.13.2026",
+        "2026-01-31 25:00",
+        "2026-01-31T10:00:00+99:00",
+        "Jan 5 2026",
+    ]
+    + ["1999-12-31", "2101-01-01", "46053", "20260131", "2026-01-31 10:00 PST", Number("5"), Number("1E+20")],
+)
+def test_unclear_dates_are_not_guessed(cell):
+    with pytest.raises(Unreadable):
+        moment(cell)
+
+
+def test_references():
+    assert reference(" 404-1234567-1234567 ") == "404-1234567-1234567"
+    assert reference(Number("1.2345678E+7")) == "12345678"
+    for cell in (
+        "Fatima Example",
+        "a@b.ae",
+        "+971501234567",
+        "x" * 65,
+        "١٢٣",
+        Number("1234567890123456"),
+        Number("1.5"),
+    ):
+        with pytest.raises(Unreadable):
+            reference(cell)
+
+
+def test_labels():
+    assert label("  Storage \n Fee ") == "Storage Fee"
+    assert label("someone@example.com") is None
+    assert len(label("x" * 500)) == 120
+    assert key("FBA Weight-based Fee") == key("fba_weight_based fee") == "fbaweightbasedfee"

@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import auth, expenses, health, identification, marketplace_accounts, organizations, uploads
+from app import auth, expenses, health, identification, marketplace_accounts, organizations, uploads, validation
 from app.database import Database
 from app.errors import ErrorBody, install_error_handlers
 from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
@@ -78,6 +78,6 @@ def create_app(
         allow_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
     )
     app.include_router(health.router)
-    for module in (auth, organizations, expenses, marketplace_accounts, uploads, identification):
+    for module in (auth, organizations, expenses, marketplace_accounts, uploads, identification, validation):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

@@ -39,7 +39,16 @@ from app.uploads import (
     refuse_upload,
 )
 
-ReportProblem = Literal["unknown_report", "already_processed", "missing_columns", "repeated_columns"]
+ReportProblem = Literal[
+    "unknown_report",
+    "already_processed",
+    "missing_columns",
+    "repeated_columns",
+    "no_rows",
+    "unreadable_statement",
+    "unsupported_currency",
+    "too_many_statements",
+]
 
 
 class ReportFileProblem(BaseModel):
@@ -95,7 +104,7 @@ def identify_upload(
     files = files_to_open(member, upload_id, steps)
     findings = open_files(files, store, request)
 
-    problems = _file_problems(findings)
+    problems = file_problems(findings)
     for file_id, found in findings.items():
         if file_id not in problems and not any(recognise(sheet.headers) for sheet in found.sheets):
             problems[file_id] = ReportFileProblem(code="unknown_report", detail=_unknown_report())
@@ -105,7 +114,7 @@ def identify_upload(
                 file_id, ReportFileProblem(code="already_processed", detail="This file was already processed.")
             )
     if problems:
-        refuse_upload(member, upload_id, files, steps, _first(problems), store)
+        refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, body.marketplace_account_id, None, findings, problems)
 
     kind = _choose(findings, body.report_type)
@@ -116,7 +125,7 @@ def identify_upload(
     with member.transaction() as connection:
         state = lock_step(connection, member.organization_id, upload_id, files, steps)
         if state == "identified":
-            if _identified_as(connection, member.organization_id, upload_id) != (body.marketplace_account_id, kind):
+            if identified_as(connection, member.organization_id, upload_id) != (body.marketplace_account_id, kind):
                 raise AppError("This upload was already identified differently. Cancel it and start a new one.", 409)
         else:
             connection.execute(
@@ -134,29 +143,34 @@ def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request:
     steps: tuple[State, ...] = ("identified", "mapped")
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
-        account_id, kind = _identified_as(connection, member.organization_id, upload_id)
+        account_id, kind = identified_as(connection, member.organization_id, upload_id)
     findings = open_files(files, store, request)
 
-    problems = _file_problems(findings)
+    problems = column_problems(findings, kind)
+    if problems:
+        refuse_upload(member, upload_id, files, steps, first_code(problems), store)
+        return _answer(member, upload_id, account_id, kind, findings, problems)
+
+    with member.transaction() as connection:
+        if lock_step(connection, member.organization_id, upload_id, files, steps) == "identified":
+            for found in findings.values():
+                for sheet in used_sheets(found, kind):
+                    _keep_mapping(connection, member, account_id, kind, sheet.headers)
+            move_on(connection, member, upload_id, "mapped")
+    return _answer(member, upload_id, account_id, kind, findings, problems)
+
+
+def column_problems(findings: dict[UUID, Findings], kind: ReportType) -> Problems:
+    problems = file_problems(findings)
     for file_id, found in findings.items():
-        for sheet in _used(found, kind):
+        for sheet in used_sheets(found, kind):
             if lacking := missing(kind, sheet.headers):
                 detail = f"This report has no column for {', '.join(lacking)}. Download it from the marketplace again."
                 problems.setdefault(file_id, ReportFileProblem(code="missing_columns", detail=detail))
             elif twice := repeated(kind, sheet.headers):
                 detail = f"This report has more than one column for {', '.join(twice)}."
                 problems.setdefault(file_id, ReportFileProblem(code="repeated_columns", detail=detail))
-    if problems:
-        refuse_upload(member, upload_id, files, steps, _first(problems), store)
-        return _answer(member, upload_id, account_id, kind, findings, problems)
-
-    with member.transaction() as connection:
-        if lock_step(connection, member.organization_id, upload_id, files, steps) == "identified":
-            for found in findings.values():
-                for sheet in _used(found, kind):
-                    _keep_mapping(connection, member, account_id, kind, sheet.headers)
-            move_on(connection, member, upload_id, "mapped")
-    return _answer(member, upload_id, account_id, kind, findings, problems)
+    return problems
 
 
 def _marketplace(connection: Connection, organization_id: UUID, account_id: UUID) -> Any:
@@ -170,7 +184,7 @@ def _marketplace(connection: Connection, organization_id: UUID, account_id: UUID
     return row[0]
 
 
-def _file_problems(findings: dict[UUID, Findings]) -> Problems:
+def file_problems(findings: dict[UUID, Findings]) -> Problems:
     """The files were fine at Inspect, so this is rare. For example, a busy server can make one too slow."""
     return {
         file_id: ReportFileProblem(code=found.problem, detail=PROBLEMS[found.problem])
@@ -179,7 +193,7 @@ def _file_problems(findings: dict[UUID, Findings]) -> Problems:
     }
 
 
-def _first(problems: Problems) -> str:
+def first_code(problems: Problems) -> str:
     return next(iter(problems.values())).code
 
 
@@ -216,7 +230,7 @@ def _choose(findings: dict[UUID, Findings], wanted: ReportType | None) -> Report
     return kinds[0]
 
 
-def _identified_as(connection: Connection, organization_id: UUID, upload_id: UUID) -> tuple[UUID, ReportType]:
+def identified_as(connection: Connection, organization_id: UUID, upload_id: UUID) -> tuple[UUID, ReportType]:
     row = connection.execute(
         "select marketplace_account_id, report_type from app.upload_batches where organization_id = %s and id = %s",
         [organization_id, upload_id],
@@ -226,7 +240,7 @@ def _identified_as(connection: Connection, organization_id: UUID, upload_id: UUI
     return row[0], row[1]
 
 
-def _used(found: Findings, kind: ReportType | None) -> list[Sheet]:
+def used_sheets(found: Findings, kind: ReportType | None) -> list[Sheet]:
     return [sheet for sheet in found.sheets if kind and recognise(sheet.headers) == kind]
 
 

@@ -1,12 +1,12 @@
 import {
   checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
-  checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList,
+  checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AdvisorFlag, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
-  ReportType, UploadFileType, UploadList,
+  ReportType, UploadFileType, UploadList, Validation,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -67,6 +67,8 @@ export interface UploadsApi {
   identifyUpload(id: string, accountId: string, report?: ReportType): Promise<Identification>;
   /** Accepts the columns that Identify showed. */
   mapUpload(id: string): Promise<Identification>;
+  /** Reads every row. Unknown rows are quarantined, and a statement that cannot be read ends the upload. */
+  validateUpload(id: string): Promise<Validation>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -171,6 +173,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
         method: "POST", body: { marketplace_account_id: accountId, report_type: report ?? null },
       }),
     mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
+    validateUpload: (id) => request(`${upload(id)}/validate`, checkValidation, { method: "POST" }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),

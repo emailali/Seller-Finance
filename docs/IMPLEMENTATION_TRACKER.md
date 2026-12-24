@@ -33,10 +33,11 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
   Works on staging, where migration 11 is applied
 - [x] Day 14: Identify and Map for Noon: the demo statement and payout summary, and the two exports that Noon documents.
   Works on staging, where migration 12 is applied
+- [x] Day 15: Validate reads every row, quarantines what it does not understand and runs the balance tests. It stores nothing
 
 ## Open decisions
 
-None block Day 15. These were chosen on Days 11 to 14 and can still change:
+None block Day 16. These were chosen on Days 11 to 15 and can still change:
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
@@ -44,6 +45,8 @@ None block Day 15. These were chosen on Days 11 to 14 and can still change:
 - One upload holds one type of report. A workbook with several needs one upload for each
 - The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
   payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
+- A date with slashes, such as 01/02/2026, is quarantined and not guessed. To check on a live export
+- A statement that does not balance can go on to Preview, with its difference shown
 - A CSV file in an older encoding is refused with the advice to save it as CSV UTF-8
 
 ## Decisions made
@@ -105,7 +108,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 12: Inspect in a sandboxed process, hostile-file tests
 - [x] Day 13: Identify and Map for Amazon.ae, with the PII allowlist
 - [x] Day 14: Identify and Map for Noon
-- [ ] Day 15: Validate and quarantine
+- [x] Day 15: Validate and quarantine
 - [ ] Day 16: Preview, Confirm, Process
 - [ ] Day 17: raw-file deletion, sweeper, failure tests. The sweeper needs a safe way to find overdue files in
   every organization, because `app_backend` sees one organization at a time and only as a member (D13)

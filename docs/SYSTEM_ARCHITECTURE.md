@@ -60,7 +60,8 @@ Rules:
 3. `POST /v1/uploads/{id}/inspect` opens every file. The upload becomes `inspected`, or `failed` with a `failure_code`.
 4. `POST /v1/uploads/{id}/identify` with `{ marketplace_account_id, report_type? }` finds the report. The upload becomes `identified`.
 5. `POST /v1/uploads/{id}/map` accepts the columns that Identify showed. The upload becomes `mapped`.
-6. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
+6. `POST /v1/uploads/{id}/validate` reads every row. The upload becomes `validated`. Nothing of what it finds is stored.
+7. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
 
 ```
 Upload      id, state, failure_code | null, created_at, files[]
@@ -69,6 +70,11 @@ Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
 Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[] }
             its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null }
+Validation  upload, marketplace_account_id, report_type, problems { file_id: { code, detail } },
+            rows { read, understood, ignored { reason: count }, quarantined }, statements[], payouts[], orders | null,
+            quarantined[] (the first 100), unknown_labels[] { label, rows, amount }
+            its statements: statement_ref | null, period_start, period_end, totals[] { line_type, lines, amount },
+            quarantined_amount, read_total, stated_total | null, difference | null, balance
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
 
@@ -97,6 +103,10 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   keeps the app's own names, and one version for each layout of a report.
 - **An unknown report, a file that was processed before, or a missing column** ends the upload and deletes its raw files. A wrong
   marketplace account does not.
+- **Validate** quarantines a row that it does not understand and goes on. Only a report that cannot be trusted as a whole ends the upload:
+  `no_rows`, `unreadable_statement`, `unsupported_currency` or `too_many_statements`. A statement that does not balance does not
+  end it. It is shown with its difference.
+- **`balance` is `not_possible`** if the report states no total of its own, as in all Noon statement reports. The screen must not show that as passed.
 - **Sizes and counts** are JSON numbers. They are never money.
 
 ## Rebuild and Enrich are separate operations

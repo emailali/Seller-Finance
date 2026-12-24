@@ -171,6 +171,9 @@ kind has a field: `sale_amount`, `refund_amount`, `net_amount`, `reserve_amount`
 `quarantined_lines` keeps the reason, the row number, the amount if it could be read, and allowlisted fields. It never
 keeps the full raw row, because an unknown column may contain buyer PII. The table has typed columns only. Quarantined lines are in no total.
 
+To settle before Process writes rows (Day 16): `row_number` is unique for a file, but a workbook can hold the same report on several
+sheets. And a Noon transactions export names no statement, while `statements.statement_ref` is required.
+
 ## Buyer PII
 
 No table has a buyer name, email, phone or address. Two places still need care:

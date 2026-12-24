@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, BinaryIO, Literal, get_args
@@ -376,12 +376,19 @@ def files_to_open(member: Member, upload_id: UUID, steps: tuple[State, ...]) -> 
     return files
 
 
-def open_files(files: list[WaitingFile], store: RawFileStore, request: Request) -> dict[UUID, Findings]:
+Visit = Callable[[UUID, str, Findings, BinaryIO, float, bool], None]
+"""Gets the id, type, findings, content and remaining seconds of a file without a problem, and whether the limits may be
+left out. The content is gone afterwards."""
+
+
+def open_files(
+    files: list[WaitingFile], store: RawFileStore, request: Request, visit: Visit | None = None
+) -> dict[UUID, Findings]:
     places: threading.Semaphore = request.app.state.inspection_places
     if not places.acquire(timeout=INSPECTION_WAIT_SECONDS):
         raise AppError("Other files are being checked. Please try again in a moment.", 503, {"Retry-After": "10"})
     try:
-        return _open_all(files, store, allow_no_limits=request.app.state.settings.is_development)
+        return _open_all(files, store, visit, allow_no_limits=request.app.state.settings.is_development)
     finally:
         places.release()
 
@@ -431,7 +438,9 @@ def refuse_upload(
     delete_raw_files(member, upload_id, store)
 
 
-def _open_all(files: list[WaitingFile], store: RawFileStore, *, allow_no_limits: bool) -> dict[UUID, Findings]:
+def _open_all(
+    files: list[WaitingFile], store: RawFileStore, visit: Visit | None, *, allow_no_limits: bool
+) -> dict[UUID, Findings]:
     """All files together get the time of one, because the browser is waiting."""
     deadline = time.monotonic() + MAX_SECONDS
     findings = {}
@@ -443,7 +452,9 @@ def _open_all(files: list[WaitingFile], store: RawFileStore, *, allow_no_limits:
                 if hashlib.file_digest(copy, "sha256").hexdigest() != sha256:
                     raise RawFileMissing
                 left = max(deadline - time.monotonic(), 0.1)
-                findings[file_id] = inspect_file(file_type, copy, left, allow_no_limits=allow_no_limits)
+                found = findings[file_id] = inspect_file(file_type, copy, left, allow_no_limits=allow_no_limits)
+                if visit and not found.problem:
+                    visit(file_id, file_type, found, copy, max(deadline - time.monotonic(), 0.1), allow_no_limits)
             except RawFileMissing:
                 raise AppError("A file did not arrive completely. Send it again.", 409) from None
             except (RawFilesUnavailable, InspectionUnavailable):

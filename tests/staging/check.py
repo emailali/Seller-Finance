@@ -33,6 +33,7 @@ PAYOUTS = (
     "Total Commissions (AED)|Total Fulfillment/Shipping (AED)|Total VAT on Fees (AED)|Reserve / Hold (AED)|"
     "Net Payout Amount (AED)|Bank Reference|Payout Status"
 ).split("|")
+PAYOUT = "INVENTED-1,2026-01-01,2026-01-14,2026-01-16,AE00INVENTED,AED,1000,100,150,0,0,0,750,X,Paid"
 UPLOADS = "/v1/uploads"
 ENTRY = {
     "amount": "105.00",
@@ -284,7 +285,10 @@ def account(person: Person, marketplace: str = "amazon_ae") -> str:
 
 
 def report(a: Person, b: Person) -> None:
-    content = "\t".join(SETTLEMENT) + "\nINVENTED-1\t2026-01-01\n"
+    facts = "INVENTED-1\t2026-01-01\t2026-01-14\t2026-01-16\t{}\tAED\t"
+    row = "INVENTED-1\t\t\t\t\t\tOrder\t404-1\tItemPrice\t{}\t{}\t2026-01-05\tCUP\t1\tInvented Buyer"
+    rows = [facts.format("88.00"), row.format("Principal", "100.00"), row.format("Never seen", "-12.50")]
+    content = "\n".join(["\t".join(SETTLEMENT), *rows])
     status, upload = a.call("POST", UPLOADS)
     if status != 201:
         check("a third upload can be started", False, (status, upload))
@@ -309,6 +313,19 @@ def report(a: Person, b: Person) -> None:
             columns = mapped["files"][0]["sheets"][0]["columns"]
             dropped = [column["header"] for column in columns if column["field"] is None]
             check("and the unknown column is dropped", dropped == ["buyer-name"], dropped)
+        status, _ = b.call("POST", f"{path}/validate")
+        check("B cannot validate it", status == 404, status)
+        status, read = a.call("POST", f"{path}/validate")
+        done = status == 200 and read["upload"]["state"] == "validated"
+        check("its rows are read", done, (status, read))
+        if done:
+            (statement,) = read["statements"]
+            gap = (statement["balance"], statement["read_total"], statement["difference"])
+            check("a gap of 0.50 is found", gap == ("failed", "87.50", "-0.50"), gap)
+            labels = [(entry["label"], entry["amount"]) for entry in read["unknown_labels"]]
+            check("an unknown label is quarantined", labels == [("Order / ItemPrice / Never seen", "-12.50")], labels)
+            check("and is in no total", [total["amount"] for total in statement["totals"]] == ["100.00"], statement)
+            check("no buyer is in the answer", "Invented Buyer" not in str(read), read)
     finally:
         a.call("POST", f"{path}/cancel")
 
@@ -320,7 +337,7 @@ def noon_payouts(a: Person) -> None:
         return
     path = f"{UPLOADS}/{upload['id']}"
     try:
-        a.call("POST", f"{path}/files?file_type=csv", (",".join(PAYOUTS) + "\nINVENTED-1,2026-01-01\n").encode())
+        a.call("POST", f"{path}/files?file_type=csv", (",".join(PAYOUTS) + "\n" + PAYOUT + "\n").encode())
         a.call("POST", f"{path}/inspect")
         status, _ = a.call("POST", f"{path}/identify", {"marketplace_account_id": account(a)})
         check("a Noon report does not fit an Amazon.ae account", status == 409, status)
@@ -333,6 +350,9 @@ def noon_payouts(a: Person) -> None:
             columns = mapped["files"][0]["sheets"][0]["columns"]
             dropped = [column["header"] for column in columns if column["field"] is None]
             check("the bank account is dropped", dropped == ["Bank Account (IBAN)", "Bank Reference"], dropped)
+        status, read = a.call("POST", f"{path}/validate")
+        found = [payout["amount"] for payout in read.get("payouts", [])]
+        check("a Noon payout adds up", found == ["750.00"], (status, read))
     finally:
         a.call("POST", f"{path}/cancel")
 

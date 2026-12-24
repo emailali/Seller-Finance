@@ -1,5 +1,6 @@
 import { toFils } from "./money.ts";
 import {
+  BALANCES, LINE_TYPES, QUARANTINE_REASONS, type Validation,
   EXPENSE_CATEGORIES, FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES,
   UPLOAD_STATES, type AdvisorFlag, type DataStatus, type Expense,
   type ExpenseList, type Identification, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Upload, type UploadFile, type UploadList,
@@ -235,4 +236,64 @@ export function checkIdentification(value: unknown): Identification {
     }
   }
   return value as Identification;
+}
+
+const orNull = (value: unknown, check: (value: unknown, name: string) => void, name: string) => {
+  if (value !== null) check(value, name);
+};
+
+export function checkValidation(value: unknown): Validation {
+  const body = object(value, "validation");
+  checkUpload(body.upload);
+  text(body.marketplace_account_id, "marketplace_account_id");
+  oneOf(body.report_type, REPORT_TYPES, "report_type");
+  for (const entry of Object.values(object(body.problems, "problems"))) {
+    const problem = object(entry, "problems");
+    oneOf(problem.code, REPORT_PROBLEMS, "problems.code");
+    text(problem.detail, "problems.detail");
+  }
+  const rows = object(body.rows, "rows");
+  for (const key of ["read", "understood", "quarantined"]) count(rows[key], `rows.${key}`, 0);
+  for (const number of Object.values(object(rows.ignored, "rows.ignored"))) count(number, "rows.ignored");
+  for (const item of list(body.statements, "statements")) {
+    const statement = object(item, "statements");
+    orNull(statement.statement_ref, text, "statements.statement_ref");
+    for (const key of ["period_start", "period_end"]) orNull(statement[key], day, `statements.${key}`);
+    for (const key of ["quarantined_amount", "read_total"]) amount(statement[key], `statements.${key}`);
+    for (const key of ["stated_total", "difference"]) orNull(statement[key], amount, `statements.${key}`);
+    oneOf(statement.balance, BALANCES, "statements.balance");
+    for (const part of list(statement.totals, "statements.totals")) {
+      const total = object(part, "totals");
+      oneOf(total.line_type, LINE_TYPES, "totals.line_type");
+      count(total.lines, "totals.lines");
+      amount(total.amount, "totals.amount");
+    }
+  }
+  for (const item of list(body.payouts, "payouts")) {
+    const payout = object(item, "payouts");
+    text(payout.payout_ref, "payouts.payout_ref");
+    orNull(payout.paid_on, day, "payouts.paid_on");
+    amount(payout.amount, "payouts.amount");
+  }
+  if (body.orders !== null) {
+    const orders = object(body.orders, "orders");
+    for (const key of ["orders", "quantity"]) count(orders[key], `orders.${key}`, 0);
+    for (const key of ["item_price", "vat"]) amount(orders[key], `orders.${key}`);
+    if (orders.item_price_includes_vat !== null) fail("orders.item_price_includes_vat");
+  }
+  for (const item of list(body.quarantined, "quarantined")) {
+    const row = object(item, "quarantined");
+    for (const key of ["file_id", "detail"]) text(row[key], `quarantined.${key}`);
+    for (const key of ["sheet", "label", "order_ref"]) orNull(row[key], text, `quarantined.${key}`);
+    count(row.row_number, "quarantined.row_number");
+    oneOf(row.reason, QUARANTINE_REASONS, "quarantined.reason");
+    orNull(row.amount, amount, "quarantined.amount");
+  }
+  for (const item of list(body.unknown_labels, "unknown_labels")) {
+    const entry = object(item, "unknown_labels");
+    orNull(entry.label, text, "unknown_labels.label");
+    count(entry.rows, "unknown_labels.rows");
+    amount(entry.amount, "unknown_labels.amount");
+  }
+  return value as Validation;
 }

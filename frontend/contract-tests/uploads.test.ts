@@ -119,6 +119,46 @@ test("a report is identified and mapped, and unknown columns are dropped", async
   assert.equal(refusal.files[0].problem?.code, "unknown_report");
 });
 
+test("rows are read, and what is unknown or does not balance is shown", async () => {
+  const [account] = await owner.run((api) => api.listMarketplaceAccounts());
+  const row = (values: Record<string, string>) => SETTLEMENT.split("\t").map((name) => values[name] ?? "").join("\t");
+  const facts = {
+    "settlement-id": "S-1", "settlement-start-date": "2026-01-01", "settlement-end-date": "2026-01-14",
+    "deposit-date": "2026-01-16", "total-amount": "88.00", currency: "AED",
+  };
+  const line = {
+    "settlement-id": "S-1", "transaction-type": "Order", "order-id": "404-1", "amount-type": "ItemPrice",
+    "posted-date": "2026-01-05", sku: "CUP", "buyer-name": "Fatima Example",
+  };
+  const validated = async (total: string) => {
+    const { id } = await owner.run((api) => api.startUpload());
+    const rows = [
+      row({ ...facts, "total-amount": total }), row({ ...line, "amount-description": "Principal", amount: "100.00" }),
+      row({ ...line, "amount-description": "Never seen", amount: "-12.50" }),
+    ];
+    await owner.run((api) => api.addUploadFile(id, csv([SETTLEMENT, ...rows].join("\n")), "csv"));
+    await owner.run((api) => api.inspectUpload(id));
+    await owner.run((api) => api.identifyUpload(id, account.id));
+    await owner.refused(409, /not ready/, (api) => api.validateUpload(id));
+    await owner.run((api) => api.mapUpload(id));
+    return owner.run((api) => api.validateUpload(id));
+  };
+  const found = await validated("88.00");
+  assert.equal(checkWire(found.upload).state, "validated");
+  assert.deepEqual(found.rows, { read: 3, understood: 1, ignored: { statement_header: 1 }, quarantined: 1 });
+  const [statement] = found.statements;
+  assert.deepEqual([statement.balance, statement.read_total, statement.difference], ["failed", "87.50", "-0.50"]);
+  assert.deepEqual(statement.totals, [{ line_type: "sale", lines: 1, amount: "100.00" }]);
+  assert.deepEqual(found.unknown_labels, [{ label: "Order / ItemPrice / Never seen", rows: 1, amount: "-12.50" }]);
+  assert.equal(found.quarantined[0].reason, "unknown_line_type");
+  assert.doesNotMatch(JSON.stringify(found), /Fatima/);
+  await owner.run((api) => api.cancelUpload(found.upload.id));
+
+  const refusal = await validated("");
+  assert.equal(refusal.upload.state, "failed");
+  assert.equal(Object.values(refusal.problems)[0].code, "unreadable_statement");
+});
+
 test("files that are refused", async () => {
   const { id } = await owner.run((api) => api.startUpload());
   await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, csv(), "xlsx"));

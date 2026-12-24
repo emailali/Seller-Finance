@@ -1,10 +1,14 @@
 """Runs inspect_worker.py, and treats its answer with the same suspicion as the file."""
 
+import json
 import logging
 import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal, get_args
 
@@ -78,48 +82,134 @@ class Findings(BaseModel):
     sheets: list[Sheet] = Field(default=[], max_length=MAX_SHEETS)
 
 
-def inspect_file(file_type: str, file: BinaryIO, seconds: float = MAX_SECONDS, *, allow_no_limits: bool) -> Findings:
+def _run(
+    file_type: str, file: BinaryIO, output: BinaryIO, seconds: float, arguments: list[str], *, allow_no_limits: bool
+) -> Problem | None:
     """`allow_no_limits` is for development on a computer that is not Linux. Linux always has the limits."""
     options = ["--without-limits"] if allow_no_limits and sys.platform != "linux" else []
     file.seek(0)
     os.lseek(file.fileno(), 0, os.SEEK_SET)  # the worker reads the file itself, without Python's position
-    # The worker writes to a file and not to a pipe. The system then limits its size, and nothing can fill our memory.
-    with tempfile.TemporaryFile() as output:
-        try:
-            process = subprocess.Popen(  # noqa: S603  (a fixed program, and a type from a closed list)
-                [sys.executable, "-I", "-S", "-B", str(WORKER), file_type, *options],
-                stdin=file,
-                stdout=output,
-                stderr=subprocess.DEVNULL,  # an error text can quote a cell
-                env={},
-                cwd="/",
-                start_new_session=True,
-            )
-        except OSError as error:
-            logger.error("The inspection could not start: %s", type(error).__name__)
-            raise InspectionUnavailable from None
-        too_slow = False
-        try:
-            code = process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            too_slow = True
-        finally:
-            if process.poll() is None:
-                process.kill()
-            code = process.wait()
-        output.seek(0)
-        ready, _, answer = output.read(MAX_OUTPUT).partition(b"\n")
-
-    if ready != b"ready":
+    try:
+        process = subprocess.Popen(  # noqa: S603  (a fixed program, a type from a closed list, and our own numbers)
+            [sys.executable, "-I", "-S", "-B", str(WORKER), file_type, *arguments, *options],
+            stdin=file,
+            stdout=output,
+            stderr=subprocess.DEVNULL,  # an error text can quote a cell
+            env={},
+            cwd="/",
+            start_new_session=True,
+        )
+    except OSError as error:
+        logger.error("The inspection could not start: %s", type(error).__name__)
+        raise InspectionUnavailable from None
+    too_slow = False
+    try:
+        process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        too_slow = True
+    finally:
+        if process.poll() is None:
+            process.kill()
+        code = process.wait()
+    output.seek(0)
+    if output.read(6) != b"ready\n":
         logger.error("The inspection could not lock itself down, exit code %s", code)
         raise InspectionUnavailable
     if too_slow or code == -24:  # SIGXCPU: its processor time ran out
-        return Findings(problem="too_slow")
+        return "too_slow"
     if code != 0:
         logger.warning("The inspection stopped with exit code %s", code)
-        return Findings(problem="broken_file")
-    try:
-        return Findings.model_validate_json(answer)
-    except ValidationError:
-        logger.error("The inspection gave an answer that does not fit")
-        return Findings(problem="broken_file")
+        return "broken_file"
+    return None
+
+
+def inspect_file(file_type: str, file: BinaryIO, seconds: float = MAX_SECONDS, *, allow_no_limits: bool) -> Findings:
+    # The worker writes to a file and not to a pipe. The system then limits its size, and nothing can fill our memory.
+    with tempfile.TemporaryFile() as output:
+        if problem := _run(file_type, file, output, seconds, [], allow_no_limits=allow_no_limits):
+            return Findings(problem=problem)
+        try:
+            return Findings.model_validate_json(output.read(MAX_OUTPUT))
+        except ValidationError:
+            logger.error("The inspection gave an answer that does not fit")
+            return Findings(problem="broken_file")
+
+
+class Pick(BaseModel):
+    """The columns to read of one sheet. Both numbers and columns start at 1, and sheets at 0."""
+
+    sheet: int
+    header_row: int
+    columns: list[int]
+
+
+@dataclass(frozen=True)
+class Number:
+    """A cell that Excel stores as a number. `text` is what the file says, and it never becomes a float."""
+
+    text: str
+
+
+Cell = str | Number | None
+
+
+class _LastLine(BaseModel):
+    problem: Problem | None
+    dates_from_1904: bool
+    rows: int = Field(ge=0, le=MAX_ROWS * MAX_SHEETS)
+
+
+class Rows:
+    """The picked columns of every row. Can be gone through more than once."""
+
+    def __init__(self, output: BinaryIO, last: _LastLine) -> None:
+        self._output = output
+        self._rows = last.rows
+        self.dates_from_1904 = last.dates_from_1904
+
+    def __iter__(self) -> Iterator[tuple[int, int, list[Cell]]]:
+        """Sheet, row number and cells."""
+        self._output.seek(6)  # after "ready"
+        for _ in range(self._rows):
+            sheet, number, cells = json.loads(self._output.readline())
+            yield sheet, number, [Number(cell[0]) if isinstance(cell, list) else cell for cell in cells]
+
+
+@contextmanager
+def read_rows(
+    file_type: str, file: BinaryIO, picks: list[Pick], seconds: float, *, allow_no_limits: bool
+) -> Iterator[Rows | Problem]:
+    with tempfile.TemporaryFile() as output:
+        chosen = json.dumps([pick.model_dump() for pick in picks])
+        if problem := _run(file_type, file, output, seconds, ["--rows", chosen], allow_no_limits=allow_no_limits):
+            yield problem
+            return
+        try:
+            last = _check_rows(output, picks)
+        except (ValueError, TypeError):  # includes ValidationError
+            logger.error("The rows of a file do not fit what was asked")
+            yield "broken_file"
+            return
+        yield last.problem or Rows(output, last)
+
+
+def _check_rows(output: BinaryIO, picks: list[Pick]) -> _LastLine:
+    asked = {pick.sheet: pick for pick in picks}
+    count = 0
+    for line in output:
+        value = json.loads(line)
+        if isinstance(value, dict):
+            last = _LastLine.model_validate(value)
+            if last.rows != count or output.read(1):
+                raise ValueError("The number of rows is wrong")
+            return last
+        sheet, number, cells = value
+        pick = asked.get(sheet)
+        if pick is None or type(number) is not int or number <= pick.header_row or len(cells) != len(pick.columns):
+            raise ValueError("A row has the wrong form")
+        for cell in cells:
+            text = cell[0] if isinstance(cell, list) and len(cell) == 1 else cell
+            if text is not None and not isinstance(text, str):
+                raise ValueError("A cell has the wrong form")
+        count += 1
+    raise ValueError("The last line is missing")

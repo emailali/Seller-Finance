@@ -6,6 +6,9 @@ uses the standard library only, and what it prints is checked again by the calle
 
 Input: the file as stdin, and its type as the first argument. Output: the line "ready" once the rights are gone,
 then one line of JSON. If "ready" is missing, the fault is on this side and not in the file.
+
+With --rows and a list of columns, it prints those columns of every row instead: one line for each row, and a last line
+that says how many there were. All other columns stay in this process.
 """
 
 import codecs
@@ -24,12 +27,14 @@ import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any, BinaryIO, NoReturn
 from xml.parsers import expat
 
 MAX_SECONDS = 60
 MAX_MEMORY = 256 * 1024 * 1024
 MAX_OUTPUT = 4 * 1024 * 1024
+MAX_ROWS_OUTPUT = 64 * 1024 * 1024
 
 MAX_UNCOMPRESSED = 200 * 1024 * 1024
 MAX_RATIO = 100
@@ -56,7 +61,7 @@ class Refused(Exception):
 # Giving up rights
 
 
-def _limit_resources() -> None:
+def _limit_resources(output: int = MAX_OUTPUT) -> None:
     import resource
 
     os.nice(10)  # the API goes first
@@ -64,7 +69,7 @@ def _limit_resources() -> None:
     for kind, limit in (
         (resource.RLIMIT_AS, MAX_MEMORY),
         (resource.RLIMIT_CPU, MAX_SECONDS),
-        (resource.RLIMIT_FSIZE, MAX_OUTPUT),
+        (resource.RLIMIT_FSIZE, output),
         (resource.RLIMIT_CORE, 0),
     ):
         resource.setrlimit(kind, (limit, limit))
@@ -194,21 +199,29 @@ def _delimiter(sample: str) -> str:
     return max(",;\t|", key=score)
 
 
-def inspect_csv(file: BinaryIO) -> dict[str, Any]:
+@contextmanager
+def _csv_rows(file: BinaryIO) -> Iterator[tuple[str, str, Iterator[tuple[int, dict[int, str]]]]]:
+    """The encoding, the delimiter, and the number and filled cells of each row."""
     csv.field_size_limit(MAX_CELL)
     encoding = _encoding(file.read(4))
     file.seek(0)
     text = io.TextIOWrapper(file, encoding=encoding, errors="strict", newline="")
-    table = Table()
     try:
         delimiter = _delimiter(text.read(_CHUNK))
         text.seek(0)
-        for number, row in enumerate(csv.reader(_lines(text), delimiter=delimiter, strict=True), start=1):
-            table.add(number, _filled(row))
+        rows = enumerate(csv.reader(_lines(text), delimiter=delimiter, strict=True), start=1)
+        yield encoding, delimiter, ((number, _filled(row)) for number, row in rows)
     except UnicodeError:  # guessing another encoding could turn names and signs into different ones
         raise Refused("unknown_encoding") from None
     except csv.Error as error:
         raise Refused("cell_too_long" if "field larger" in str(error) else "broken_file") from None
+
+
+def inspect_csv(file: BinaryIO) -> dict[str, Any]:
+    table = Table()
+    with _csv_rows(file) as (encoding, delimiter, rows):
+        for number, cells in rows:
+            table.add(number, cells)
     sheets = [_describe(None, table, table.header()[1])]
     _require_a_table(sheets)
     return {"encoding": "utf-16" if encoding == "utf-16" else "utf-8", "delimiter": delimiter, "sheets": sheets}
@@ -230,6 +243,7 @@ class Workbook:
         except (zipfile.BadZipFile, NotImplementedError, ValueError, OSError):
             raise Refused("broken_file") from None
         self._read = 0
+        self.dates_from_1904 = False
         self._check_entries(self._zip.infolist())
 
     def _check_entries(self, entries: list[zipfile.ZipInfo]) -> None:
@@ -326,6 +340,8 @@ class Workbook:
         found: list[tuple[str, str, bool]] = []
 
         def start(tag: str, attributes: dict[str, str]) -> None:
+            if tag == "workbookPr":
+                self.dates_from_1904 = attributes.get("date1904") in ("1", "true")
             if tag != "sheet":
                 return
             kind, target = parts.get(attributes.get("id", ""), ("", ""))
@@ -350,6 +366,13 @@ class Workbook:
         self.parse(part, reader.start, reader.end, reader.text)
         if wanted - reader.found.keys():
             raise Refused("broken_file")
+        return reader.found
+
+    def all_shared_texts(self, part: str | None) -> dict[int, str]:
+        if part is None:
+            return {}
+        reader = _SharedTexts(None)
+        self.parse(part, reader.start, reader.end, reader.text)
         return reader.found
 
 
@@ -378,7 +401,7 @@ class _Text:
 
 
 class _SharedTexts(_Text):
-    def __init__(self, wanted: set[int]) -> None:
+    def __init__(self, wanted: set[int] | None) -> None:  # None for all of them
         super().__init__()
         self.found: dict[int, str] = {}
         self._wanted = wanted
@@ -397,7 +420,7 @@ class _SharedTexts(_Text):
         if tag == "rPh":
             self._phonetic -= 1
         elif tag == "si":
-            if self._index in self._wanted:
+            if self._wanted is None or self._index in self._wanted:
                 self.found[self._index] = self.value
             self._index += 1
 
@@ -422,6 +445,7 @@ class _Sheet(_Text):
         super().__init__()
         self.table = Table()
         self.formulas = 0
+        self.numbers: set[int] = set()  # the cells of this row that Excel stores as a number
         self._row = 0
         self._cells: dict[int, str | int] = {}
         self._position = 0
@@ -444,6 +468,7 @@ class _Sheet(_Text):
                 raise Refused("broken_file")
             self._row = int(number)
             self._cells = {}
+            self.numbers = set()
             self._position = 0
 
     def end(self, tag: str) -> None:
@@ -458,8 +483,13 @@ class _Sheet(_Text):
                 self._cells[self._position] = int(value)
             else:
                 self._cells[self._position] = value
+                if self._kind == "n":
+                    self.numbers.add(self._position)
         elif tag == "row":
-            self.table.add(self._row, self._cells)
+            self.row_done(self._row, self._cells)
+
+    def row_done(self, number: int, cells: dict[int, str | int]) -> None:
+        self.table.add(number, cells)
 
 
 def inspect_xlsx(file: BinaryIO) -> dict[str, Any]:
@@ -487,6 +517,72 @@ def inspect_xlsx(file: BinaryIO) -> dict[str, Any]:
     return {"encoding": None, "delimiter": None, "sheets": sheets}
 
 
+# Rows
+
+
+class Picked:
+    """Prints the wanted columns of the rows below the header. A number from Excel is printed as [text]."""
+
+    def __init__(self, output: BinaryIO) -> None:
+        self._output = output
+        self._size = 0
+        self.rows = 0
+
+    def write(self, value: Any) -> None:
+        line = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass") + b"\n"
+        self._size += len(line)
+        if self._size > MAX_ROWS_OUTPUT - 1024:  # leaves room for the last line
+            raise Refused("too_many_rows")
+        self._output.write(line)
+
+    def row(self, pick: dict[str, Any], number: int, cells: dict[int, Any]) -> None:
+        if number > pick["header_row"] and cells:
+            self.rows += 1
+            self.write([pick["sheet"], number, [cells.get(column) for column in pick["columns"]]])
+
+
+class _PickedSheet(_Sheet):
+    def __init__(self, picked: Picked, pick: dict[str, Any], texts: dict[int, str]) -> None:
+        super().__init__()
+        self._picked, self._pick, self._texts = picked, pick, texts
+
+    def row_done(self, number: int, cells: dict[int, str | int]) -> None:
+        shown: dict[int, Any] = {}
+        for position, cell in cells.items():
+            if isinstance(cell, int):
+                if cell not in self._texts:
+                    raise Refused("broken_file")
+                shown[position] = self._texts[cell]
+            else:
+                shown[position] = [cell] if position in self.numbers else cell
+        self._picked.row(self._pick, number, shown)
+
+
+def print_rows(file_type: str, file: BinaryIO, picks: list[dict[str, Any]], output: BinaryIO) -> None:
+    """The last line is an object, all others are lists. Without it, the caller must not trust the rows."""
+    picked = Picked(output)
+    end: dict[str, Any] = {"problem": None, "dates_from_1904": False}
+    try:
+        if file_type == "csv":
+            (pick,) = picks
+            with _csv_rows(file) as (_, _, rows):
+                for number, cells in rows:
+                    picked.row(pick, number, cells)
+        else:
+            workbook = Workbook(file)
+            parts, shared = workbook.sheets()
+            end["dates_from_1904"] = workbook.dates_from_1904
+            texts = workbook.all_shared_texts(shared)
+            for pick in picks:
+                sheet = _PickedSheet(picked, pick, texts)
+                workbook.parse(parts[pick["sheet"]][1], sheet.start, sheet.end, sheet.text)
+    except Refused as refusal:
+        end["problem"] = refusal.code
+    except (MemoryError, RecursionError):
+        end["problem"] = "too_complex"
+    output.write(json.dumps(end | {"rows": picked.rows}).encode() + b"\n")
+
+
 INSPECTORS: dict[str, Callable[[BinaryIO], dict[str, Any]]] = {"csv": inspect_csv, "xlsx": inspect_xlsx}
 
 
@@ -501,15 +597,20 @@ def inspect(file_type: str, file: BinaryIO) -> dict[str, Any]:
 
 def main(arguments: Iterable[str]) -> None:
     file_type, *options = arguments
+    picks = json.loads(options.pop(1)) if options[:1] == ["--rows"] else None
+    options = [option for option in options if option != "--rows"]
     output = sys.stdout.buffer
     for encoding in ("utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "cp437"):
         codecs.lookup(encoding)  # loads it, which is no longer possible afterwards
     if options != ["--without-limits"]:  # the caller allows it only for development on a computer that is not Linux
-        _limit_resources()
+        _limit_resources(MAX_OUTPUT if picks is None else MAX_ROWS_OUTPUT)
         _limit_system_calls()
     output.write(b"ready\n")
     output.flush()
-    output.write(json.dumps(inspect(file_type, sys.stdin.buffer)).encode())
+    if picks is None:
+        output.write(json.dumps(inspect(file_type, sys.stdin.buffer)).encode())
+    else:
+        print_rows(file_type, sys.stdin.buffer, picks, output)
     output.flush()
 
 

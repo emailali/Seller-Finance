@@ -715,7 +715,7 @@ def test_who_may_inspect(owner_browser, join, browser, new_organization):
 def test_the_headers_are_not_stored(owner_browser, owner):
     """Without a header row, the first line of a file is data."""
     upload = start(owner_browser)
-    send(owner_browser, upload, "Fatima Example,0501234567\nOmar Example,0507654321\n".encode())
+    send(owner_browser, upload, b"Fatima Example,0501234567\nOmar Example,0507654321\n")
     assert "Fatima Example" in inspect(owner_browser, upload).text
     for table in ("upload_batches", "upload_files", "audit_events"):
         assert "Fatima" not in str(owner.execute(f"select t::text from app.{table} t").fetchall())

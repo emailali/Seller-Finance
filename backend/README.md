@@ -90,6 +90,7 @@ the question. If the owner has no other organization, it opens at their next sig
 | `POST /v1/uploads/{id}/inspect` | Owner, accountant | Opens every file and describes its tables. One bad file ends the upload |
 | `POST /v1/uploads/{id}/identify` | Owner, accountant | Finds the report. Body: `{"marketplace_account_id", "report_type"}`, the second only if the files hold several |
 | `POST /v1/uploads/{id}/map` | Owner, accountant | Accepts the columns that Identify showed. All others are dropped |
+| `POST /v1/uploads/{id}/validate` | Owner, accountant | Reads every row, runs the balance tests and shows what it did not understand. Stores nothing |
 | `GET`, `POST /v1/marketplace-accounts` | Any member, owner or accountant | The marketplace accounts of the organization |
 | `POST /v1/uploads/{id}/cancel` | Owner, accountant | Ends the upload and deletes its raw files |
 
