@@ -177,6 +177,13 @@ def test_a_refusal_reads_a_little_further_and_not_for_ever(api, owner_browser, r
     assert stored(raw_folder) == []
 
 
+def test_the_answer_does_not_wait_when_the_file_has_ended(api, owner_browser):
+    """The piece that goes over the limit is also the last one. asgi_send gives up after 10 seconds."""
+    upload = start(owner_browser)
+    too_large = b"a" * (MAX_FILE_BYTES + 1)
+    assert asgi_send(api, owner_browser, upload, [too_large], then="last chunk")[0] == 413
+
+
 def test_a_refused_sender_that_goes_silent_is_let_go(api, owner_browser, monkeypatch):
     monkeypatch.setattr(uploads, "DISCARD_SECONDS", 0.2)
     unknown = str(uuid.uuid4())
@@ -305,8 +312,9 @@ def asgi_send(api, person, upload: str, chunks, headers=None, *, then="end", pau
         if taken < len(chunks):
             taken += 1
             await asyncio.sleep(pause)
-            return {"type": "http.request", "body": chunks[taken - 1], "more_body": True}
-        if then == "silence":
+            more = then != "last chunk" or taken < len(chunks)
+            return {"type": "http.request", "body": chunks[taken - 1], "more_body": more}
+        if then in ("silence", "last chunk"):  # a real server waits here until the browser leaves
             await asyncio.sleep(60)
         return {"type": "http.disconnect"} if then == "disconnect" else {"type": "http.request", "body": b""}
 

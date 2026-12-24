@@ -12,7 +12,7 @@ import hashlib
 import logging
 import tempfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, BinaryIO, Literal
@@ -322,6 +322,17 @@ def _check_before_receiving(member: Member, upload_id: UUID) -> None:
     _require_open(row[0])
 
 
+async def _body(request: Request) -> AsyncIterator[bytes]:
+    """The rest of the body. Unlike request.stream(), it can stop halfway and be continued by a second call."""
+    while not getattr(request.state, "all_read", False):
+        message = await request.receive()
+        if message["type"] == "http.disconnect":
+            request.state.all_read = True
+            raise ClientDisconnect
+        request.state.all_read = not message.get("more_body", False)
+        yield message.get("body", b"")
+
+
 async def _receive(request: Request, target: BinaryIO) -> tuple[int, str]:
     """Counts what really arrives, whatever Content-Length says."""
     digest = hashlib.sha256()
@@ -330,7 +341,7 @@ async def _receive(request: Request, target: BinaryIO) -> tuple[int, str]:
     deadline = clock() + TOTAL_SECONDS
     try:
         async with asyncio.timeout(IDLE_SECONDS) as timer:
-            async for chunk in request.stream():
+            async for chunk in _body(request):
                 size += len(chunk)
                 if size > MAX_FILE_BYTES:
                     raise _too_large()
@@ -342,7 +353,6 @@ async def _receive(request: Request, target: BinaryIO) -> tuple[int, str]:
         raise AppError("The file arrived too slowly. Check your connection and try again.", 408) from None
     except ClientDisconnect:
         raise AppError("The file was cut off. Send it again.", 400) from None
-    request.state.all_read = True
     if size == 0:
         raise AppError("The file is empty.", 422)
     return size, digest.hexdigest()
@@ -354,11 +364,11 @@ async def _discard_rest(request: Request) -> None:
     left = DISCARD_BYTES
     try:
         async with asyncio.timeout(DISCARD_SECONDS):
-            while left > 0 and not getattr(request.state, "all_read", False):
-                message = await request.receive()
-                left -= len(message.get("body", b""))
-                request.state.all_read = message["type"] != "http.request" or not message.get("more_body", False)
-    except TimeoutError:
+            async for chunk in _body(request):
+                left -= len(chunk)
+                if left <= 0:
+                    return
+    except (TimeoutError, ClientDisconnect):
         pass
 
 
