@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
+import { InfoTip } from "@/components/shared/info-tip";
 import { Money } from "@/components/shared/money";
 import { DEDUCTION_LABEL, formatCount, formatPercent, IS_FEE, isZero } from "@/lib/analytics";
 import { toPlotFils } from "@/lib/money";
@@ -40,12 +41,21 @@ export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
   });
   return (
     <Card aria-labelledby={`${id}-title`} className="flex min-w-0 flex-col">
-      <h2 id={`${id}-title`} className="font-semibold">From Gross Sales to Payout</h2>
-      <p className="text-xs text-muted-foreground">AED taken out on the way. A minus sign means it was added. Pick one to add it to the table.</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 id={`${id}-title`} className="font-semibold">From Gross Sales to Payout</h2>
+          <p className="text-xs text-muted-foreground">AED taken out on the way</p>
+        </div>
+        <InfoTip about="the steps">
+          <p>A minus sign means that the amount was added to the payout.</p>
+          <p>Blue steps count towards the fee drag. Grey ones do not.</p>
+          <p>Pick a step to add it to the table of statements.</p>
+        </InfoTip>
+      </div>
       {rows.length === 0 ? <p className="mt-4 text-sm text-muted-foreground">Nothing was taken out in this range.</p> : (
         <>
-          <div className="my-3">
-            <Legend items={[{ label: "In the fee drag", color: FEE }, { label: "Not in it", color: OTHER }]} />
+          <div className="mt-3 mb-2">
+            <Legend items={[{ label: "Fee drag", color: FEE }, { label: "Other steps", color: OTHER }]} />
           </div>
           <BarList
             rows={rows} parts={[{ key: "fee", color: FEE }, { key: "other", color: OTHER }]} picked={picked}
@@ -53,7 +63,7 @@ export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
           />
         </>
       )}
-      <dl className="mt-auto grid grid-cols-[1fr_auto] gap-y-1 pt-4 text-xs [&>dd]:text-right [&>dt]:text-muted-foreground">
+      <dl className="mt-auto grid grid-cols-[1fr_auto] gap-y-1.5 pt-4 text-xs [&>dd]:text-right [&>dt]:text-muted-foreground">
         <dt>Gross sales</dt><dd><Money value={data.figures.gross_sales.amount} /></dd>
         {!isZero(data.vat_on_sales_in_payout) && (
           <><dt>VAT on sales, on lines of its own</dt><dd><Money value={data.vat_on_sales_in_payout} /></dd></>

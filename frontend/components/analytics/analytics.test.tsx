@@ -97,17 +97,44 @@ test("the figures are exact, and held rows are named beside the payout", async (
   tile("Gross Sales").getByText("90,071,992,547,409.93");
   tile("Gross Sales").getByText("65.0%");
   tile("Net Payout").getByText("Incomplete");
-  tile("Net Payout").getByText("Without held rows. Not a profit.");
-  tile("Effective Fee Drag").getByText("2.5 points");
-  tile("VAT").getByText("Unknown for 1 line");
+  tile("Net Payout").getByText("Without held rows, not profit");
+  tile("Effective Fee Drag").getByText("2.5 pts");
+  tile("VAT").getByText("1 line unknown");
   tile("Held-Row Rate").getByText("Needs review");
   tile("Held-Row Rate").getByText("1 of 9 rows");
   const warning = screen.getByRole("region", { name: "Before you rely on these figures" });
   within(warning).getByText("1 row held");
-  assert.match(warning.textContent!, /AED3\.25 is held for review and is not in the net payout/);
+  assert.match(warning.textContent!, /AED3\.25 held, not in the net payout/);
   assert.match(warning.textContent!, /1 statement has no total to compare with/);
   screen.getByRole("link", { name: "1 upload not saved yet" });
   assert.match(document.body.textContent!, /Last report saved 24 Dec, 15:05 UAE time/);
+});
+
+test("a long explanation is behind a button that works without a mouse", async () => {
+  show();
+  await screen.findByRole("region", { name: "Net Payout" });
+  assert.ok(!screen.queryByText(/Lines whose VAT the reports do not settle/));
+  tile("VAT").getByRole("button", { name: "About VAT" }).focus();
+  await userEvent.keyboard("{Enter}");
+  assert.match(screen.getByRole("dialog").textContent!, /not what was paid to the tax authority/);
+  await userEvent.keyboard("{Escape}");
+  assert.ok(!screen.queryByRole("dialog"));
+});
+
+test("one statement, and none, are said in words", async () => {
+  answer = (query) => report(query, { points: [point("2026-12-14")], statements: [row("S-1")], statements_total: 1 });
+  show();
+  const health = within(await screen.findByRole("region", { name: "Data Health" }));
+  health.getByText("Only statement");
+  assert.ok(!health.queryByRole("button"), "a list of one has nothing to pick");
+  answer = (query) => {
+    const body = report(query, { points: [], statements: [], statements_total: 0 });
+    body.figures.held = { ...body.figures.held, rows: 0, rows_read: 0, percent: null, amount: "0.00" };
+    return body;
+  };
+  await press("Only Noon");
+  await health.findByText(/No rows were read in this range/);
+  await screen.findByText(/there is no payout to draw/);
 });
 
 test("nothing is flagged when every statement matches", async () => {
@@ -122,7 +149,7 @@ test("nothing is flagged when every statement matches", async () => {
   screen.getByText("Matched to statement");
   tile("Held-Row Rate").getByText("Nothing held");
   assert.ok(!screen.queryByRole("region", { name: "Before you rely on these figures" }));
-  table().getByText("Matches");
+  assert.ok(table().getAllByText("Matches").length > 0);
 });
 
 test("held rows are named even if every statement matches", async () => {
@@ -134,7 +161,7 @@ test("held rows are named even if every statement matches", async () => {
   };
   show();
   const warning = await screen.findByRole("region", { name: "Before you rely on these figures" });
-  within(warning).getByText("Held for review, and in none of the figures below.");
+  within(warning).getByText("Held rows are in none of the figures.");
 });
 
 test("the table badges every statement and links to its details", async () => {
@@ -147,9 +174,9 @@ test("the table badges every statement and links to its details", async () => {
   show();
   await screen.findByRole("region", { name: "Net Payout" });
   const cells = (name: string) => table().getByText(name).closest("tr")!.textContent!;
-  assert.match(cells("S-2"), /1 row held.*AED3\.25 held.*Cannot be checked/);
+  assert.match(cells("S-2"), /Cannot be checked.*1 row held.*AED3\.25 held/);
   assert.match(cells("S-3"), /Does not match.*Difference AED−0\.50/);
-  assert.match(cells("S-1"), /4 rows, none held.*Matches/);
+  assert.match(cells("S-1"), /Matches.*4 rows, none held/);
   assert.match(cells("Orders"), /Not added up: orders, not payouts.*Not counted.*Not checked/);
   assert.equal(table().getByRole("link", { name: "Details of S-2" }).getAttribute("href"), "/uploads?result=upload-S-2");
 });
@@ -259,7 +286,8 @@ test("codes of a newer server become a safe answer, and never a match or a lost 
   show();
   await screen.findByRole("region", { name: "Net Payout" });
   tile("Net Payout").getByText("Incomplete");
-  table().getByText("Cannot be checked");
+  assert.ok(table().getAllByText("Cannot be checked").length > 0);
+  assert.ok(!table().queryByText("Matches"));
   await press(/^Not known to this page/);
   assert.equal(table().getAllByText("3.30").length, 1);
   assert.ok(warn.mock.calls.length > 0);
@@ -296,7 +324,7 @@ test("the badges of a period, and the change of a share", () => {
   assert.deepEqual(labels({ balance: "not_possible" }), ["Cannot be checked"]);
   assert.deepEqual(labels({ held_rows: 1, balance: "failed" }), ["1 row held", "Does not match"]);
   assert.deepEqual(labels({ balance: "not_possible", statements: 0 }), [], "orders have nothing to match");
-  assert.deepEqual(pointsOf("15.0", "14.7"), { direction: "up", text: "0.3 points" });
-  assert.deepEqual(pointsOf("9.9", "20.0"), { direction: "down", text: "10.1 points" });
+  assert.deepEqual(pointsOf("15.0", "14.7"), { direction: "up", text: "0.3 pts" });
+  assert.deepEqual(pointsOf("9.9", "20.0"), { direction: "down", text: "10.1 pts" });
   assert.equal(pointsOf(null, "1.0"), null);
 });

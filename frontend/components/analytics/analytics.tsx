@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, X } from "lucide-react";
+import { ArrowRight, ChevronDown, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useState } from "react";
@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { formatDate, formatPeriod, startOfMonth, type Period } from "@/lib/period";
 import { MARKETPLACE_LABEL, type Analytics as Data, type DeductionKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DataHealth } from "./data-health";
 import { KpiStrip } from "./kpi-strip";
 import { StatementsTable } from "./statements-table";
 
@@ -22,7 +23,6 @@ const loading = () => <Skeleton className="h-96" />;
 const PayoutTrend = dynamic(() => import("./payout-trend").then((module) => module.PayoutTrend), { ssr: false, loading });
 const FeeBreakdown = dynamic(() => import("./fee-breakdown").then((module) => module.FeeBreakdown), { ssr: false, loading });
 const VatOverview = dynamic(() => import("./vat-overview").then((module) => module.VatOverview), { ssr: false, loading });
-const DataHealth = dynamic(() => import("./data-health").then((module) => module.DataHealth), { ssr: false, loading });
 
 const Skeleton = ({ className }: { className?: string }) => (
   <div aria-hidden className={cn("animate-pulse rounded-xl border bg-card motion-reduce:animate-none", className)} />
@@ -101,7 +101,9 @@ export function Analytics() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
         <StatusBadge {...pill} />
         <p role="status">
-          <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}{isOld && ". Updating…"}
+          <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}
+          {!isNarrow && health.state !== "empty" && <>, compared with <span className="num">{formatPeriod(data.previous_period)}</span></>}
+          {isOld && ". Updating…"}
         </p>
         {isNarrow && (
           <Button variant="outline" size="sm" className="h-7" onClick={() => setPoint(null)}>
@@ -136,9 +138,13 @@ export function Analytics() {
               data={data} picked={deduction} onPick={(key) => setDeduction(key === deduction ? null : key)}
             />
           </div>
-          <div className="grid gap-4 xl:grid-cols-2">
-            <VatOverview vat={figures.vat} points={whole.data.points} onPick={pickPoint} />
-            <DataHealth data={data} picked={chosen} onPick={(key) => setStatement(key === chosen ? null : key)} />
+          <div className="grid gap-4 xl:grid-cols-5">
+            <div className="min-w-0 xl:col-span-3 [&>section]:h-full">
+              <VatOverview vat={figures.vat} points={whole.data.points} onPick={pickPoint} />
+            </div>
+            <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
+              <DataHealth data={data} picked={chosen} onPick={(key) => setStatement(key === chosen ? null : key)} />
+            </div>
           </div>
           <StatementsTable
             data={data} deduction={deduction} picked={chosen}
@@ -150,38 +156,45 @@ export function Analytics() {
   );
 }
 
-/** Says what the net payout does not include or could not be checked against. */
+/** Says what the net payout does not include or could not be checked against. The reasons are one click away. */
 function Warning({ health, held }: { health: Data["health"]; held: Data["figures"]["held"] }) {
   const { failed, not_possible: unchecked } = health.balances;
   const statements = (count: number) => `${formatCount(count)} ${count === 1 ? "statement" : "statements"}`;
   if (!held.rows && !failed && !unchecked) return null;
   return (
-    <Card aria-label="Before you rely on these figures" className="border-status-estimated/50 px-5 py-3 text-sm">
-      <ul className="space-y-1.5">
-        {held.rows > 0 && (
-          <li className="flex flex-wrap items-center gap-2">
-            <StatusBadge status="estimated" label={`${rowsText(held.rows)} held`} />
-            <span>
+    <Card aria-label="Before you rely on these figures" className="border-status-estimated/40 px-4 py-2.5 text-xs">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-sm [&::-webkit-details-marker]:hidden">
+          {failed > 0 && <StatusBadge status="discrepancy" label={`${formatCount(failed)} ${failed === 1 ? "does" : "do"} not match`} />}
+          {held.rows > 0 && <StatusBadge status="estimated" label={`${rowsText(held.rows)} held`} />}
+          {unchecked > 0 && <StatusBadge status="incomplete" label={`${formatCount(unchecked)} cannot be checked`} />}
+          {held.rows > 0 && (
+            <span className="text-muted-foreground">
               {isZero(held.amount)
-                ? "Held for review, and in none of the figures below."
-                : <><Money value={held.amount} className="font-medium" /> is held for review and is not in the net payout.</>}
-              {held.rows_without_amount > 0 && ` The amount of ${rowsText(held.rows_without_amount)} could not be read.`}
+                ? "Held rows are in none of the figures."
+                : <><Money value={held.amount} className="text-foreground" /> held, not in the net payout</>}
             </span>
-          </li>
-        )}
-        {failed > 0 && (
-          <li className="flex flex-wrap items-center gap-2">
-            <StatusBadge status="discrepancy" label="Does not match" />
-            <span>{statements(failed)} did not add up to the total in the report, in Noon&apos;s list of payouts or at the bank.</span>
-          </li>
-        )}
-        {unchecked > 0 && (
-          <li className="flex flex-wrap items-center gap-2">
-            <StatusBadge status="incomplete" label="Cannot be checked" />
-            <span>{statements(unchecked)} {unchecked === 1 ? "has" : "have"} no total to compare with.</span>
-          </li>
-        )}
-      </ul>
+          )}
+          <span className="ml-auto flex items-center gap-1 text-muted-foreground group-hover:text-foreground">
+            What this means
+            <ChevronDown className="size-3.5 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
+          </span>
+        </summary>
+        <ul className="mt-2.5 space-y-1.5 border-t pt-2.5 text-muted-foreground">
+          {failed > 0 && (
+            <li>{statements(failed)} did not add up to the total in the report, in Noon&apos;s list of payouts or at the bank.</li>
+          )}
+          {held.rows > 0 && (
+            <li>
+              Held rows could not be read with certainty. They wait for review and change no figure on this page.
+              {held.rows_without_amount > 0 && ` The amount of ${rowsText(held.rows_without_amount)} could not be read.`}
+            </li>
+          )}
+          {unchecked > 0 && (
+            <li>{statements(unchecked)} {unchecked === 1 ? "has" : "have"} no total to compare with, so nothing confirms the payout.</li>
+          )}
+        </ul>
+      </details>
     </Card>
   );
 }

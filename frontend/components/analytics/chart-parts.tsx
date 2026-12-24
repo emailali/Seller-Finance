@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import type { warnings } from "@/lib/analytics";
@@ -48,5 +49,18 @@ export function Tip({ title, lines, badges = [], hint }: TipProps) {
       )}
       {hint && <p className="mt-2 text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+/** A long explanation, folded under the short version of itself. */
+export function Note({ summary, children }: { summary: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="flex w-fit cursor-pointer list-none flex-wrap items-center gap-1.5 rounded-sm hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
+        {summary}
+      </summary>
+      <p className="mt-1.5 pl-5 leading-relaxed">{children}</p>
+    </details>
   );
 }

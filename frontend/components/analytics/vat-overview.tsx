@@ -11,7 +11,7 @@ import { formatCount, formatFilsTick, isZero } from "@/lib/analytics";
 import { toPlotFils } from "@/lib/money";
 import { formatDay, formatPeriod } from "@/lib/period";
 import type { Analytics, AnalyticsPoint } from "@/lib/types";
-import { AXIS_TICK, Legend, Tip } from "./chart-parts";
+import { AXIS_TICK, Legend, Note, Tip } from "./chart-parts";
 import type { PointsProps } from "./payout-trend";
 
 const SALES = "var(--chart-sales)";
@@ -39,7 +39,7 @@ export function VatOverview({ vat, points, onPick }: VatOverviewProps) {
       </div>
       <div className="mt-3"><Legend items={[{ label: "VAT on sales", color: SALES }, { label: "VAT in fees", color: FEES }]} /></div>
       {hasVat ? (
-        <div className="mt-3 h-52 cursor-pointer">
+        <div className="mt-4 h-52 cursor-pointer xl:h-auto xl:min-h-52 xl:flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={rows} barGap={2} barCategoryGap="28%" margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
@@ -49,9 +49,9 @@ export function VatOverview({ vat, points, onPick }: VatOverviewProps) {
                 if (row) onPick(row.point);
               }}
             >
-              <CartesianGrid vertical={false} stroke="var(--border)" />
-              <XAxis dataKey="axis" tickLine={false} axisLine={false} minTickGap={28} tickMargin={8} tick={AXIS_TICK} />
-              <YAxis width={48} tickLine={false} axisLine={false} tickFormatter={formatFilsTick} tick={AXIS_TICK} />
+              <CartesianGrid vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+              <XAxis dataKey="axis" tickLine={false} axisLine={false} minTickGap={36} tickMargin={12} height={32} tick={AXIS_TICK} />
+              <YAxis width={44} tickCount={4} tickMargin={8} tickLine={false} axisLine={false} tickFormatter={formatFilsTick} tick={AXIS_TICK} />
               <ReferenceLine y={0} stroke="var(--input)" />
               <Tooltip
                 isAnimationActive={false} cursor={{ fill: "var(--subtle)" }}
@@ -82,29 +82,34 @@ export function VatOverview({ vat, points, onPick }: VatOverviewProps) {
         </p>
       )}
       {(vat.lines_without_vat_facts > 0 || !isZero(vat.withheld)) && (
-        <div className="mt-auto space-y-2 pt-3 text-xs text-muted-foreground">
+        <div className="mt-auto space-y-2 pt-4 text-xs text-muted-foreground">
           {vat.lines_without_vat_facts > 0 && (
             <>
-              <p>
-                The reports do not settle the VAT of {linesText(vat.lines_without_vat_facts)}:{" "}
-                <Money value={vat.sales_without_vat_facts} className="text-foreground" /> of sales and refunds, and{" "}
-                <Money value={vat.fees_without_vat_facts} className="text-foreground" /> of fees. They are in neither
-                figure. With them, at the standard rate:
-              </p>
-              <dl className="grid grid-cols-[1fr_auto] gap-y-1 [&>dd]:text-right [&>dd]:text-foreground">
+              <dl className="grid grid-cols-[1fr_auto] gap-y-1.5 [&>dd]:text-right [&>dd]:text-foreground">
                 <dt>VAT on sales is between</dt>
                 <dd><Money value={vat.on_sales_lowest} /> and <Money value={vat.on_sales_highest} /></dd>
                 <dt>VAT in fees is between</dt>
                 <dd><Money value={vat.on_fees_lowest} /> and <Money value={vat.on_fees_highest} /></dd>
               </dl>
+              <Note summary={`Why a range: ${linesText(vat.lines_without_vat_facts)} unknown`}>
+                The reports do not settle the VAT of {linesText(vat.lines_without_vat_facts)}:{" "}
+                <Money value={vat.sales_without_vat_facts} className="text-foreground" /> of sales and refunds, and{" "}
+                <Money value={vat.fees_without_vat_facts} className="text-foreground" /> of fees. They are in neither
+                figure. The range is what they could add or take off at the standard rate.
+              </Note>
             </>
           )}
           {!isZero(vat.withheld) && (
-            <p>
-              <StatusBadge status="estimated" label="VAT held" className="mr-1.5" />
-              The marketplace kept <Money value={vat.withheld} className="text-foreground" /> of VAT on sales. The reports
-              do not show whether it was paid to the tax authority.
-            </p>
+            <Note
+              summary={(
+                <>
+                  <StatusBadge status="estimated" label="VAT held" /> <Money value={vat.withheld} className="text-foreground" /> kept
+                  by the marketplace
+                </>
+              )}
+            >
+              The marketplace kept this VAT on sales. The reports do not show whether it was paid to the tax authority.
+            </Note>
           )}
         </div>
       )}

@@ -86,7 +86,7 @@ export function pointsOf(now: string | null, before: string | null): Change | nu
   const digits = String(Math.abs(size)).padStart(2, "0");
   return {
     direction: size > 0 ? "up" : size < 0 ? "down" : "same",
-    text: `${digits.slice(0, -1)}.${digits.slice(-1)} points`,
+    text: `${digits.slice(0, -1)}.${digits.slice(-1)} pts`,
   };
 }
 

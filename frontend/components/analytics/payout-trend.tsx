@@ -2,9 +2,10 @@
 
 import { useId, useState } from "react";
 import {
-  Area, CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, CartesianGrid, Cell, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { Card } from "@/components/shared/card";
+import { InfoTip } from "@/components/shared/info-tip";
 import { Money } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -55,31 +56,47 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
   const rows: Row[] = points.filter((point) => point.statements > 0).map((point) => ({
     point, axis: formatDay(point.to), gross: toPlotFils(point.gross_sales), net: toPlotFils(point.net_payout),
   }));
+  const unit = areMonths ? "month" : "day";
+  // One date has no trend. Two columns can be compared, where two lone dots cannot.
+  const isSingle = rows.length === 1;
   return (
     <Card aria-labelledby={`${id}-title`} className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Gross Sales and Net Payout</h2>
           <p className="text-xs text-muted-foreground">
-            AED by {areMonths ? "month" : "day"} on which statements ended. Pick a point to see only that {areMonths ? "month" : "day"}.
+            AED by {unit} on which statements ended
           </p>
         </div>
-        <Segmented label="Trend view" value={view} onValueChange={setView} options={VIEWS} />
+        <div className="flex items-center gap-3">
+          <InfoTip about="the trend">
+            <p>Pick a point to see only that {unit}.</p>
+            <p>
+              A hollow point has held rows, a total that does not match, or no total to check against. Held rows are in
+              neither line.
+            </p>
+          </InfoTip>
+          <Segmented label="Trend view" value={view} onValueChange={setView} options={VIEWS} />
+        </div>
       </div>
-      {view === "table" ? <PointsTable points={points} picked={picked} onPick={onPick} /> : (
+      {view === "table" ? <PointsTable points={points} picked={picked} onPick={onPick} /> : rows.length === 0 ? (
+        <p className="mt-4 grid min-h-60 flex-1 place-items-center rounded-lg border border-dashed px-6 text-center text-sm text-muted-foreground">
+          No row in this range belongs to a statement, so there is no payout to draw.
+        </p>
+      ) : (
         <>
           <div className="mt-3">
             <Legend
               items={[
                 { label: "Gross sales", color: GROSS }, { label: "Net payout", color: NET },
-                { label: "Hollow: rows held, no match or no check", color: "var(--muted-foreground)", hollow: true },
+                { label: "Hollow: needs review", color: "var(--muted-foreground)", hollow: true },
               ]}
             />
           </div>
-          <div className="mt-3 h-72 cursor-pointer xl:h-auto xl:min-h-72 xl:flex-1">
+          <div className="mt-4 h-72 cursor-pointer xl:h-auto xl:min-h-72 xl:flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
-                data={rows} margin={{ top: 10, right: 12, bottom: 0, left: 0 }}
+                data={rows} margin={{ top: 12, right: 4, bottom: 0, left: 0 }} barGap={12}
                 title="Gross sales and net payout. The Table view lists every figure and can be used with the keyboard."
                 onClick={({ activeTooltipIndex }) => {
                   const row = rows[Number(activeTooltipIndex ?? NaN)];
@@ -87,16 +104,17 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
                 }}
               >
                 <defs>
-                  {[["gross", GROSS, 0.22], ["net", NET, 0.34]].map(([name, color, opacity]) => (
+                  {([["gross", GROSS, 0.28], ["net", NET, 0.42]] as const).map(([name, color, opacity]) => (
                     <linearGradient key={name} id={`${id}-${name}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={String(color)} stopOpacity={opacity} />
-                      <stop offset="100%" stopColor={String(color)} stopOpacity={0} />
+                      <stop offset="0%" stopColor={color} stopOpacity={isSingle ? 0.95 : opacity} />
+                      <stop offset="55%" stopColor={color} stopOpacity={isSingle ? 0.7 : opacity / 3} />
+                      <stop offset="100%" stopColor={color} stopOpacity={isSingle ? 0.4 : 0} />
                     </linearGradient>
                   ))}
                 </defs>
-                <CartesianGrid vertical={false} stroke="var(--border)" />
-                <XAxis dataKey="axis" tickLine={false} axisLine={false} minTickGap={28} tickMargin={8} tick={AXIS_TICK} padding={{ left: 12, right: 12 }} />
-                <YAxis width={48} tickLine={false} axisLine={false} tickFormatter={formatFilsTick} tick={AXIS_TICK} />
+                <CartesianGrid vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+                <XAxis dataKey="axis" tickLine={false} axisLine={false} minTickGap={36} tickMargin={12} height={32} tick={AXIS_TICK} padding={{ left: 20, right: 20 }} />
+                <YAxis width={44} tickCount={5} tickMargin={8} tickLine={false} axisLine={false} tickFormatter={formatFilsTick} tick={AXIS_TICK} />
                 <ReferenceLine y={0} stroke="var(--input)" />
                 <Tooltip
                   isAnimationActive={false} cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }}
@@ -105,13 +123,25 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
                     return point ? <PointTip point={point} /> : null;
                   }}
                 />
-                {([["gross", GROSS], ["net", NET]] as const).map(([name, color]) => (
+                {([["gross", GROSS], ["net", NET]] as const).map(([name, color]) => (isSingle ? (
+                  <Bar key={name} dataKey={name} maxBarSize={56} radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                    {rows.map((row) => {
+                      const [problem] = warnings(row.point);
+                      return (
+                        <Cell
+                          key={row.axis} fill={`url(#${id}-${name})`} fillOpacity={problem ? 0.35 : 1}
+                          stroke={problem ? color : "none"} strokeWidth={1.5}
+                        />
+                      );
+                    })}
+                  </Bar>
+                ) : (
                   <Area
-                    key={name} dataKey={name} type="monotone" stroke={color} strokeWidth={2} fill={`url(#${id}-${name})`}
+                    key={name} dataKey={name} type="monotone" stroke={color} strokeWidth={name === "net" ? 2.5 : 2} fill={`url(#${id}-${name})`}
                     dot={<Marker picked={picked} color={color} />} isAnimationActive={false}
                     activeDot={{ r: 5, stroke: "var(--card)", strokeWidth: 2 }}
                   />
-                ))}
+                )))}
               </ComposedChart>
             </ResponsiveContainer>
           </div>

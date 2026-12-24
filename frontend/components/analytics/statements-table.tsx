@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
@@ -13,6 +13,15 @@ import { MARKETPLACE_LABEL, type Analytics, type AnalyticsStatement, type Deduct
 import { REPORT } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
+// Statement, net payout and the state of the check always show. As the card narrows, the other columns give way in
+// this order: bank and date, stated total and rows, then sales and check. What they held moves under the figures that stay.
+const FROM_SMALL = "@max-xl:hidden";
+const FROM_MEDIUM = "@max-3xl:hidden";
+const FROM_WIDE = "@max-5xl:hidden";
+const UNDER_SMALL = "@xl:hidden";
+const UNDER_MEDIUM = "@3xl:hidden";
+const UNDER_WIDE = "@5xl:hidden";
+
 interface StatementsTableProps {
   data: Analytics;
   deduction: DeductionKey | null;
@@ -24,9 +33,9 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
   const id = useId();
   const chosen = data.statements.filter((row) => statementKey(row) === picked);
   const rows = chosen.length > 0 ? chosen : data.statements;
-  const head = "px-3 py-2 font-medium whitespace-nowrap";
+  const head = "px-3 py-2 font-medium @max-xl:px-2 whitespace-nowrap";
   return (
-    <Card aria-labelledby={`${id}-title`} className="min-w-0 p-0">
+    <Card aria-labelledby={`${id}-title`} className="@container min-w-0 p-0">
       <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-5 pb-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Statements and Reconciliation</h2>
@@ -43,16 +52,16 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-subtle text-xs">
             <tr>
-              <th scope="col" className={cn(head, "pl-5 text-left")}>Statement</th>
-              <th scope="col" className={cn(head, "text-left")}>Ended</th>
-              <th scope="col" className={cn(head, "text-right")}>Gross sales</th>
+              <th scope="col" className={cn(head, "pl-5 text-left @max-xl:pl-4")}>Statement</th>
+              <th scope="col" className={cn(head, "text-left", FROM_WIDE)}>Ended</th>
+              <th scope="col" className={cn(head, "text-right", FROM_SMALL)}>Gross sales</th>
               {deduction && <th scope="col" className={cn(head, "text-right")}>{DEDUCTION_LABEL[deduction]}</th>}
               <th scope="col" className={cn(head, "text-right")}>Net payout</th>
-              <th scope="col" className={cn(head, "text-right")}>Report states</th>
-              <th scope="col" className={cn(head, "text-right")}>Bank</th>
-              <th scope="col" className={cn(head, "text-left")}>Rows</th>
-              <th scope="col" className={cn(head, "text-left")}>Check</th>
-              <th scope="col" className={cn(head, "pr-5")}><span className="sr-only">Details</span></th>
+              <th scope="col" className={cn(head, "text-right", FROM_MEDIUM)}>Report states</th>
+              <th scope="col" className={cn(head, "text-right", FROM_WIDE)}>Bank</th>
+              <th scope="col" className={cn(head, "text-left", FROM_SMALL)}>Check</th>
+              <th scope="col" className={cn(head, "text-left", FROM_MEDIUM)}>Rows</th>
+              <th scope="col" className="w-9"><span className="sr-only">Details</span></th>
             </tr>
           </thead>
           <tbody className="divide-y">
@@ -72,7 +81,6 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
 
 function Row({ row, deduction }: { row: AnalyticsStatement; deduction: DeductionKey | null }) {
   const name = statementName(row);
-  const result = overallBalance(row);
   const isMoney = row.id !== null;
   const amount = (value: string) =>
     isMoney ? <Money value={value} currency={false} /> : <span className="text-xs font-normal whitespace-nowrap text-muted-foreground">Not counted</span>;
@@ -80,47 +88,70 @@ function Row({ row, deduction }: { row: AnalyticsStatement; deduction: Deduction
     value !== null
       ? <Money value={value} currency={false} />
       : row.is_counted && <span className="text-xs whitespace-nowrap text-muted-foreground">{none}</span>;
+  const cell = "px-3 py-2.5 @max-xl:px-2";
+  const under = "mt-0.5 block text-xs font-normal whitespace-nowrap text-muted-foreground";
   return (
     <tr className={cn("align-top hover:bg-subtle", !row.is_counted && "text-muted-foreground")}>
-      <th scope="row" className="min-w-48 px-3 py-2.5 pl-5 text-left font-normal">
+      <th scope="row" className={cn(cell, "pl-5 text-left font-normal @max-xl:pl-4")}>
         <span className="num block font-medium break-all text-foreground">{name}</span>
-        <span className="block text-xs text-muted-foreground">
-          {MARKETPLACE_LABEL[row.marketplace]}: {row.account}. {REPORT[row.report_type].title}
-        </span>
+        <span className="block text-xs text-muted-foreground">{MARKETPLACE_LABEL[row.marketplace]}, {row.account}</span>
+        <span className={cn("block text-xs text-muted-foreground", FROM_SMALL)}>{REPORT[row.report_type].title}</span>
+        <span className={cn("num", under, UNDER_WIDE)}>{formatDate(row.ended_on)}</span>
         {row.not_counted && <span className="block text-xs text-muted-foreground">{NOT_COUNTED_LABEL[row.not_counted]}</span>}
+        <span className={cn("mt-1.5 block", UNDER_SMALL)}><Check row={row} /></span>
+        {row.held_rows > 0 && <span className={cn("mt-1.5 block", UNDER_MEDIUM)}><Held row={row} /></span>}
       </th>
-      <td className="num px-3 py-2.5 whitespace-nowrap">{formatDate(row.ended_on)}</td>
-      <td className="px-3 py-2.5 text-right">{amount(row.gross_sales)}</td>
-      {deduction && <td className="px-3 py-2.5 text-right">{amount(row.deductions[deduction] ?? "0.00")}</td>}
-      <td className="px-3 py-2.5 text-right font-medium">{amount(row.net_payout)}</td>
-      <td className="px-3 py-2.5 text-right">{stated(row.stated_payout, "No total")}</td>
-      <td className="px-3 py-2.5 text-right">{stated(row.bank_amount, "Not confirmed")}</td>
-      <td className="px-3 py-2.5">
-        {row.held_rows > 0 ? (
-          <>
-            <StatusBadge status="estimated" label={`${rowsText(row.held_rows)} held`} />
-            <span className="mt-1 block text-xs text-muted-foreground"><Money value={row.held_amount} /> held</span>
-          </>
-        ) : <span className="num text-xs whitespace-nowrap text-muted-foreground">{rowsText(row.converted_rows)}, none held</span>}
+      <td className={cn(cell, "num whitespace-nowrap", FROM_WIDE)}>{formatDate(row.ended_on)}</td>
+      <td className={cn(cell, "text-right", FROM_SMALL)}>{amount(row.gross_sales)}</td>
+      {deduction && <td className={cn(cell, "text-right")}>{amount(row.deductions[deduction] ?? "0.00")}</td>}
+      <td className={cn(cell, "text-right font-medium")}>
+        {amount(row.net_payout)}
+        {isMoney && <span className={cn(under, UNDER_SMALL)}>Sales <Money value={row.gross_sales} currency={false} /></span>}
+        {row.stated_payout !== null && (
+          <span className={cn(under, UNDER_MEDIUM)}>Stated <Money value={row.stated_payout} currency={false} /></span>
+        )}
+        {row.bank_amount !== null && (
+          <span className={cn(under, UNDER_WIDE)}>Bank <Money value={row.bank_amount} currency={false} /></span>
+        )}
       </td>
-      <td className="px-3 py-2.5">
-        {row.is_counted ? (
-          <>
-            <StatusBadge {...BALANCE[result]} />
-            {result === "failed" && row.difference && (
-              <span className="mt-1 block text-xs text-muted-foreground">Difference <Money value={row.difference} /></span>
-            )}
-          </>
-        ) : <span className="text-xs">Not checked</span>}
+      <td className={cn(cell, "text-right", FROM_MEDIUM)}>{stated(row.stated_payout, "No total")}</td>
+      <td className={cn(cell, "text-right", FROM_WIDE)}>{stated(row.bank_amount, "Not confirmed")}</td>
+      <td className={cn(cell, FROM_SMALL)}><Check row={row} /></td>
+      <td className={cn(cell, FROM_MEDIUM)}>
+        {row.held_rows > 0
+          ? <Held row={row} />
+          : <span className="num text-xs whitespace-nowrap text-muted-foreground">{rowsText(row.converted_rows)}, none held</span>}
       </td>
-      <td className="px-3 py-2.5 pr-5 text-right">
+      <td className="py-1.5 pr-3 text-right @max-xl:pr-1">
         <Link
-          href={`/uploads?result=${encodeURIComponent(row.upload_id)}`} aria-label={`Details of ${name}`}
-          className="text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
+          href={`/uploads?result=${encodeURIComponent(row.upload_id)}`} aria-label={`Details of ${name}`} title="Details"
+          className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-primary-tint hover:text-primary-ink"
         >
-          Details
+          <ChevronRight className="size-4" aria-hidden />
         </Link>
       </td>
     </tr>
+  );
+}
+
+function Check({ row }: { row: AnalyticsStatement }) {
+  if (!row.is_counted) return <span className="text-xs">Not checked</span>;
+  const result = overallBalance(row);
+  return (
+    <>
+      <StatusBadge {...BALANCE[result]} />
+      {result === "failed" && row.difference && (
+        <span className="mt-1 block text-xs text-muted-foreground">Difference <Money value={row.difference} /></span>
+      )}
+    </>
+  );
+}
+
+function Held({ row }: { row: AnalyticsStatement }) {
+  return (
+    <>
+      <StatusBadge status="estimated" label={`${rowsText(row.held_rows)} held`} />
+      <span className="mt-1 block text-xs text-muted-foreground"><Money value={row.held_amount} /> held</span>
+    </>
   );
 }

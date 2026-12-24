@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Bar, BarChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { cn } from "@/lib/utils";
 
@@ -9,7 +10,7 @@ export interface BarRow {
   key: string;
   label: string;
   sub?: string;
-  /** Lengths for the drawing only, one for each part. */
+  /** Lengths for the drawing only. One part has a length and the others are 0. */
   parts: Record<string, number>;
   figure: React.ReactNode;
   tip: React.ReactNode;
@@ -20,15 +21,14 @@ interface BarListProps {
   parts: { key: string; color: string }[];
   picked: string | null;
   onPick: (key: string) => void;
-  /** Every bar has the same length and shows shares. */
-  isShare?: boolean;
   title: string;
 }
 
 /** Lying bars between a name, which is a button, and the exact figure. */
-export function BarList({ rows, parts, picked, onPick, isShare, title }: BarListProps) {
+export function BarList({ rows, parts, picked, onPick, title }: BarListProps) {
+  const id = useId();
   return (
-    <div className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto] gap-x-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]">
+    <div className="grid grid-cols-[minmax(0,8.75rem)_minmax(0,1fr)_auto] gap-x-2 sm:gap-x-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]">
       <ul>
         {rows.map((row) => (
           <li key={row.key} style={{ height: ROW_HEIGHT }} className="flex items-center">
@@ -49,24 +49,31 @@ export function BarList({ rows, parts, picked, onPick, isShare, title }: BarList
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={rows} layout="vertical" margin={{ top: 0, right: 0, bottom: 0, left: 0 }} title={title}
-            stackOffset={isShare ? "expand" : "sign"}
+            stackOffset="sign"
             onClick={({ activeTooltipIndex }) => {
               const row = rows[Number(activeTooltipIndex ?? NaN)];
               if (row) onPick(row.key);
             }}
           >
-            <XAxis type="number" hide domain={isShare ? [0, 1] : [(low: number) => Math.min(0, low), (high: number) => Math.max(0, high)]} />
+            <defs>
+              {parts.map(({ key, color }) => (
+                <linearGradient key={key} id={`${id}-${key}`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor={color} stopOpacity={0.55} />
+                  <stop offset="100%" stopColor={color} />
+                </linearGradient>
+              ))}
+            </defs>
+            <XAxis type="number" hide domain={[(low: number) => Math.min(0, low), (high: number) => Math.max(0, high)]} />
             <YAxis type="category" dataKey="key" hide />
-            {!isShare && <ReferenceLine x={0} stroke="var(--input)" />}
+            <ReferenceLine x={0} stroke="var(--input)" />
             <Tooltip
               isAnimationActive={false} cursor={{ fill: "var(--subtle)" }}
               content={({ active, payload }) => (active ? (payload?.[0]?.payload as BarRow | undefined)?.tip : null) ?? null}
             />
-            {parts.map(({ key, color }, index) => (
+            {parts.map(({ key }) => (
               <Bar
-                key={key} dataKey={`parts.${key}`} stackId="all" fill={color} barSize={12} isAnimationActive={false}
-                stroke="var(--card)" strokeWidth={parts.length > 1 ? 1 : 0}
-                radius={parts.length === 1 ? [0, 4, 4, 0] : index === 0 ? [2, 0, 0, 2] : [0, 2, 2, 0]}
+                key={key} dataKey={`parts.${key}`} stackId="all" fill={`url(#${id}-${key})`} barSize={10}
+                radius={[0, 4, 4, 0]} isAnimationActive={false}
               />
             ))}
           </BarChart>
