@@ -31,7 +31,8 @@ Last updated 2026-12-23. Status: **Conditional Pass, demo and staging only.**
 - [x] Day 12: Inspect opens each file in a locked-down process and refuses dangerous or damaged ones. Works on staging
 - [x] Day 13: Identify and Map for the Amazon.ae settlement (V2) and all orders reports. Only listed columns are kept.
   Works on staging, where migration 11 is applied
-- [x] Day 14: Identify and Map for Noon: the demo statement and payout summary, and the two exports that Noon documents
+- [x] Day 14: Identify and Map for Noon: the demo statement and payout summary, and the two exports that Noon documents.
+  Works on staging, where migration 12 is applied
 
 ## Open decisions
 
