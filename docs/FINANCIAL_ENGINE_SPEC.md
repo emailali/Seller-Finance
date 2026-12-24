@@ -30,8 +30,18 @@ Definitions follow the sample engine in `frontend/lib/mock-api.ts`. Refunds redu
 | Net Sales (Ex-VAT) | Sales without VAT, less refunded sales | |
 | Marketplace costs | Commission, fulfilment, advertising and other fees, without VAT | |
 | Contribution after Marketplace Costs | Net sales less marketplace costs | Before COGS and expenses. Never "profit" on its own |
-| Expected payout | Contribution + VAT collected - VAT on fees - reserve held + reserve released | Cash, not profit |
+| Expected payout | Contribution + VAT collected - VAT on fees - reserve held + reserve released + adjustments | Cash, not profit. It is the sum of all lines, so it is known even if the VAT is not |
+| Adjustments | Reimbursements, penalties and other corrections, as printed | In the payout, not in the contribution (to be confirmed, see the tracker) |
 | Operating expenses | Live `operating` expenses, not scheduled | Excludes inventory |
+
+The core is `backend/app/engine.py`, without files or the database. It follows these rules:
+
+- Lines are saved already rounded or as printed. A figure is their exact sum, and the API rounds it once.
+- VAT lines belong to the sales on Amazon.ae and to the fees on Noon.
+- If the VAT of a line is unknown, its net amount lies between the amount without 5% VAT and the whole amount. The figure then has a lowest
+  and a highest value, no amount, and the status `incomplete`.
+- The bridge is given only if every step is known, and it must lead exactly to the payout.
+- No lines give `incomplete`, never a finished zero.
 
 The bridge from contribution to payout is an explanation. It is always labelled "Explanation only — not proof of
 profit". The frontend's `profit_to_payout_bridge` field keeps its name.
@@ -72,7 +82,13 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
   difference. No other similar name is accepted. "Including VAT" and another currency always stay a difference.
 - **Amazon statement facts** (period, total, payout date) that are unreadable or contradict each other are not used and are named in
   `unclear`. The lines are still converted, and the balance is then `not_possible`.
-- **"Including VAT" fees** are shown as they are printed. Splitting the VAT off is part of the VAT fields (Day 19).
+- **"Including VAT" fees** are shown as they are printed. Confirm splits the VAT off, see "VAT fields".
+- **Statement and payout numbers** may have separators: `2026/01` becomes `2026-01`. Marks that keep a number as text (`'123`, `="123"`, `123.0`)
+  are dropped. A number that a spreadsheet program rounded (`1.1E+10`) is held. The label of a held row says which number is meant and
+  what is wrong with it, and never shows the value.
+- **An empty posted date** in an Amazon settlement is no reason to hold the row if the settlement states its period. The line is saved without
+  a day (migration 16), and the statement shows how many there are. A date that is filled and unreadable is still held.
+- **A CSV row that is wholly in quotes** is one cell. It is opened if that gives exactly as many columns as the table has, and at least four.
 
 **To confirm on live exports before a real seller:** all headers, `item-price` with or without VAT, the sign of Noon's deductions, the header
 of the partner SKU, the way dates are written (unclear ones with slashes are held), and the Amazon and Noon labels in
@@ -85,7 +101,7 @@ of the partner SKU, the way dates are written (unclear ones with slashes are hel
 ## What is saved (Confirm, `backend/app/importing.py`)
 
 - Lines, payouts, order lines and held rows, with their sheet and row number. Amounts are saved as printed, with
-  `vat_treatment = 'unknown'` until Day 19. `price_includes_vat` of an order line is empty, because nobody knows it yet.
+  the VAT fields below. `price_includes_vat` of an order line is empty, because nobody knows it yet.
 - A Noon export that names no statement is saved as `export-<first day>-<last day>`. Rows of a later export inside that period are
   ignored as already imported. A row on the last day of it is held, because the earlier export may have been made during that day.
 - **One source for each figure (Days 20 to 23):** a Noon transactions export, a Noon statement and a Noon payout summary can describe the same
@@ -109,6 +125,20 @@ Each sale, refund and fee line stores three amounts and says where the VAT came 
   VAT = gross - net. The two then always add up. The figure is `estimated`.
 - If the treatment is `unknown`, no VAT is guessed. The line is flagged and the figure is `incomplete`.
 - The app does not prepare a VAT return.
+
+What `backend/app/vat.py` takes as known:
+
+| Line | VAT |
+| --- | --- |
+| A VAT line | All of it is VAT, and nothing of it is net |
+| Amazon price or discount | Net, if the VAT lines of the same settlement, order, price and direction are 5% of it. Each may be rounded by half a fils |
+| Amazon fee | `unknown`, until a live export or invoice shows whether VAT is in it |
+| Noon fee under a header "including VAT" | Split at 5%, `derived` |
+| Noon fee in the statement detail report | Net. Noon documents it |
+| Noon fee in the demo statement report | Net, if "VAT on fees" is 5% of the fees of the row |
+| Any other Noon fee, and all Noon sales | `unknown` |
+| Reserve | `out_of_scope` |
+| Adjustment | `unknown`. It is in no net figure |
 
 ## Test Family 1: statement and payout balance
 

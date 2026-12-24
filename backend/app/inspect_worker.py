@@ -199,6 +199,19 @@ def _delimiter(sample: str) -> str:
     return max(",;\t|", key=score)
 
 
+def _unwrapped(rows: Iterator[list[str]], delimiter: str) -> Iterator[list[str]]:
+    """Some programs put a whole row in quotes, which makes it one cell. It is opened only if that gives exactly as many
+    columns as the table has. A sentence with commas is left alone."""
+    width = 0
+    for row in rows:
+        if len(row) == 1 and width >= 4 and delimiter in row[0]:
+            inner = next(csv.reader([row[0]], delimiter=delimiter), [])
+            if len(inner) == width:
+                row = inner
+        width = max(width, len(row))
+        yield row
+
+
 @contextmanager
 def _csv_rows(file: BinaryIO) -> Iterator[tuple[str, str, Iterator[tuple[int, dict[int, str]]]]]:
     """The encoding, the delimiter, and the number and filled cells of each row."""
@@ -209,7 +222,7 @@ def _csv_rows(file: BinaryIO) -> Iterator[tuple[str, str, Iterator[tuple[int, di
     try:
         delimiter = _delimiter(text.read(_CHUNK))
         text.seek(0)
-        rows = enumerate(csv.reader(_lines(text), delimiter=delimiter, strict=True), start=1)
+        rows = enumerate(_unwrapped(csv.reader(_lines(text), delimiter=delimiter, strict=True), delimiter), start=1)
         yield encoding, delimiter, ((number, _filled(row)) for number, row in rows)
     except UnicodeError:  # guessing another encoding could turn names and signs into different ones
         raise Refused("unknown_encoding") from None

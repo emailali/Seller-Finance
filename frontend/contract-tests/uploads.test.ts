@@ -152,7 +152,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual(found.held_for_review.unknown_labels, [{ label: "Order / ItemPrice / Never seen", rows: 1, amount: "-12.50" }]);
   assert.equal(found.held_for_review.items[0].reason, "unknown_line_type");
   assert.doesNotMatch(JSON.stringify(found), /Fatima/);
-  assert.deepEqual(found.to_check_on_a_live_export.map((check) => check.code), ["date_format", "amazon_labels"]);
+  assert.deepEqual(found.to_check_on_a_live_export.map((check) => check.code), ["date_format", "amazon_labels", "amazon_fee_vat"]);
 
   const { id } = found.upload;
   await owner.refused(409, /was not saved/, (api) => api.uploadResult(id));

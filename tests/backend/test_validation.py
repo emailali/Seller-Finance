@@ -101,6 +101,7 @@ def test_a_settlement_that_balances(owner_browser, raw_folder):
         "period_start": "2026-01-01",
         "period_end": "2026-01-14",
         "period_is_from_rows": False,
+        "rows_without_date": 0,
         "unclear": [],
         "held_amount": "0.00",
         "read_total": "82.50",
@@ -144,7 +145,6 @@ def test_an_unknown_label_is_shown_and_in_no_total(owner_browser):
         ({"amount": "1,50"}, "unreadable_amount", "-100.00"),
         ({"amount": ""}, "unreadable_amount", "-100.00"),
         ({"posted-date": "05/01/2026"}, "unreadable_date", "0.00"),
-        ({"posted-date": ""}, "unreadable_date", "0.00"),
         ({"order-id": "Fatima Example"}, "unreadable_reference", "0.00"),
         ({"settlement-id": ""}, "unreadable_reference", "-100.00"),
     ],
@@ -358,7 +358,7 @@ def test_noon_with_either_sign_gives_the_same_figures(owner_browser, sign):
         (noon("Order", "100.00", "-10.00", "", "90.00", Currency="SAR"), "unsupported_currency", None),
         (noon("Order", "100.00", "x", "", "90.00"), "unreadable_amount", "90.00"),
         (noon("Order", "100.00", "", "", ""), "unreadable_amount", None),
-        (noon("Order", "1", "", "", "1", **{"Payout ID": "P 1"}), "unreadable_reference", "1.00"),
+        (noon("Order", "1", "", "", "1", **{"Payout ID": "P+1"}), "unreadable_reference", "1.00"),
     ],
 )
 def test_noon_rows_that_are_not_certain(owner_browser, row, reason, amount):
@@ -535,7 +535,11 @@ def test_a_strange_product_never_breaks_an_upload(owner_browser):
 
 def test_the_open_checks_are_shown_with_every_result(owner_browser):
     body = validated(owner_browser, report(SETTLEMENT, [FACTS, *LINES]))
-    assert [check["code"] for check in body["to_check_on_a_live_export"]] == ["date_format", "amazon_labels"]
+    assert [check["code"] for check in body["to_check_on_a_live_export"]] == [
+        "date_format",
+        "amazon_labels",
+        "amazon_fee_vat",
+    ]
     codes = {code for code, _, _ in validation.TO_CHECK}
     assert codes == {
         "noon_fee_sign",
@@ -543,7 +547,71 @@ def test_the_open_checks_are_shown_with_every_result(owner_browser):
         "amazon_item_price_vat",
         "date_format",
         "amazon_labels",
+        "noon_sales_vat",
+        "amazon_fee_vat",
     }
+
+
+_HEADERS_16 = (
+    "settlement-id,settlement-start-date,settlement-end-date,deposit-date,transaction-type,amount-type,"
+    "amount-description,order-id,sku,marketplace-name,fulfillment-id,quantity-purchased,amount,currency,posted-date,notes"
+)
+_START = "994810221,2026-12-01,2026-12-14,2026-12-16,Order"
+_ORDER = "403-8821901-1122334,UAE-TSHIRT-BLK-M,Amazon.ae,AFN,2"
+DEMO = f"""{_HEADERS_16}
+{_START},ItemPrice,Principal,{_ORDER},190.0,AED,,
+{_START},ItemFees,Commission,{_ORDER},-28.5,AED,,
+{_START},ItemFees,FBAPerUnitFulfillmentFee,{_ORDER},-24.0,AED,,
+""".encode()
+
+
+def in_quotes(raw: bytes) -> bytes:
+    header, *rows = raw.splitlines()
+    return b"\n".join([header, *(b'"' + row.replace(b'"', b'""') + b'"' for row in rows)])
+
+
+@pytest.mark.parametrize("raw", [DEMO, in_quotes(DEMO), b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")])
+def test_the_16_column_settlement_without_dates_and_total(owner_browser, raw):
+    """The product owner's file of 2026-12-24, of which every row was held."""
+    body = validated(owner_browser, raw)
+    assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (3, 0)
+    (statement,) = body["converted"]["statements"]
+    assert totals(statement) == {"sale": "190.00", "fee": "-52.50"}
+    assert (statement["statement_ref"], statement["rows_without_date"]) == ("994810221", 3)
+    assert (statement["period_start"], statement["period_end"]) == ("2026-12-01", "2026-12-14")
+    assert (statement["read_total"], statement["balance"]) == ("137.50", "not_possible")
+
+
+def test_a_row_without_a_date_needs_the_period_of_its_settlement(owner_browser):
+    dateless = [LINES[0] | {"posted-date": ""}, *LINES[1:]]
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS, *dateless]))
+    assert (body["rows"]["held_for_review"], body["converted"]["statements"][0]["rows_without_date"]) == (0, 1)
+    body = validated(owner_browser, report(SETTLEMENT, [FACTS | {"settlement-end-date": ""}, *dateless]))
+    (held,) = body["held_for_review"]["items"]
+    assert (held["reason"], held["label"]) == (
+        "unreadable_date",
+        "Posted date: empty, and the settlement states no clear period",
+    )
+
+
+@pytest.mark.parametrize("printed", ["2026/01", "'11223344556", "11223344556.0", "SET #1"])
+def test_a_settlement_with_an_unusual_number_is_converted(owner_browser, printed):
+    rows = [row | {"settlement-id": printed} for row in (FACTS, *LINES)]
+    body = validated(owner_browser, report(SETTLEMENT, rows))
+    assert body["held_for_review"]["rows"] == 0
+    assert body["rows"]["converted"] == len(LINES)
+    assert [s["balance"] for s in body["converted"]["statements"]] == ["passed"]
+
+
+@pytest.mark.parametrize(
+    ("printed", "why"),
+    [("", "empty"), ("1.12233E+10", "rounded by a spreadsheet program, digits are lost")],
+)
+def test_held_rows_name_the_column_and_the_order(owner_browser, printed, why):
+    rows = [row | {"settlement-id": printed} for row in (FACTS, *LINES)]
+    held = validated(owner_browser, report(SETTLEMENT, rows))["held_for_review"]["items"]
+    assert {row["label"] for row in held} == {f"Statement number: {why}"}
+    assert held[1]["order_ref"] == "404-1"
 
 
 # The rows, as the locked-down process gives them

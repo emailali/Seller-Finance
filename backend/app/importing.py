@@ -39,6 +39,7 @@ from app.uploads import (
     refuse_upload,
 )
 from app.validation import Book, Reading, StatementCheck, Validation, imported_periods, read_everything
+from app.vat import VatReader
 
 ENGINE_VERSION = "import-1"
 _AT_ONCE = 2000
@@ -361,9 +362,13 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
                 _PAYOUTS,
                 [(organization, statements[name], name, facts.total, facts.paid_on, "AED")],
             )
+    vat = VatReader(book.kind)
+    if vat.must_look:
+        for row in book.kept_rows():
+            vat.look(row)
     for rows in batched(book.kept_rows(), _AT_ONCE):
         _insert(connection, "payouts", _PAYOUTS, _payouts(organization, statements, rows))
-        _insert(connection, "statement_lines", _LINES, _lines(organization, statements, rows))
+        _insert(connection, "statement_lines", _LINES, _lines(organization, statements, vat, rows))
         _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
         _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
 
@@ -424,7 +429,11 @@ _LINES: Columns = _PLACE | {
     "posted_at": "timestamptz",
     "posted_on": "date",
     "amount_inc_vat": "numeric",
+    "amount_ex_vat": "numeric",
+    "vat_amount": "numeric",
+    "vat_rate": "numeric",
     "vat_treatment": "text",
+    "vat_source": "text",
     "currency": "text",
 }
 _ORDERS: Columns = _PLACE | {
@@ -471,9 +480,12 @@ def _payouts(organization: UUID, statements: dict[str | None, UUID], rows: Itera
             yield organization, statements[row["statement"]], ref, amount, paid_on, "AED"
 
 
-def _lines(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+def _lines(
+    organization: UUID, statements: dict[str | None, UUID], vat: VatReader, rows: Iterable[Row]
+) -> Iterator[tuple[Any, ...]]:
     for row in rows:
-        for component, (line_type, amount, name) in enumerate(row["lines"], start=1):
+        found = zip(row["lines"], vat.read(row), strict=True)
+        for component, ((line_type, amount, name, _), known) in enumerate(found, start=1):
             yield (
                 *_place(organization, row),
                 component,
@@ -484,7 +496,11 @@ def _lines(organization: UUID, statements: dict[str | None, UUID], rows: Iterabl
                 row["posted_at"],
                 row["posted_on"],
                 amount,
-                "unknown",
+                known.ex_vat,
+                known.vat,
+                known.rate,
+                known.treatment,
+                known.source,
                 "AED",
             )
 

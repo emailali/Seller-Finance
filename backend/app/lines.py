@@ -7,17 +7,31 @@ held with its name, because Amazon publishes no full list and a similar name is 
 
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from app.cells import Unreadable, amount, day_comes_first, key, label, moment, quantity, reference, sku, text_of
+from app.cells import (
+    Unreadable,
+    amount,
+    day_comes_first,
+    document_number,
+    key,
+    label,
+    moment,
+    quantity,
+    reference,
+    sku,
+    text_of,
+    why_no_reference,
+)
 from app.inspection import Cell
 from app.money import money_context
 from app.reports import ReportType
 
-RULES_VERSION = "2026-12-24"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-24.3"  # change it with every change to how a row is understood
 
 LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"]
 Reason = Literal[
@@ -88,6 +102,7 @@ class Line:
     line_type: LineType
     amount: Decimal  # as it counts for the seller: money in is positive
     name: str | None = None
+    including_vat: bool = False  # the header of the fee says so
 
 
 @dataclass(frozen=True)
@@ -143,6 +158,14 @@ class Dates:
 DATE_FIELDS = ("period_start", "period_end", "paid_on", "posted_at", "posted_on", "statement_date")
 
 
+_NUMBERS = {
+    "statement_ref": "Statement number",
+    "payout_ref": "Payout number",
+    "order_ref": "Order number",
+    "transaction_ref": "Transaction number",
+}
+
+
 @dataclass
 class _Row:
     """Reads the fields of one row. Remembers what it could read, so that a held row shows it."""
@@ -179,10 +202,16 @@ class _Row:
         raise _Hold("unreadable_date")
 
     def ref(self, name: str) -> str | None:
+        cell = self.cell(name)
         try:
-            return reference(self.cell(name))
+            return reference(cell) if name in ("order_ref", "transaction_ref") else document_number(cell)
         except Unreadable:
-            raise _Hold("unreadable_reference") from None
+            raise self.no_ref(name) from None
+
+    def no_ref(self, name: str) -> _Hold:
+        """Tells which number is meant and what is wrong with it."""
+        why = why_no_reference(self.record.cells.get(name))
+        return _Hold("unreadable_reference", f"{_NUMBERS[name]}: {why}")
 
     def read_order(self) -> None:
         self.sku = sku(self.record.cells.get("marketplace_sku"))
@@ -349,7 +378,9 @@ class AmazonSettlement:
             row.statement = None
         if row.statement is None:  # without its settlement, a row has no place
             row.amount = row.money("amount")
-            raise _Hold("unreadable_reference")
+            with suppress(_Hold):  # so that a person can find the row
+                row.read_order()
+            raise row.no_ref("statement_ref")
         facts = self.statements[row.statement]
 
         kind, group, description = (row.cell(name) for name in ("line_type", "amount_type", "fee_name"))
@@ -365,7 +396,11 @@ class AmazonSettlement:
         line_type = amazon_line_type(key(kind), key(group), key(description))
         if line_type is None:
             raise _Hold("unknown_line_type", " / ".join(parts)[:120] or None)
-        row.posted_on, row.posted_at = row.day("posted_at", "posted_on")
+        if any(text_of(row.record.cells.get(name)) for name in ("posted_at", "posted_on")):
+            row.posted_on, row.posted_at = row.day("posted_at", "posted_on")
+        elif not (facts.period_start and facts.period_end and facts.period_start <= facts.period_end):
+            raise _Hold("unreadable_date", "Posted date: empty, and the settlement states no clear period")
+        # Without a date, the line belongs to the period of its settlement. No day is made up for it.
         return row.done(Line(line_type, row.amount, label(description)))
 
     def _check_facts(self, row: _Row, facts: StatementFacts) -> None:
@@ -394,7 +429,7 @@ def read_amazon_order(row: _Row) -> Outcome:
     if not key(status).startswith("shipped"):  # also "Shipped - Delivered to Buyer"
         raise _Hold("unknown_line_type", label(status))
     if row.order_ref is None:
-        raise _Hold("unreadable_reference")
+        raise row.no_ref("order_ref")
     if row.sku is None:
         raise _Hold("missing_sku")
     try:
@@ -454,7 +489,8 @@ def _sum(row: _Row, *, deductions_are_positive: bool) -> tuple[Decimal, list[Lin
         if is_deduction and deductions_are_positive:
             value = -value
         total += value
-        lines.append(Line(line_type, value, f"{title} including VAT" if name in row.record.including_vat else title))
+        with_vat = name in row.record.including_vat
+        lines.append(Line(line_type, value, f"{title} including VAT" if with_vat else title, with_vat))
     return total, lines
 
 
@@ -523,7 +559,7 @@ def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
     if kind == "noon_transactions" and what in _NOON_PAYOUTS:
         ref = row.ref("transaction_ref")
         if ref is None:
-            raise _Hold("unreadable_reference", name)
+            raise row.no_ref("transaction_ref")
         return row.done(payout=Payout(ref, row.posted_on, row.amount))
     if what not in (_NOON_FEE_NAMES if named == "fee_name" else _NOON_SALES | _NOON_REFUNDS | _NOON_FEES):
         raise _Hold("unknown_line_type", name)
@@ -533,9 +569,11 @@ def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
     if what in _NOON_REFUNDS and any(line.line_type == "sale" for line in lines):
         raise _Hold("conflicting_signs", name)
     if named == "fee_name":  # the column for all other amounts is explained by the name of the fee
-        lines = [Line(_NOON_FEE_NAMES[what], line.amount, name) if _is(line, "Other") else line for line in lines]
+        lines = [
+            replace(line, line_type=_NOON_FEE_NAMES[what], name=name) if _is(line, "Other") else line for line in lines
+        ]
     elif what in _NOON_FEES and (title := label(row.record.cells.get("fee_name"))):
-        lines = [Line(line.line_type, line.amount, title) if _is(line, "Non-order fee") else line for line in lines]
+        lines = [replace(line, name=title) if _is(line, "Non-order fee") else line for line in lines]
     return row.done(*lines)
 
 
@@ -548,8 +586,10 @@ def read_noon_payout(row: _Row, signs: Signs) -> Outcome:
     if row.amount is None:
         raise _Hold("unreadable_amount")
     row.statement = row.ref("payout_ref")
-    if row.statement is None or len(row.statement) > 57:  # importing.py puts "payout-" in front of it
-        raise _Hold("unreadable_reference")
+    if row.statement is None:
+        raise row.no_ref("payout_ref")
+    if len(row.statement) > 57:  # importing.py puts "payout-" in front of it
+        raise _Hold("unreadable_reference", "Payout number: too long")
     row.require_dirham()
     row.posted_on, _ = row.day("paid_on")
     signs.judge(row, "noon_payout_summary")

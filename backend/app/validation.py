@@ -48,7 +48,7 @@ REASONS: dict[Reason, str] = {
     "unknown_line_type": "The app does not know this label, so it cannot tell what the amount is.",
     "unreadable_amount": "An amount is missing or cannot be read for certain.",
     "unreadable_date": "The date is missing or cannot be read for certain, such as 01/02/2026.",
-    "unreadable_reference": "The order, statement or payout number is missing or has unexpected signs.",
+    "unreadable_reference": "A number that the row needs is missing or unusable. The label says which one and why.",
     "missing_sku": "The product code is missing or cannot be used.",
     "unsupported_currency": "The currency is missing or is not AED.",
     "amounts_do_not_add_up": "The amounts of this row do not give the total that the row states.",
@@ -59,7 +59,15 @@ REASONS: dict[Reason, str] = {
     "period_already_imported": "An earlier import ends on this day, so this row may already be saved.",
 }
 
-ToCheck = Literal["noon_fee_sign", "noon_partner_sku_header", "amazon_item_price_vat", "date_format", "amazon_labels"]
+ToCheck = Literal[
+    "noon_fee_sign",
+    "noon_partner_sku_header",
+    "amazon_item_price_vat",
+    "date_format",
+    "amazon_labels",
+    "noon_sales_vat",
+    "amazon_fee_vat",
+]
 _ALL_NOON: tuple[ReportType, ...] = (
     "noon_statement_detail",
     "noon_transactions",
@@ -77,6 +85,8 @@ TO_CHECK: tuple[tuple[ToCheck, tuple[ReportType, ...], str], ...] = (
         "How real exports write dates. A date such as 01/02/2026 is held if it is unclear.",
     ),
     ("amazon_labels", ("amazon_ae_settlement_v2",), "Which labels real settlements use. Unknown ones are held."),
+    ("noon_sales_vat", _ALL_NOON[:3], "Whether Noon's sales amounts include VAT. Until then it is unknown."),
+    ("amazon_fee_vat", ("amazon_ae_settlement_v2",), "Whether Amazon's fees include VAT. Until then it is unknown."),
 )
 
 
@@ -100,6 +110,7 @@ class StatementCheck(BaseModel):
     period_start: date | None
     period_end: date | None
     period_is_from_rows: bool  # true if the report does not state it clearly
+    rows_without_date: int  # converted rows without a day of their own. They belong to the stated period
     unclear: list[str]  # facts of the statement that are unreadable or contradict each other, and are not used
     totals: list[LineTotal]  # converted lines only
     held_amount: Money
@@ -199,6 +210,7 @@ class Statement:
     totals: Totals = field(default_factory=_no_totals)
     read: Decimal = ZERO
     held: Decimal = ZERO
+    without_date: int = 0
     first: date | None = None
     last: date | None = None
 
@@ -250,7 +262,7 @@ class Book:
             "sheet": sheet + 1,
             "row": number,
             "statement": row.statement,
-            "lines": [[line.line_type, str(line.amount), line.name] for line in row.lines],
+            "lines": [[line.line_type, str(line.amount), line.name, line.including_vat] for line in row.lines],
             "payout": row.payout and [row.payout.payout_ref, _text(row.payout.paid_on), str(row.payout.amount)],
             "order": row.order and [row.order.quantity, str(row.order.item_price), _text(row.order.vat)],
             "ignored": row.ignored,
@@ -311,6 +323,7 @@ class Book:
             for total in (statement.totals[line.line_type], self._totals[line.line_type]):
                 total[0] += 1
                 total[1] += line.amount
+        statement.without_date += row.posted_on is None
         dates = row.period or (row.posted_on, row.posted_on)
         if dates[0] and dates[1]:
             statement.first = min(statement.first or dates[0], dates[0])
@@ -386,6 +399,7 @@ class Book:
             period_start=start,
             period_end=end,
             period_is_from_rows=is_from_rows,
+            rows_without_date=statement.without_date,
             unclear=facts.unclear if facts else [],
             totals=_totals(statement.totals),
             held_amount=statement.held,

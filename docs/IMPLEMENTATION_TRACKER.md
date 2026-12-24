@@ -43,6 +43,10 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
   Runs on staging, where migration 15 is applied
 - [x] Day 18: the upload screen. A member chooses an account and files, sees the converted rows next to the ones held for review, and
   confirms. Live on staging. Each report of a workbook can now be saved with an upload of its own. Before, saving one report blocked the others
+- [x] Fix of 2026-12-24: the product owner's settlement file had every row held. Rows wholly in quotes and rows without a posted date are now
+  read, unusual statement numbers are accepted, and a held row says which number is wrong and why. Migration 16
+- [x] Day 19: the exact-decimal calculation core (`engine.py`) and the VAT fields (`vat.py`). Confirm saves the VAT fields. No page shows
+  the figures before Day 23
 
 ## Open checks on a live export
 
@@ -53,10 +57,15 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 - [ ] Whether Amazon's `item-price` in the orders report includes VAT
 - [ ] How dates are written, such as 01/02/2026
 - [ ] Which labels real Amazon settlements use
+- [ ] Whether Noon's sales amounts include VAT (added on Day 19)
+- [ ] Whether Amazon's fees include VAT (added on Day 19)
 
 ## Open decisions
 
-None block Day 19. These were chosen on Days 11 to 18 and can still change:
+None block Day 20. These were chosen on Days 11 to 19 and can still change:
+
+- Adjustments, such as reimbursements and penalties, are a step of their own in the bridge. They are not in the contribution
+- Statements that were saved before Day 19 keep unknown VAT. Import them again to fill it in
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
@@ -118,7 +127,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
   visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
 - [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
-  The five questions are under "Open checks on a live export".
+  The seven questions are under "Open checks on a live export".
   The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before Gate S: an uptime monitor on `/health/cleanup`, so that somebody hears about a late deletion. And see on staging that a file
@@ -139,7 +148,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 18: upload screen. It shows what was converted next to what is held for review, with the reasons
 
 **Financial engine**
-- [ ] Day 19: Decimal core and VAT fields
+- [x] Day 19: Decimal core and VAT fields
 - [ ] Day 20: Family 1 balance tests
 - [ ] Day 21: Family 2 injection tests
 - [ ] Day 22: Rebuild and calculation runs. Decide too how held rows are cleared up after the app learns a new label: the raw file is gone,

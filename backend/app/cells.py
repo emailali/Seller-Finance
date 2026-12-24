@@ -128,6 +128,10 @@ def _sensible(day: date) -> date:
 
 
 _REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
+# What spreadsheet programs and scripts put around a number to keep it as text: '123, ="123" and 123.0
+_WRAPPED = re.compile(r"""(?:'|=")?([A-Za-z0-9_-]+?)(?:(?<=[0-9])\.0+)?"?""", re.ASCII)
+_ROUNDED = re.compile(r"[0-9](\.[0-9]+)?[eE]\+?[0-9]+", re.ASCII)
+_SEPARATORS = re.compile(r"\s*[/.:#\s]\s*")
 
 
 def reference(cell: Cell) -> str | None:
@@ -141,9 +145,41 @@ def reference(cell: Cell) -> str | None:
         if value != value.to_integral_value() or value < 0 or value.adjusted() >= 15:
             raise Unreadable
         text = format(value.quantize(Decimal(1)), "f")
+    elif match := _WRAPPED.fullmatch(text):
+        text = match.group(1)
     if not _REFERENCE.fullmatch(text):
         raise Unreadable
     return text
+
+
+def document_number(cell: Cell) -> str | None:
+    """A statement or payout number. It names no buyer, so 2026/01 and "Settlement #12" are fine and become
+    2026-01 and Settlement-12. It needs a digit, because a name has none."""
+    try:
+        return reference(cell)
+    except Unreadable:
+        text = text_of(cell)
+        if isinstance(cell, Number) or _ROUNDED.fullmatch(text):
+            raise
+        found = reference("-".join(filter(None, _SEPARATORS.split(text))))
+        if found is None or not re.search("[0-9]", found):
+            raise
+        return found
+
+
+def why_no_reference(cell: Cell) -> str:
+    """Names only the signs in the way, never the value, because it could be a name or a phone number."""
+    text = text_of(cell)
+    if not text:
+        return "empty"
+    if (isinstance(cell, Number) and not text.isdigit()) or _ROUNDED.fullmatch(text):
+        return "rounded by a spreadsheet program, digits are lost"
+    if isinstance(cell, Number) or len(text) > 64:
+        return "too long"
+    if "@" in text:
+        return "has an at sign"
+    signs = sorted(set(re.findall(r"[^\w\s-]", text)))[:5]
+    return f"has {' '.join(signs)}" if signs else "has spaces or letters that such a number does not have"
 
 
 def label(cell: Cell) -> str | None:

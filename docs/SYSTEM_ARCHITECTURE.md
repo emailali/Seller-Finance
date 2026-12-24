@@ -118,7 +118,7 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
 - **Everything else is converted or held.** An odd row, label or header never ends an upload (the product owner's rule of 2026-12-24).
   `rows.read` is always the sum of converted, ignored and held rows. The rules are in `FINANCIAL_ENGINE_SPEC.md`.
-- **The screen shows both sides:** `converted` and `held_for_review`, with the reasons. Also `to_check_on_a_live_export`: five questions
+- **The screen shows both sides:** `converted` and `held_for_review`, with the reasons. Also `to_check_on_a_live_export`: the open questions
   that only a real export can answer. They stop nothing.
 - **Confirm saves exactly the preview.** The fingerprint covers every row, how it was read, and what it replaces. If anything of that
   changed, Confirm answers 409 and saves nothing. Send the same `Idempotency-Key` again on a retry: it gives the same answer.

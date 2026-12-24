@@ -20,7 +20,7 @@ from test_identification import (
 )
 from test_inspection import pack, parts
 from test_uploads import cancel, get, refused, stored
-from test_validation import FACTS, LINES, line, noon, ready, report, validate
+from test_validation import DEMO, FACTS, LINES, line, noon, ready, report, validate
 
 ODD = line("Order", "ItemPrice", "Eid Surprise", "3.25")
 FILE = report(SETTLEMENT, [FACTS, *LINES, ODD])
@@ -107,10 +107,10 @@ def test_what_was_confirmed_is_saved(owner_browser, owner, raw_folder):
     )
     day = date(2026, 1, 5)
     assert lines == [
-        (3, "sale", D(100), "Principal", "404-1", day, "unknown", None, statement),
-        (4, "vat", D(5), "Tax", "404-1", day, "unknown", None, statement),
+        (3, "sale", D(100), "Principal", "404-1", day, "standard", D(0), statement),
+        (4, "vat", D(5), "Tax", "404-1", day, "standard", D(5), statement),
         (5, "fee", D(-15), "Commission", "404-1", day, "unknown", None, statement),
-        (6, "reserve_held", D("-7.5"), "Current Reserve Amount", None, day, "unknown", None, statement),
+        (6, "reserve_held", D("-7.5"), "Current Reserve Amount", None, day, "out_of_scope", None, statement),
     ]
     held = rows(
         owner, "quarantined_lines", upload, "row_number, reason, fee_name, amount, marketplace_sku, t.statement_id"
@@ -371,7 +371,7 @@ def test_rows_that_the_database_could_refuse_are_saved_or_held(owner_browser, ow
         (5, None, None, False),
         (6, None, None, False),
         (7, None, "usd", False),
-        (8, None, None, True),
+        (8, "CUP", None, True),
     ]
     assert "example.com" not in json.dumps(body)
 
@@ -388,3 +388,12 @@ def test_who_may_save_and_read(owner_browser, join, browser, new_organization):
     assert confirm(join("accountant"), upload, fingerprint).status_code == 200
     assert viewer.get(f"/v1/uploads/{upload}/result").status_code == 200
     refused(stranger.get(f"/v1/uploads/{upload}/result"), 404)
+
+
+def test_a_row_without_a_date_is_saved_without_one(owner_browser, owner):
+    upload, _ = saved(owner_browser, DEMO)
+    assert rows(owner, "statement_lines", upload, "row_number, posted_on, posted_at") == [
+        (number, None, None) for number in (2, 3, 4)
+    ]
+    ((start, end),) = rows(owner, "statements", upload, "period_start, period_end")
+    assert (start, end) == (date(2026, 12, 1), date(2026, 12, 14))

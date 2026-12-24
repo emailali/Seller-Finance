@@ -226,6 +226,12 @@ function Statements({ statements }: { statements: Statement[] }) {
               <>
                 <span className="num wrap-anywhere">{statement.statement_ref ?? "No number"}</span>
                 <span className="block text-xs text-muted-foreground">{statedPeriod(statement)}</span>
+                {statement.rows_without_date > 0 && (
+                  <span className="block text-xs text-muted-foreground">
+                    <span className="num">{statement.rows_without_date}</span>
+                    {statement.rows_without_date === 1 ? " row has" : " rows have"} no date, so only the statement period is known
+                  </span>
+                )}
                 {statement.unclear.length > 0 && (
                   <span className="block text-xs text-status-estimated-ink">
                     Unclear in the file, so not used: {statement.unclear.map((fact) => FACT[fact] ?? fact).join(", ")}

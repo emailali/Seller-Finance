@@ -29,7 +29,7 @@ const reading: Reading = {
   converted: {
     totals: [{ line_type: "sale", lines: 1200, amount: "90071992547409.93" }],
     statements: [{
-      statement_ref: "S-1", period_start: "2026-01-01", period_end: "2026-01-14", period_is_from_rows: false, unclear: [],
+      statement_ref: "S-1", period_start: "2026-01-01", period_end: "2026-01-14", period_is_from_rows: false, rows_without_date: 2, unclear: [],
       totals: [], held_amount: "3.25", read_total: "103.25", stated_total: null, difference: null, balance: "not_possible",
     }],
     payouts: [], orders: null,
@@ -168,6 +168,7 @@ test("the preview shows both sides, and what will not be saved", async () => {
 
   const balance = screen.getAllByRole("region", { name: "Balance of each statement" })[0];
   within(balance).getByText("Cannot be checked");
+  assert.match(balance.textContent!, /2 rows have no date, so only the statement period is known/);
   within(balance).getByText(/that is not a pass/);
   assert.equal(screen.queryByText("Matches stated total"), null);
 

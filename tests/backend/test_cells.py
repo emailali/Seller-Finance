@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from app.cells import Unreadable, amount, key, label, moment, quantity, reference
+from app.cells import Unreadable, amount, document_number, key, label, moment, quantity, reference, why_no_reference
 from app.inspection import Number
 
 
@@ -104,6 +104,49 @@ def test_references():
     ):
         with pytest.raises(Unreadable):
             reference(cell)
+
+
+@pytest.mark.parametrize("cell", ["'11223344556", '="11223344556"', "11223344556.0", "11223344556.00"])
+def test_marks_that_keep_a_number_as_text_are_no_part_of_it(cell):
+    assert reference(cell) == document_number(cell) == "11223344556"
+
+
+@pytest.mark.parametrize(
+    ("cell", "number"),
+    [
+        ("2026/01", "2026-01"),
+        ("Settlement #12", "Settlement-12"),
+        ("AE.2026.01", "AE-2026-01"),
+        ("S 1", "S-1"),
+        ("S-1", "S-1"),
+        (Number("1.2345678E+7"), "12345678"),
+    ],
+)
+def test_statement_numbers_may_have_separators(cell, number):
+    assert document_number(cell) == number
+
+
+@pytest.mark.parametrize(
+    ("cell", "why"),
+    [
+        (None, "empty"),
+        ("  ", "empty"),
+        ("1.12233E+10", "rounded by a spreadsheet program, digits are lost"),
+        ("2E+10", "rounded by a spreadsheet program, digits are lost"),
+        (Number("1.5"), "rounded by a spreadsheet program, digits are lost"),
+        (Number("1234567890123456"), "too long"),
+        ("9" * 65, "too long"),
+        ("a1@b.ae", "has an at sign"),
+        ("+971501234567", "has +"),
+        ("Fatima Example", "has spaces or letters that such a number does not have"),
+        ("١٢٣", "has spaces or letters that such a number does not have"),
+    ],
+)
+def test_the_reason_tells_what_is_wrong_and_never_the_value(cell, why):
+    if why != "empty":
+        with pytest.raises(Unreadable):
+            document_number(cell)
+    assert why_no_reference(cell) == why
 
 
 def test_labels():

@@ -270,6 +270,7 @@ function checkReading(body: Json) {
     orNull(statement.statement_ref, text, "statements.statement_ref");
     for (const key of ["period_start", "period_end"]) orNull(statement[key], day, `statements.${key}`);
     flag(statement.period_is_from_rows, "statements.period_is_from_rows");
+    count(statement.rows_without_date, "statements.rows_without_date", 0);
     for (const fact of list(statement.unclear, "statements.unclear")) text(fact, "statements.unclear");
     for (const key of ["held_amount", "read_total"]) amount(statement[key], `statements.${key}`);
     for (const key of ["stated_total", "difference"]) orNull(statement[key], amount, `statements.${key}`);

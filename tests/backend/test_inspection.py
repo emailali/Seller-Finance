@@ -1,5 +1,6 @@
 """Opens good and hostile files in the real locked-down process. All content is invented."""
 
+import csv
 import io
 import os
 import struct
@@ -425,3 +426,18 @@ def test_nothing_from_the_file_reaches_the_log(caplog):
     csv_file('buyer,phone\n"Fatima Example"x,0501234567\n')
     excel(sheets={"Fatima Example": "<row><c>"})
     assert "Fatima" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("text", "row"),
+    [
+        ('a,b,c,d\n"1,2,3,4"\n', ["1", "2", "3", "4"]),
+        ('a,b,c,d\n"1,""2, two"",3,4"\n', ["1", "2, two", "3", "4"]),
+        ('a,b,c,d\n"1,2,3"\n', ["1,2,3"]),  # one column short, so it could be a sentence
+        ('a,b,c\n"1,2,3"\n', ["1,2,3"]),
+        ('a,b,c,d\n"1,2,3,4",,,\n', ["1,2,3,4", "", "", ""]),
+    ],
+)
+def test_a_row_that_is_wholly_in_quotes_is_opened_only_if_it_fits(text, row):
+    read = inspect_worker._unwrapped(csv.reader(io.StringIO(text)), ",")
+    assert list(read)[1] == row

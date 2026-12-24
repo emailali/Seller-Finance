@@ -242,6 +242,7 @@ export const HELD_REASONS = [
 export const BALANCES = ["passed", "failed", "not_possible"] as const;
 export const LIVE_CHECKS = [
   "noon_fee_sign", "noon_partner_sku_header", "amazon_item_price_vat", "date_format", "amazon_labels",
+  "noon_sales_vat", "amazon_fee_vat",
 ] as const;
 
 export interface LineTotal {
@@ -264,6 +265,8 @@ export interface Reading {
       period_end: string | null;
       /** True if the report does not state its period clearly. */
       period_is_from_rows: boolean;
+      /** Converted rows without a day of their own. They belong to the period of the statement. */
+      rows_without_date: number;
       /** Facts of the statement that are unreadable or contradict each other. They are not used. */
       unclear: string[];
       totals: LineTotal[];
