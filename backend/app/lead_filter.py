@@ -33,9 +33,12 @@ _THROWAWAY = frozenset(
         "yopmail.com",
     }
 )
-# Whole words only, so no name or place that contains one is touched. A match is never refused.
+# Whole words only, so no name or place that contains one is touched. A match is never refused. English, and the Hindi, Urdu
+# and Arabic that people in the UAE type in Latin letters.
 _RUDE = frozenset(
     {
+        "bhenchod", "behenchod", "bhosdike", "bhosdiwale", "bsdk", "chut", "chutiya", "chutiye", "gaandu", "gandu",
+        "madarchod", "randi", "kosomak", "kosomek", "sharmoota", "sharmouta", "شرموطة", "كسمك",
         "arsehole", "asshole", "bastard", "bitch", "bullshit", "cunt", "dick", "dickhead", "dumbass", "fag", "faggot",
         "fck", "fuck", "fucked", "fucker", "fucking", "fuk", "motherfucker", "nigga", "nigger", "penis", "pussy",
         "retard", "shit", "shitty", "slut", "stfu", "wanker", "whore",

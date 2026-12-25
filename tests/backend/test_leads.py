@@ -232,8 +232,8 @@ def test_suspected_junk_still_arrives_and_says_so(mailbox, browser, owner):
     body = lead(name="Mona", notes="this is SHIT")
     assert browser().post("/v1/leads", json=body).status_code == 202
     ((message, _),) = mailbox.sent
-    assert message["subject"] == "Possible junk from the website"
-    assert message["text"].startswith("This looks like junk, because it has a rude word.")
+    assert message["subject"] == "Message to check from the website"
+    assert message["text"].startswith("Please look at this one first, because it has a rude word.")
     assert body["email"] in message["text"]
     assert [row[-1] for row in saved(owner, body["email"])] == [True]
 
@@ -243,6 +243,7 @@ def test_suspected_junk_still_arrives_and_says_so(mailbox, browser, owner):
     [
         ("12345", "a@example.com", ""), ("Mona", "a@mailinator.com", ""), ("Mona", "a@example.com", "aaaaaaaaaaaa"),
         ("Dick", "a@example.com", ""), ("Mona", "a@example.com", "Fucking hell"),
+        ("Mona", "a@example.com", "Abe chutiye!"), ("Mona", "a@example.com", "يا شرموطة"),
     ],
 )  # fmt: skip
 def test_what_looks_like_junk(name, email, notes):

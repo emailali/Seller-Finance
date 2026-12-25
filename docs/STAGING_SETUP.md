@@ -119,7 +119,7 @@ The sign-in code, its limits and the administrator command are built and tested 
   For any other `LEADS_TO`, verify the domain in Resend first and set `LEADS_FROM`, such as `LedgerPulse <leads@ledgerpulse.org>`.
 - **See what happened:** run the workflow **Check lead delivery**. It lists when messages were saved and emailed, and prints no names or
   addresses. The API log in Render has one line for each: accepted by Resend with its id, or not emailed with the reason.
-- **Junk:** a message that looks like junk arrives as "Possible junk from the website", so a mail filter can sort it.
+- **Junk:** a message that looks like junk arrives as "Message to check from the website", so a mail filter can sort it.
 - **Show a contact address (optional):** set `NEXT_PUBLIC_CONTACT_EMAIL` on the web service to an alias on the domain, and deploy again.
 
 ## Search engines

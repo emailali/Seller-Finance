@@ -141,8 +141,13 @@ class LeadMail:
         self._client.close()
 
     def send(self, lead_id: UUID, lead: NewLead, suspected: str | None = None) -> None:
+        """`suspected` says why it may be junk. The email does not use that word, because Gmail then files it as spam."""
         lines = [
-            *([f"This looks like junk, because {suspected}. It may still be a real person.", ""] if suspected else []),
+            *(
+                [f"Please look at this one first, because {suspected}. It may still be a real seller.", ""]
+                if suspected
+                else []
+            ),
             f"Name: {lead.name}",
             f"Email: {lead.email}",
             f"Region: {lead.region}",
@@ -157,7 +162,7 @@ class LeadMail:
             "from": self._sender,
             "to": [self._to],
             "reply_to": lead.email,
-            "subject": "Possible junk from the website" if suspected else f"Interested lead: {lead.name}",
+            "subject": "Message to check from the website" if suspected else f"Interested lead: {lead.name}",
             "text": "\n".join(lines),
         }
         # Resend keeps a key for 24 hours and refuses it for another text. So a new sender needs a new key.

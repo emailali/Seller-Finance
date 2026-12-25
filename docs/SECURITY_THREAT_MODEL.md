@@ -155,7 +155,7 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
   emails a day. The database stops at 500 a day whatever the API does. A hidden field drops simple bots.
 - Refused, with what to change: a link or HTML in the name, HTML or link codes in the message, more than 2 links.
 - Only suspected (`lead_filter.py`): throwaway mailboxes, rude words, names without letters, one character repeated. These are still saved
-  and emailed, as "Possible junk from the website", because losing a real seller is worse. 10 a day, so they leave room for real ones.
+  and emailed, as "Message to check from the website", because losing a real seller is worse. 10 a day, so they leave room for real ones.
 - The counts are in memory, like the sign-in limits, and start again with each deploy.
 - The answer is the same for a new, repeated or dropped message that was emailed. An error names the status code of the email service,
   and never an address.
