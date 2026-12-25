@@ -552,9 +552,19 @@ def orders(a: Person, b: Person) -> None:
     status, upload = a.call("POST", UPLOADS)
     log = f"{UPLOADS}/{upload['id']}" if status == 201 else UPLOADS
     try:
+        # The note differs each time. Without it, a check that picks the same order again sends a file that is saved
         rows = [
-            ["Refund ID", "Order ID", "SKU", "Refund Date", "Refund Status", "Refund Amount", "Currency"],
-            ["INVENTED-REFUND", item["order_ref"], item["sku"] or "", "2026-01-20", "Pending", "40.00", "AED"],
+            ["Refund ID", "Order ID", "SKU", "Refund Date", "Refund Status", "Refund Amount", "Currency", "Note"],
+            [
+                "INVENTED-REFUND",
+                item["order_ref"],
+                item["sku"] or "",
+                "2026-01-20",
+                "Pending",
+                "40.00",
+                "AED",
+                upload["id"],
+            ],
         ]
         a.call("POST", f"{log}/files?file_type=csv", "\n".join(",".join(row) for row in rows).encode())
         a.call("POST", f"{log}/files?file_type=csv", b"not a report\nat all\n")
