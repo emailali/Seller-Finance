@@ -6,7 +6,7 @@ import { Card } from "@/components/shared/card";
 import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
 import type { UploadsApi } from "@/lib/api";
-import type { ImportResult, Preview, SheetColumns } from "@/lib/types";
+import type { ImportResult, Preview, ReportType, SheetColumns } from "@/lib/types";
 import { formatCount, formatMoment, rawFilesDeleted, REPORT, rowsText } from "@/lib/uploads";
 import { HeldRowsCard } from "./held-rows";
 import { DecisionsCard, RebuildCard } from "./rebuild";
@@ -52,7 +52,7 @@ function NotRead({ preview, fileName }: { preview: Preview; fileName: FileName }
               <li key={`${sheet.file_id}:${sheet.sheet}`} className="wrap-anywhere">
                 <span className="text-muted-foreground">{where(fileName, sheet)}:</span>{" "}
                 {sheet.report_type && sheet.report_type !== "unknown"
-                  ? `${REPORT[sheet.report_type].title}. To save it too, upload this file again and choose that report.`
+                  ? `${REPORT[sheet.report_type].title}. Each upload saves one report, so this one can follow after it.`
                   : "not a report that the app knows."}
               </li>
             ))}
@@ -98,7 +98,7 @@ export function PreviewView({ preview, account, fileName, isSaving, error, onCon
       </div>
       {rebuild && <RebuildCard rebuild={rebuild} isDone={false} />}
       <DecisionsCard decisions={preview.decisions} useReport={useReport} onChoose={choose} />
-      <ReadingReport reading={preview} fileName={fileName} />
+      <ReadingReport reading={preview} files={preview.upload.files} fileName={fileName} />
       {canSave && <Replaced replaces={preview.replaces} isDone={false} />}
       <NotRead preview={preview} fileName={fileName} />
       <Card aria-labelledby="confirm-title">
@@ -144,10 +144,13 @@ interface ResultViewProps {
   canEdit: boolean;
   account: string;
   fileName: FileName;
+  /** Other reports in the same files. Only while this browser still has the files. */
+  others: ReportType[];
+  onRead: (report: ReportType) => void;
   onDone: () => void;
 }
 
-export function ResultView({ result, client, canEdit, account, fileName, onDone }: ResultViewProps) {
+export function ResultView({ result, client, canEdit, account, fileName, others, onRead, onDone }: ResultViewProps) {
   const { converted, held_for_review: held } = result.rows;
   return (
     <div className="space-y-4">
@@ -164,13 +167,28 @@ export function ResultView({ result, client, canEdit, account, fileName, onDone 
         </div>
         <Button variant="outline" onClick={onDone}>Back to uploads</Button>
       </div>
+      {others.length > 0 && (
+        <Card aria-labelledby="others-title">
+          <h3 id="others-title" className="font-semibold">These files hold more</h3>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+            Each upload saves one report. Go on with the next one, and you see its preview before anything is saved.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {others.map((report) => (
+              <Button key={report} variant="outline" className="h-auto min-h-9 whitespace-normal" onClick={() => onRead(report)}>
+                Read the {REPORT[report].title}
+              </Button>
+            ))}
+          </div>
+        </Card>
+      )}
       {result.rebuild && <RebuildCard rebuild={result.rebuild} isDone />}
       <DecisionsCard
         decisions={result.decisions}
         useReport={new Set(result.decisions.filter((item) => item.follows_report).map((item) => item.decision_id))}
       />
       <ReadingReport
-        reading={result} fileName={fileName}
+        reading={result} files={result.upload.files} fileName={fileName}
         heldRows={<HeldRowsCard uploadId={result.upload.id} client={client} canEdit={canEdit} fileName={fileName} />}
       />
       <Replaced replaces={result.replaced} isDone />

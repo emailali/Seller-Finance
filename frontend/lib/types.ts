@@ -1,9 +1,10 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
-  BALANCES, DATA_STATUSES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, NOT_COUNTED,
-  REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
-  CLASSIFICATIONS, DECISION_FATES, HELD_ROW_ACTIONS,
+  BALANCES, CLASSIFICATIONS, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, FILE_NOTES, FILE_PROBLEMS,
+  HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
+  NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
+  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes";
 
 /** A code of a newer server than this page. contract.ts puts it in place of the code, and logs it. */
@@ -139,6 +140,8 @@ export interface UploadFile {
   raw_expires_at: string;
   /** When the file store confirmed the deletion. Null means that the raw file may still exist. */
   raw_deleted_at: string | null;
+  /** Why nothing of this file is used, while the rest of the upload goes on. */
+  refused_code: (typeof FILE_PROBLEMS)[number] | (typeof REPORT_PROBLEMS)[number] | Unknown | null;
 }
 
 export interface Upload {
@@ -231,6 +234,16 @@ export interface LineTotal {
 }
 
 /** What the rows of an upload say: what was converted, and what is held for review. None of these amounts is a profit. */
+export interface SideTotal {
+  kind: SideKind;
+  state: SideState;
+  rows: number;
+  amount: DecimalString;
+  rows_without_amount: number;
+}
+export type SideKind = (typeof SIDE_KINDS)[number] | Unknown;
+export type SideState = (typeof SIDE_STATES)[number];
+
 export interface Reading {
   marketplace_account_id: string;
   report_type: ReportType;
@@ -262,7 +275,11 @@ export interface Reading {
     orders: {
       orders: number; quantity: number; item_price: string; vat: string; item_price_includes_vat: null;
     } | null;
+    /** Lists such as returns, refunds, reserves and tax invoices. Their amounts are in no other total. */
+    side_records: SideTotal[];
   };
+  /** What was odd about a file without stopping it. */
+  file_notes: { file_id: string; code: (typeof FILE_NOTES)[number] | Unknown; detail: string }[];
   /** In none of the converted totals. Show it next to them, with the reasons. */
   held_for_review: {
     rows: number;
@@ -291,6 +308,7 @@ export interface Validation extends Reading {
 export interface Replaces {
   statements: { statement_ref: string; lines: number; total: string }[];
   order_lines: number;
+  side_records: number;
 }
 
 export type Classification = (typeof CLASSIFICATIONS)[number] | Unknown;
@@ -489,6 +507,15 @@ export interface Analytics {
       /** VAT on sales that the marketplace kept. It says nothing about what it paid on. */
       withheld: DecimalString;
       status: DataStatus;
+      /** What uploaded tax invoices for fees state. It says nothing about what was paid to the tax authority. */
+      invoiced: {
+        state: (typeof INVOICE_STATES)[number] | Unknown;
+        invoices: number;
+        /** Null without an invoice. */
+        vat: DecimalString | null;
+        /** Null if the statements do not show the VAT in fees in full. */
+        difference: DecimalString | null;
+      };
     };
     held: {
       rows: number;
@@ -526,4 +553,131 @@ export interface Analytics {
   statements_total: number;
   /** The latest statement in any range. */
   latest_statement_on: string | null;
+}
+
+export type OrderStage = (typeof ORDER_STAGES)[number] | Unknown;
+export type OrderMatch = (typeof ORDER_MATCHES)[number] | Unknown;
+export type OrderStep = (typeof ORDER_STEPS)[number] | Unknown;
+
+/** One product of one order. */
+export interface OrderItem {
+  marketplace: SellerMarketplace;
+  account_id: string;
+  account: string;
+  order_ref: string;
+  /** Null if no report names the product. */
+  sku: string | null;
+  /** The marketplace's own product number. */
+  other_sku: string | null;
+  quantity: number | null;
+  sold_on: string | null;
+  last_posted_on: string | null;
+  stage: OrderStage;
+  stage_reason: (typeof STAGE_REASONS)[number] | null;
+  is_partly_refunded: boolean;
+  match: OrderMatch;
+  match_reasons: (typeof MATCH_REASONS)[number][];
+  /** As the orders report prints it, before fees. Null without one. */
+  order_price: DecimalString | null;
+  /** On statements that end in the range, and on all saved ones. */
+  net_in_range: DecimalString;
+  net_total: DecimalString;
+  refund_total: DecimalString;
+  /** On lists of refunds that wait. In no other figure. */
+  refund_requested: DecimalString;
+  /** In no other figure. */
+  held_rows: number;
+  held_amount: DecimalString;
+  manual_rows: number;
+  is_rebuilt: boolean;
+  /** A decision of a member stands in for what the app now reads. */
+  has_conflict: boolean;
+  statements: { id: string; statement_ref: string; is_in_range: boolean }[];
+}
+
+/** For the whole range. The filters of the list do not change it. */
+export interface OrderStrip {
+  /** The same as on the Analytics page: `net_in_range` of all stages, and `without_order`. */
+  net_payout: DecimalString;
+  stages: {
+    stage: OrderStage;
+    items: number;
+    net_in_range: DecimalString;
+    /** Of items that are on no statement. */
+    order_price: DecimalString;
+    refund_total: DecimalString;
+    refund_requested: DecimalString;
+  }[];
+  /** Lines that name no order, such as storage, advertising and reserves. */
+  without_order: DecimalString;
+  /** What reserves took from the payouts of the range, less what they gave back. Part of `without_order`. */
+  reserve_held: DecimalString;
+  matches: { match: OrderMatch; items: number; needs_orders_export: number; net_in_range: DecimalString }[];
+  /** They repeat what statements say, so they are in no other figure. */
+  lists: SideTotal[];
+}
+
+export interface OrderPage {
+  period: { from: string; to: string };
+  marketplace: Marketplace;
+  strip: OrderStrip;
+  items: OrderItem[];
+  /** That fit the filters. */
+  total: number;
+  offset: number;
+}
+
+export interface OrderItemDetail extends OrderItem {
+  /** How each step changes the payout, and the part of it that a member decided. */
+  steps: { step: OrderStep; amount: DecimalString; manual_amount: DecimalString }[];
+  /** Null means that no report says it. */
+  charged: {
+    source: "statement" | "orders_export";
+    products: DecimalString;
+    shipping: DecimalString | null;
+    vat: DecimalString | null;
+    seller_discounts: DecimalString | null;
+    marketplace_paid: DecimalString;
+    buyer_paid: DecimalString | null;
+  } | null;
+}
+
+export interface OrderDetail {
+  marketplace: SellerMarketplace;
+  account: string;
+  order_ref: string;
+  items: OrderItemDetail[];
+  statements: {
+    id: string;
+    statement_ref: string;
+    period_start: string | null;
+    ended_on: string;
+    /** What it pays for this order. */
+    amount: DecimalString;
+    balance: Balance;
+    bank: Balance;
+    is_bank_confirmed: boolean;
+    is_rebuilt: boolean;
+  }[];
+  records: {
+    kind: SideKind;
+    state: SideState;
+    status_text: string | null;
+    record_ref: string | null;
+    sku: string | null;
+    label: string | null;
+    happened_on: string;
+    amount: DecimalString | null;
+  }[];
+  held_rows: {
+    upload_id: string;
+    reason: (typeof HELD_REASONS)[number] | Unknown;
+    detail: string;
+    label: string | null;
+    sku: string | null;
+    amount: DecimalString | null;
+    decision: Classification | null;
+    decided_amount: DecimalString | null;
+    is_adjustment: boolean;
+  }[];
 }

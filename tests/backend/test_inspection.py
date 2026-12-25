@@ -139,6 +139,56 @@ def test_a_link_in_a_cell_is_fine_and_is_not_followed():
     assert look(pack(files), "xlsx").problem is None
 
 
+# Odd files that are read all the same
+
+
+@pytest.mark.parametrize(
+    ("content", "notes"),
+    [
+        ("name,city\nزيد,دبي\n".encode("cp1256"), ["letters_lost"]),
+        ('a,b\n"1"x,2\n', ["broken_rows"]),
+        ('a,b\n1,"never closed\n3,4\n', ["broken_rows"]),
+        ('a,b,c,d\n1,"x,3,4\n1,2,3,4\n1,",3,4\n', ["broken_rows"]),  # both quotes fit, and would swallow a row
+        ('a,b\n1,"two\nlines"\n', []),
+    ],
+)
+def test_an_odd_csv_file_has_a_note(content, notes):
+    found = csv_file(content)
+    assert (found.problem, found.notes) == (None, notes)
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_utf_16_without_its_mark(encoding):
+    found = csv_file("order_ref,amount\nA-1,10.00\n".encode(encoding))
+    assert (found.problem, found.encoding, found.sheets[0].headers) == (None, "utf-16", ["order_ref", "amount"])
+
+
+@pytest.mark.parametrize(
+    ("name", "note"),
+    [
+        ("xl/externalLinks/externalLink1.xml", "outside_links"),
+        ("xl/connections.xml", "outside_links"),
+        ("xl/embeddings/oleObject1.bin", "files_inside"),
+        ("inner.zip", "files_inside"),
+    ],
+)
+def test_what_an_excel_file_points_to_or_holds_is_never_opened(name, note):
+    found = look(extra(name), "xlsx")
+    assert (found.problem, found.notes, found.sheets[0].rows) == (None, [note], 2)
+
+
+def test_a_workbook_with_another_kind_of_sheet():
+    files = parts({"Data": SHEET, "Dialog": SHEET})
+    links = files["xl/_rels/workbook.xml.rels"]
+    files["xl/_rels/workbook.xml.rels"] = links.replace(
+        'worksheet" Target="worksheets/sheet2', 'dialogsheet" Target="worksheets/sheet2'
+    )
+    found = look(pack(files), "xlsx")
+    assert (found.problem, [sheet.name for sheet in found.sheets]) == (None, ["Data"])
+    files["xl/_rels/workbook.xml.rels"] = files["xl/_rels/workbook.xml.rels"].replace("dialogsheet", "xlMacrosheet")
+    assert look(pack(files), "xlsx").problem == "has_macros"
+
+
 # Refused files
 
 
@@ -154,12 +204,9 @@ def test_every_problem_has_a_sentence_and_the_worker_uses_no_other():
 @pytest.mark.parametrize(
     ("content", "problem"),
     [
-        ("name,city\nزيد,دبي\n".encode("cp1256"), "unknown_encoding"),
         (b"a,b\n1,\0", "not_text"),
         ("just one column\n1\n2\n", "no_table"),
         ("\n\n ,\t, \n", "no_table"),
-        ('a,b\n"1"x,2\n', "broken_file"),
-        ('a,b\n1,"never closed\n3,4\n', "broken_file"),
         ("a,b\n1," + "x" * 32_768, "cell_too_long"),
         (",".join(["x"] * 201), "too_many_columns"),
         ("a,b\n" * 500_001, "too_many_rows"),
@@ -225,10 +272,6 @@ OUTSIDE = '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
         (lambda: extra("xl/macrosheets/sheet1.xml"), "has_macros"),
         (lambda: extra("xl/activeX/activeX1.xml"), "has_macros"),
         (lambda: content_type("application/vnd.ms-excel.sheet.macroEnabled.main+xml"), "has_macros"),
-        (lambda: extra("xl/externalLinks/externalLink1.xml"), "has_external_links"),
-        (lambda: extra("xl/connections.xml"), "has_external_links"),
-        (lambda: extra("xl/embeddings/oleObject1.bin"), "has_embedded_files"),
-        (lambda: extra("inner.zip"), "has_embedded_files"),
         (lambda: extra("../../etc/cron.d/x"), "unsafe_path"),
         (lambda: extra("/etc/passwd"), "unsafe_path"),
         (lambda: extra("xl\\..\\x"), "unsafe_path"),

@@ -142,6 +142,7 @@ def run() -> None:
         noon_payouts(a)
         without_currency(a)
         analytics(a, b)
+        orders(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -237,8 +238,10 @@ def uploads(a: Person, b: Person) -> None:
             check(
                 "sending it again adds nothing", a.call("POST", f"{path}/files?file_type=csv", content) == (200, file)
             )
-        status, _ = a.call("POST", f"{path}/files?file_type=xlsx", content)
-        check("a file of another type is refused", status == 422, status)
+        status, _ = a.call("POST", f"{path}/files?file_type=xlsx", b"%PDF-1.7 invented")
+        check("a file that is no table is refused", status == 422, status)
+        status, same = a.call("POST", f"{path}/files?file_type=xlsx", content)
+        check("a wrong ending does not matter", (status, same.get("file_type")) == (200, "csv"), (status, same))
         status, _ = a.call("POST", f"{path}/files?file_type=csv", b"a" * (20 * 1024 * 1024 + 1))
         check("a file over 20 MB is refused", status == 413, status)
         missing = b.call("GET", f"{UPLOADS}/{uuid.uuid4()}")
@@ -523,6 +526,65 @@ def analytics(a: Person, b: Person) -> None:
     check("B sees no statement of A", not uploads_of[0] & uploads_of[1], uploads_of)
     status, _ = Person().call("GET", path)
     check("nobody sees them without signing in", status == 401, status)
+
+
+def orders(a: Person, b: Person) -> None:
+    """Follows the order of the settlement above, with a refund log that takes the place of the last check's."""
+    span = "from=2020-01-01&to=2100-12-31"
+    path = f"/v1/analytics/orders?{span}"
+    status, seen = a.call("GET", path)
+    done = status == 200 and bool(seen["items"])
+    check("the order of the settlement is listed", done, (status, seen))
+    if not done:
+        return
+    net = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]["amount"]
+
+    def adds_up(strip: dict) -> bool:
+        parts = [Decimal(stage["net_in_range"]) for stage in strip["stages"]]
+        return str(sum(parts) + Decimal(strip["without_order"])) == strip["net_payout"] == net
+
+    check("its steps add up to the net payout", adds_up(seen["strip"]), (seen["strip"], net))
+    item = next(row for row in seen["items"] if row["statements"])
+    known = (item["match"], item["match_reasons"])
+    check("without an orders export it stays unmatched", known == ("unmatched", ["no_orders_export"]), item)
+
+    status, upload = a.call("POST", UPLOADS)
+    log = f"{UPLOADS}/{upload['id']}" if status == 201 else UPLOADS
+    try:
+        rows = [
+            ["Refund ID", "Order ID", "SKU", "Refund Date", "Refund Status", "Refund Amount", "Currency"],
+            ["INVENTED-REFUND", item["order_ref"], item["sku"] or "", "2026-01-20", "Pending", "40.00", "AED"],
+        ]
+        a.call("POST", f"{log}/files?file_type=csv", "\n".join(",".join(row) for row in rows).encode())
+        a.call("POST", f"{log}/files?file_type=csv", b"not a report\nat all\n")
+        a.call("POST", f"{log}/inspect")
+        status, found = a.call("POST", f"{log}/identify", {"marketplace_account_id": account(a)})
+        check("a refund log is recognised", found.get("report_type") == "refund_log", (status, found))
+        set_aside = [file["refused_code"] for file in found["upload"]["files"]] if status == 200 else []
+        check("a useless file next to it is only set aside", set_aside == [None, "no_table"], set_aside)
+        a.call("POST", f"{log}/map")
+        a.call("POST", f"{log}/validate")
+        _, shown = a.call("POST", f"{log}/preview")
+        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        status, saved = a.call("POST", f"{log}/confirm", body, **{"Idempotency-Key": f"check-{log[-36:]}"})
+        check("and saved", status == 200, (status, saved))
+    finally:
+        a.call("POST", f"{log}/cancel")
+
+    _, seen = a.call("GET", f"{path}&stage=refund_pending")
+    waiting = {(row["order_ref"], row["refund_requested"]) for row in seen["items"]}
+    check("the order now waits for its refund", (item["order_ref"], "-40.00") in waiting, waiting)
+    check("which takes nothing from the payout", adds_up(seen["strip"]), seen["strip"])
+    one = f"/v1/analytics/orders/{item['account_id']}/{item['order_ref']}"
+    status, detail = a.call("GET", one)
+    right = status == 200 and [row["state"] for row in detail["records"]] == ["pending"]
+    check("its page shows the statement and the refund", right and len(detail["statements"]) == 1, (status, detail))
+    status, _ = b.call("GET", one)
+    check("B cannot see the order", status == 404, status)
+    refs = [{row["order_ref"] for row in person.call("GET", path)[1]["items"]} for person in (a, b)]
+    check("B sees no order of A", not refs[0] & refs[1], refs)
+    status, _ = Person().call("GET", path)
+    check("nobody sees orders without signing in", status == 401, status)
 
 
 def signing_out(a: Person, b: Person) -> None:

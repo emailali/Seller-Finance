@@ -23,6 +23,7 @@ from app.audit import record
 from app.errors import AppError
 from app.lines import Reason
 from app.money import Money, MoneyInput
+from app.reports import ORDER_REPORTS, SIDE_REPORTS
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import read_upload
@@ -39,7 +40,7 @@ Fate = Literal[
     "cannot_be_kept",  # the row is gone, or is now something that no decision fits
 ]
 DOUBLE: tuple[Reason, ...] = ("duplicate_payout", "period_already_imported", "other_marketplace", "duplicate_row")
-_WITHOUT_LINES = ("amazon_ae_all_orders", "noon_payout_summary")
+_WITHOUT_LINES = (*ORDER_REPORTS, *SIDE_REPORTS, "noon_payout_summary")
 
 
 def lock_account(connection: Connection, account_id: UUID) -> None:

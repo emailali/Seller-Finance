@@ -211,9 +211,7 @@ def test_an_empty_file(owner_browser):
 @pytest.mark.parametrize(
     ("content", "file_type", "text"),
     [
-        (CSV, "xlsx", "not an Excel"),
         (b"PK\x05\x06" + b"\0" * 18, "xlsx", "not an Excel"),
-        (XLSX, "csv", "not a CSV"),
         (b"%PDF-1.7 ...", "csv", "not a CSV"),
         (b"\x1f\x8b\x08\x00", "csv", "not a CSV"),
         (b"MZ\x90", "csv", "not a CSV"),
@@ -227,6 +225,12 @@ def test_content_that_does_not_match_the_type(owner_browser, raw_folder, content
     refused(send(owner_browser, upload, content, file_type), 422, text)
     assert stored(raw_folder) == []
     assert get(owner_browser, upload)["files"] == []
+
+
+@pytest.mark.parametrize(("content", "said", "real"), [(CSV, "xlsx", "csv"), (XLSX, "csv", "xlsx")])
+def test_a_table_with_the_wrong_ending_is_taken_for_what_it_is(owner_browser, content, said, real):
+    response = send(owner_browser, start(owner_browser), content, said)
+    assert (response.status_code, response.json()["file_type"]) == (201, real)
 
 
 @pytest.mark.parametrize("file_type", ["xls", "zip", "CSV", "", "../csv"])
@@ -589,16 +593,32 @@ def test_inspect_describes_every_file_and_moves_on(owner_browser, raw_folder):
     refused(send(owner_browser, upload, b"x,y"), 409, "no longer takes files")
 
 
-def test_one_bad_file_ends_the_upload_and_deletes_every_file(owner_browser, raw_folder, owner):
+def test_a_bad_file_is_set_aside_and_deleted(owner_browser, raw_folder, owner):
     upload = start(owner_browser)
-    send(owner_browser, upload)
+    good = send(owner_browser, upload).json()
+    bad = send(owner_browser, upload, excel_with("xl/vbaProject.bin"), "xlsx").json()
+    body = inspect(owner_browser, upload).json()
+    assert (body["upload"]["state"], body["upload"]["failure_code"]) == ("inspected", None)
+    assert [file["refused_code"] for file in body["upload"]["files"]] == [None, "has_macros"]
+    assert [bool(file["raw_deleted_at"]) for file in body["upload"]["files"]] == [False, True]
+    assert len(stored(raw_folder)) == 1
+    assert [file["problem"] and file["problem"]["code"] for file in body["files"]] == [None, "has_macros"]
+    again = inspect(owner_browser, upload).json()
+    assert [file["file_id"] for file in again["files"]] == [good["id"]], "the next steps never open the other one"
+    events = owner.execute(
+        "select event_type, details from app.audit_events where entity_id = %s order by id", [upload]
+    ).fetchall()
+    assert ("upload.file_refused", {"problem": "has_macros", "upload_file": bad["id"]}) in events
+
+
+def test_a_bad_file_alone_ends_the_upload(owner_browser, raw_folder, owner):
+    upload = start(owner_browser)
     bad = send(owner_browser, upload, excel_with("xl/vbaProject.bin"), "xlsx").json()
     body = inspect(owner_browser, upload).json()
     assert (body["upload"]["state"], body["upload"]["failure_code"]) == ("failed", "has_macros")
     assert all(file["raw_deleted_at"] for file in body["upload"]["files"])
     assert stored(raw_folder) == []
-    good_file, bad_file = body["files"]
-    assert good_file["problem"] is None
+    (bad_file,) = body["files"]
     assert (bad_file["file_id"], bad_file["problem"]["code"], bad_file["sheets"]) == (bad["id"], "has_macros", [])
     assert "macros" in bad_file["problem"]["detail"]
     refused(inspect(owner_browser, upload), 409, "has ended")

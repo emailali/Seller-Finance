@@ -4,18 +4,18 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
 import { afterEach, beforeEach, test, vi } from "vitest";
-import type { ReportQuery } from "@/lib/api";
+import type { OrdersQuery, ReportQuery } from "@/lib/api";
 import type { Analytics as Data, AnalyticsPoint, AnalyticsStatement } from "@/lib/types";
 
-const mocks = vi.hoisted(() => ({ answer: null as unknown as (query: unknown) => Promise<unknown> }));
+const mocks = vi.hoisted(() => ({ answer: null as unknown as (query: unknown) => Promise<unknown>, orders: null as unknown as (query: unknown) => Promise<unknown> }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  api: { getAnalytics: (query: unknown) => mocks.answer(query) },
+  api: { getAnalytics: (query: unknown) => mocks.answer(query), listOrders: (query: unknown) => mocks.orders(query) },
 }));
 
 import { FiltersProvider, useFilters } from "@/components/layout/filters-provider";
 import { pointsOf, warnings } from "@/lib/analytics";
-import { checkAnalytics } from "@/lib/contract";
+import { checkAnalytics, checkOrders } from "@/lib/contract";
 import { Analytics } from "./analytics";
 
 const point = (day: string, more: Partial<AnalyticsPoint> = {}): AnalyticsPoint => ({
@@ -48,6 +48,7 @@ function report({ from, to, marketplace }: ReportQuery, more: Partial<Data> = {}
         on_sales: "5.00", on_fees: "0.75", sales_without_vat_facts: "0.00", fees_without_vat_facts: "15.00",
         lines_without_vat_facts: 1, on_sales_lowest: "5.00", on_sales_highest: "5.00", on_fees_lowest: "0.75",
         on_fees_highest: "1.46", withheld: "0.00", status: "incomplete",
+        invoiced: { state: "no_invoice", invoices: 0, vat: null, difference: null },
       },
       held: { rows: 1, rows_read: 9, percent: "11.1", previous: null, amount: "3.25", rows_without_amount: 0, status: "incomplete" },
       by_hand: { rows: 0, amount: "0.00", typed_rows: 0, typed_amount: "0.00", rebuilt_statements: 0 },
@@ -75,6 +76,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   asked = [];
   answer = report;
+  mocks.orders = async () => null;
   mocks.answer = async (query) => {
     asked.push(query as ReportQuery);
     const body = answer(query as ReportQuery);
@@ -351,4 +353,56 @@ test("the badges of a period, and the change of a share", () => {
   assert.deepEqual(pointsOf("15.0", "14.7"), { direction: "up", text: "0.3 pts" });
   assert.deepEqual(pointsOf("9.9", "20.0"), { direction: "down", text: "10.1 pts" });
   assert.equal(pointsOf(null, "1.0"), null);
+});
+
+const STAGES = ["settled", "refunded", "refund_pending", "awaiting_payout", "unverified"] as const;
+const ordersPage = ({ from, to, marketplace }: ReportQuery) => ({
+  period: { from, to }, marketplace, items: [], total: 0, offset: 0,
+  strip: {
+    net_payout: "0.00", without_order: "0.00", reserve_held: "0.00", matches: [], lists: [],
+    stages: STAGES.map((stage) => ({
+      stage, items: stage === "awaiting_payout" ? 2 : 0, net_in_range: "0.00", order_price: "70.00", refund_total: "0.00", refund_requested: "0.00",
+    })),
+  },
+});
+
+test("a statement leads to its orders, and a failing list leaves the figures up", async () => {
+  const queries: OrdersQuery[] = [];
+  mocks.orders = async (query) => {
+    queries.push(query as OrdersQuery);
+    return checkOrders(ordersPage(query as OrdersQuery));
+  };
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Orders of S-1" }));
+  await screen.findByRole("button", { name: "Remove filter Statement S-1" });
+  await waitFor(() => assert.equal(queries.at(-1)!.statementId, "id-S-1"));
+  mocks.orders = async () => { throw new Error("No answer."); };
+  await press("Only Noon");
+  await screen.findByText(/The orders could not be loaded\. No answer\./);
+  tile("Net Payout").getByText("Incomplete");
+});
+
+test("orders that wait are shown in a range without a statement", async () => {
+  answer = (query) => empty(query, null);
+  mocks.orders = async (query) => checkOrders(ordersPage(query as OrdersQuery));
+  show();
+  await screen.findByRole("heading", { name: "No statements yet" });
+  await screen.findByRole("button", { name: /^Awaiting payout/ });
+});
+
+test("VAT is in three tiers, and an invoice is no proof of a payment to the tax authority", async () => {
+  show();
+  const tier = (name: string) => screen.getByRole("region", { name }).textContent!;
+  await screen.findByRole("region", { name: "Checked with tax invoices" });
+  assert.match(tier("Reported in the exports"), /VAT on salesAED5\.00VAT in feesAED0\.75/);
+  assert.match(tier("Checked with tax invoices"), /No tax invoice saved/);
+  assert.match(tier("Incomplete, so a range"), /Unknown for 1 line/);
+  answer = (query) => {
+    const body = report(query);
+    body.figures.vat.invoiced = { state: "differs", invoices: 2, vat: "0.70", difference: "-0.05" };
+    return body;
+  };
+  await press("Only Noon");
+  await waitFor(() => assert.match(tier("Checked with tax invoices"),
+    /Does not match2 invoices state AED0\.70 of VAT in fees\. That differs from the statements by AED−0\.05.*does not show what was paid to the tax authority/));
 });

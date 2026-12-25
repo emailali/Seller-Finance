@@ -228,7 +228,7 @@ test("no endpoint was added without a decision about its contract test", async (
   const known = [
     ...NOT_IN_THE_FRONTEND,
     "POST /v1/auth/login", "GET /v1/auth/me", "POST /v1/auth/logout", "PUT /v1/auth/organization",
-    "GET /v1/analytics", "GET /v1/expenses", "POST /v1/expenses", "PUT /v1/expenses/{id}", "DELETE /v1/expenses/{id}",
+    "GET /v1/analytics", "GET /v1/analytics/orders", "GET /v1/analytics/orders/{id}/{id}", "GET /v1/expenses", "POST /v1/expenses", "PUT /v1/expenses/{id}", "DELETE /v1/expenses/{id}",
     "POST /v1/expenses/{id}/restore", "POST /v1/expenses/{id}/reverse",
     "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
     "POST /v1/uploads/{id}/inspect", "POST /v1/uploads/{id}/cancel",

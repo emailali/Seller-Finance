@@ -37,6 +37,8 @@ COMPOSITE_KEYS = [
     ("quarantined_lines", "statement_id", "statements"),
     ("quarantined_lines", "upload_file_id", "upload_files"),
     ("sessions", "user_id", "organization_members"),
+    ("side_records", "marketplace_account_id", "marketplace_accounts"),
+    ("side_records", "upload_file_id", "upload_files"),
     ("statement_lines", "order_line_id", "order_lines"),
     ("statement_lines", "statement_id", "statements"),
     ("statement_lines", "upload_file_id", "upload_files"),

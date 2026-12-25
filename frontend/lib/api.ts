@@ -1,18 +1,28 @@
 import {
   checkAnalytics, checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
-  checkHeldRows, checkImportResult, checkPreview,
+  checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
-  Classification, HeldRows,
+  Classification, HeldRows, OrderDetail, OrderMatch, OrderPage, OrderStage,
 } from "./types";
 
 export interface ReportQuery extends Period {
   marketplace: Marketplace;
+}
+
+export interface OrdersQuery extends ReportQuery {
+  stage?: OrderStage;
+  match?: OrderMatch;
+  /** Only orders that this statement pays for. */
+  statementId?: string;
+  /** Part of an order number or product code. */
+  search?: string;
+  offset?: number;
 }
 
 /**
@@ -31,6 +41,9 @@ export interface FinanceApi {
   getAnalytics(query: ReportQuery): Promise<Analytics | null>;
   /** Null while the server has no reports yet. */
   listAdvisorFlags(marketplace: Marketplace): Promise<AdvisorFlag[] | null>;
+  /** Null on sample data, which has no orders. */
+  listOrders(query: OrdersQuery): Promise<OrderPage | null>;
+  getOrder(accountId: string, orderRef: string): Promise<OrderDetail>;
   /** Always every entry. `period` narrows the actual totals only. */
   listExpenses(period?: Period): Promise<ExpenseList>;
   createExpense(input: ExpenseInput, key: string): Promise<Expense>;
@@ -156,6 +169,18 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       request(`/v1/overview?${new URLSearchParams({ from, to, marketplace })}`, checkOverview).catch(orNullOn(404)),
     getAnalytics: ({ from, to, marketplace }) =>
       request(`/v1/analytics?${new URLSearchParams({ from, to, marketplace })}`, checkAnalytics),
+    listOrders: ({ from, to, marketplace, stage, match, statementId, search, offset }) => {
+      const query = new URLSearchParams({ from, to, marketplace });
+      if (stage) query.set("stage", stage);
+      if (match) query.set("match", match);
+      if (statementId) query.set("statement_id", statementId);
+      if (search) query.set("q", search);
+      if (offset) query.set("offset", String(offset));
+      // A server from before this page has no such route. The rest of the page does not depend on it.
+      return request(`/v1/analytics/orders?${query}`, checkOrders).catch(orNullOn(404));
+    },
+    getOrder: (accountId, orderRef) =>
+      request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}`, checkOrder),
     listAdvisorFlags: (marketplace) =>
       request(`/v1/advisor/flags?${new URLSearchParams({ marketplace })}`, checkFlags).catch(orNullOn(404)),
     listExpenses: (period) =>

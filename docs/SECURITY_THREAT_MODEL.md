@@ -126,11 +126,11 @@ All of these are built (Days 11 and 12). They are checked again with real sample
 
 The process that opens a file (`backend/app/inspect_worker.py`) gets no environment, so it holds no secret. Before it reads the file it
 gives up its rights through seccomp: it cannot open files, use the network, or start or signal another process. Its answer is
-checked like any other outside input. A CSV file must be UTF-8 or UTF-16, because guessing another encoding could change names
-and signs without anyone noticing.
+checked like any other outside input. A CSV file is read as UTF-8 or UTF-16. Any other letter becomes a replacement mark, because guessing
+an encoding could change names and signs without anyone noticing. What has such a mark is not used as a number or a code.
 
-Also: accept only `.csv` and `.xlsx`, and check content as well as the extension. Reject macros, encryption, external
-links and paths containing `..`. Parse XML with external entities turned off. Never evaluate formulas. Never use the
+Also: go by the content and not by the extension, and accept only text tables and `.xlsx`. Reject macros, encryption and paths containing `..`.
+Links to other workbooks are never followed and embedded files never opened, so they are noted and do not stop a file (D22). Parse XML with external entities turned off. Never evaluate formulas. Never use the
 uploaded file name as a path.
 
 ## CSV formula escaping

@@ -21,6 +21,7 @@ from app.cells import (
     amount,
     day_comes_first,
     document_number,
+    is_broken,
     key,
     label,
     moment,
@@ -34,9 +35,9 @@ from app.cells import (
 from app.inspect_worker import meaning
 from app.inspection import Cell
 from app.money import money_context, to_money
-from app.reports import ReportType
+from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
 
-RULES_VERSION = "2026-12-24.4"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-25.1"  # change it with every change to how a row is understood
 
 LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"]
 Reason = Literal[
@@ -55,7 +56,11 @@ Reason = Literal[
     "other_marketplace",
     "duplicate_row",
     "member_decision",
+    "broken_row",
 ]
+SideKind = Literal["return", "refund", "adjustment", "reimbursement", "reserve", "payout", "fee_invoice"]
+SideState = Literal["pending", "done", "rejected", "unknown"]
+OrderStatus = Literal["shipped", "returning", "returned"]
 Ignored = Literal["statement_header", "cancelled", "not_shipped", "already_imported", "total_row", "repeated_header"]
 ZERO = Decimal(0)
 STANDARD_RATE = Decimal("0.05")
@@ -71,6 +76,7 @@ class Record:
     headers: dict[str, str] = field(default_factory=dict)  # field to the known header that it came from
     with_vat: "Record | None" = None  # the same row with the fee including VAT, if the file has the fee both ways
     is_header: bool = False  # the names of the columns again, as in several files that were joined
+    is_broken: bool = False  # a quote out of place, so the cells may have moved
 
 
 class Layout:
@@ -94,6 +100,8 @@ class Layout:
         return same >= 3
 
     def record(self, cells: list[Cell]) -> Record:
+        if is_broken(cells):
+            return Record(dict.fromkeys(self._fields), headers=self._headers, is_broken=True)
         is_header = self._is_header(cells)
         if self._is_plain:
             plain = dict(zip(self._fields, cells, strict=True))
@@ -181,6 +189,27 @@ class Order:
     quantity: int
     item_price: Decimal  # as printed. Whether VAT is in it is not known yet
     vat: Decimal | None
+    status: OrderStatus = "shipped"
+    other_sku: str | None = None
+    shipping: Decimal | None = None  # what the buyer was charged for shipping and gift wrap
+    discount: Decimal | None = None  # what the seller's promotions took off, as a positive number
+
+
+@dataclass(frozen=True)
+class SideRecord:
+    """A row of a list next to the statements, such as a refund that waits. It is in no net payout."""
+
+    kind: SideKind
+    state: SideState
+    status: str | None = None  # as printed
+    record_ref: str | None = None
+    statement_ref: str | None = None
+    other_sku: str | None = None
+    label: str | None = None
+    quantity: int | None = None
+    amount: Decimal | None = None  # None if the list states none
+    vat: Decimal | None = None
+    period: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +218,7 @@ class Outcome:
     lines: tuple[Line, ...] = ()
     payout: Payout | None = None
     order: Order | None = None
+    side: SideRecord | None = None
     ignored: Ignored | None = None
     reason: Reason | None = None  # held for review
     name: str | None = None  # the label or columns that were not understood
@@ -219,7 +249,7 @@ class Dates:
         return moment(cell, dates_from_1904=self.from_1904, day_first=self.day_first)
 
 
-DATE_FIELDS = ("period_start", "period_end", "paid_on", "posted_at", "posted_on", "statement_date")
+DATE_FIELDS = ("period_start", "period_end", "paid_on", "posted_at", "posted_on", "statement_date", "happened_on")
 
 
 _NUMBERS = {
@@ -227,6 +257,7 @@ _NUMBERS = {
     "payout_ref": "Payout number",
     "order_ref": "Order number",
     "transaction_ref": "Transaction number",
+    "record_ref": "Record number",
 }
 
 
@@ -307,6 +338,7 @@ class _Row:
         *lines: Line,
         payout: Payout | None = None,
         order: Order | None = None,
+        side: SideRecord | None = None,
         ignored: Ignored | None = None,
         reason: Reason | None = None,
         name: str | None = None,
@@ -317,6 +349,7 @@ class _Row:
             lines=lines,
             payout=payout,
             order=order,
+            side=side,
             ignored=ignored,
             reason=reason,
             name=name,
@@ -538,26 +571,58 @@ class AmazonSettlement:
                 raise _Hold("conflicting_statement_facts", name)
 
 
-# Amazon.ae all orders report
+# Orders
+
+_CANCELLED = {key(name) for name in ("Cancelled", "Canceled", "Undelivered")}
+_NOT_SHIPPED = {
+    key(name)
+    for name in ("Pending", "Unshipped", "Created", "Confirmed", "Processing", "Pending Availability", "Ready to ship")
+}
+_SHIPPED = {key(name) for name in ("Shipped", "Delivered", "Out for delivery", "In transit")}
+_RETURNED = {key(name) for name in ("Returned", "Customer return", "Customer returned", "Undelivered return")}
 
 
-def read_amazon_order(row: _Row) -> Outcome:
-    status = row.cell("order_status")
+def _order_status(kind: ReportType, status: Cell) -> OrderStatus | None:
+    found = key(status)
+    if kind == "noon_orders":
+        return "shipped" if found in _SHIPPED else "returned" if found in _RETURNED else None
+    if not found.startswith("shipped"):  # also "Shipped - Delivered to Buyer"
+        return None
+    if "returning" in found:
+        return "returning"
+    return "returned" if "returned" in found or "rejected" in found else "shipped"
+
+
+def _extra(row: _Row, *names: str) -> Decimal | None:
+    """The sum of what the buyer paid or saved on top. None if the report does not say it clearly. It never holds the
+    order, because the price of the item does not depend on it."""
+    found = []
+    for name in names:
+        with suppress(_Hold):
+            if (value := row.money(name)) is not None:
+                found.append(abs(value))
+    return sum(found, ZERO) if found else None
+
+
+def read_order(row: _Row, kind: ReportType) -> Outcome:
+    printed = row.cell("order_status")
     row.read_order()
-    if key(status) in ("cancelled", "canceled"):
+    if key(printed) in _CANCELLED:
         return row.done(ignored="cancelled")
-    if key(status) in ("pending", "unshipped"):
+    if key(printed) in _NOT_SHIPPED:
         return row.done(ignored="not_shipped")
     row.amount = row.money("amount")
     row.require_dirham()
-    if not key(status).startswith("shipped"):  # also "Shipped - Delivered to Buyer"
-        raise _Hold("unknown_line_type", label(status))
+    status = _order_status(kind, printed)
+    if status is None:
+        raise _Hold("unknown_line_type", label(printed))
     if row.order_ref is None:
         raise row.no_ref("order_ref")
     if row.sku is None:
         raise _Hold("missing_sku")
     try:
-        count = quantity(row.cell("quantity"))
+        # Noon's reports have one row for each item, so an export without this column means one.
+        count = quantity(row.cell("quantity")) if "quantity" in row.record.cells else 1
     except Unreadable:
         count = None
     if row.amount is None:
@@ -565,7 +630,118 @@ def read_amazon_order(row: _Row) -> Outcome:
     if not count or count < 0:
         raise row.no_amount("quantity")
     row.posted_on, row.posted_at = row.day("posted_at")
-    return row.done(order=Order(count, row.amount, row.money("vat_amount")))
+    return row.done(
+        order=Order(
+            count,
+            row.amount,
+            row.money("vat_amount"),
+            status,
+            sku(row.record.cells.get("other_sku")),
+            _extra(row, "shipping_amount", "gift_wrap_amount"),
+            _extra(row, "item_discount", "shipping_discount"),
+        )
+    )
+
+
+# Lists next to the statements
+
+_STATES: dict[SideState, tuple[str, ...]] = {
+    "pending": (
+        *("Pending", "Requested", "Open", "Initiated", "Authorized", "Approved", "Processing", "In progress", "Held"),
+        *("In transit", "Awaiting", "Awaiting return", "Scheduled", "Upcoming", "On hold", "Hold", "Under review"),
+        *("Expected", "Not released", "Deferred", "Reserved"),
+    ),
+    "done": (
+        *("Completed", "Complete", "Refunded", "Paid", "Paid out", "Released", "Processed", "Closed", "Settled"),
+        *("Reimbursed", "Done", "Transferred", "Issued"),
+    ),
+    "rejected": ("Rejected", "Denied", "Declined", "Cancelled", "Canceled", "Failed", "Expired"),
+}
+_STATE_OF = {key(name): state for state, names in _STATES.items() for name in names}
+_KINDS: tuple[tuple[SideKind, tuple[str, ...]], ...] = (
+    ("reimbursement", ("reimburs",)),
+    ("adjustment", ("adjust", "penalt", "correction")),
+    ("refund", ("refund", "return")),
+    ("reserve", ("reserve", "hold", "held", "deferred")),
+    ("payout", ("payout", "transfer", "payment", "disbursement", "settlement")),
+)
+_KINDS_OF_REPORT: dict[ReportType, tuple[SideKind, ...]] = {
+    "refund_log": ("reimbursement", "adjustment", "refund"),
+    "payout_schedule": ("reserve", "payout"),
+}
+
+
+def _state_of(status: Cell) -> SideState:
+    """A status that the app does not know is kept as printed and shown as unknown. It holds nothing up."""
+    return _STATE_OF.get(key(status), "unknown")
+
+
+def _side_kind(row: _Row, kind: ReportType) -> SideKind:
+    """From the column that names it, or else from the header of the amount or the date."""
+    printed = row.cell("record_kind")
+    headers = "" if key(printed) else key(" ".join(row.record.headers.get(x, "") for x in ("amount", "happened_on")))
+    for found, parts in _KINDS:
+        if found in _KINDS_OF_REPORT[kind] and any(part in (key(printed) or headers) for part in parts):
+            return found
+    raise _Hold("unknown_line_type", label(printed) or "The report does not say what kind of row this is")
+
+
+def read_side(row: _Row, kind: ReportType) -> Outcome:
+    if kind != "amazon_fba_returns":
+        row.amount = row.money("amount")
+        row.require_dirham()
+    if "order_ref" in row.record.cells:
+        row.read_order()
+    row.posted_on, _ = row.day("happened_on")
+    status = row.record.cells.get("record_status")
+    try:
+        count = quantity(row.record.cells.get("quantity"))
+    except Unreadable:
+        count = None
+    record = SideRecord(
+        kind="return",
+        state=_state_of(status),
+        status=label(status),
+        record_ref=row.ref("record_ref"),
+        statement_ref=row.ref("statement_ref"),
+        other_sku=sku(row.record.cells.get("other_sku")),
+        label=label(row.record.cells.get("reason")),
+        quantity=count if count and count > 0 else None,
+        amount=row.amount,
+    )
+    if kind == "uae_fee_tax_invoice":
+        return row.done(side=_invoice(row, record))
+    if kind == "amazon_fba_returns":  # Amazon lists an item once it is back, whatever happens to it afterwards
+        record = replace(record, state="done")
+    elif kind == "amazon_fba_reimbursements":
+        record = replace(record, kind="reimbursement", state="done")
+    else:
+        record = replace(record, kind=_side_kind(row, kind))
+    if record.kind in ("return", "refund") and row.order_ref is None:
+        raise row.no_ref("order_ref")
+    if record.kind == "refund" and row.amount is not None:  # money can only go back to the buyer
+        row.amount = -abs(row.amount)
+        record = replace(record, amount=row.amount)
+    elif row.amount is None and record.kind not in ("return", "refund"):
+        raise row.no_amount("amount")
+    return row.done(side=record)
+
+
+def _invoice(row: _Row, record: SideRecord) -> SideRecord:
+    vat, net = row.money("vat_amount"), row.money("amount_ex_vat")
+    if row.amount is None or vat is None:
+        raise row.no_amount("amount" if row.amount is None else "vat_amount")
+    if record.record_ref is None:
+        raise row.no_ref("record_ref")
+    if net is not None and net + vat != row.amount:
+        raise _Hold("amounts_do_not_add_up", record.label)
+    if "credit" in key(row.cell("record_kind")):  # it takes back part of an invoice, however its amounts are written
+        row.amount, vat = -abs(row.amount), -abs(vat)
+    period = None
+    with suppress(_Hold):
+        start, end = row.day("period_start")[0], row.day("period_end")[0]
+        period = (start, end) if start <= end else None
+    return replace(record, kind="fee_invoice", state="done", amount=row.amount, vat=vat, period=period)
 
 
 # Noon. One row holds several amounts and their total.
@@ -765,7 +941,7 @@ def read_overview(row: _Row, signs: Signs) -> Outcome:
 _WORDS = (
     ("statement_ref", "payout_ref", "order_ref", "transaction_ref", "item_ref", "marketplace_sku", "marketplace_name")
     + ("line_type", "amount_type", "fee_name", "order_status", "payout_status", "ordered_on", "delivered_on")
-    + ("returned_on", *DATE_FIELDS)
+    + ("returned_on", "record_ref", "record_kind", "record_status", "reason", *DATE_FIELDS)
 )
 
 
@@ -811,9 +987,9 @@ class Reader:
         orders = {day_comes_first(record.cells.get(name)) for record in records() for name in DATE_FIELDS} - {None}
         if len(orders) == 1:
             (dates.day_first,) = orders
-        if self.kind != "amazon_ae_all_orders":
+        if self.kind not in ORDER_REPORTS + SIDE_REPORTS:
             for record in records():
-                if record.is_header or _is_total(record):
+                if record.is_header or record.is_broken or _is_total(record):
                     continue
                 with money_context():
                     row = self._row(record, dates)
@@ -825,6 +1001,8 @@ class Reader:
             with money_context():
                 row = self._row(record, dates)
                 try:
+                    if record.is_broken:
+                        raise _Hold("broken_row", "A quotation mark is in the wrong place")
                     if record.is_header or _is_total(record):
                         outcome = row.done(ignored="repeated_header" if record.is_header else "total_row")
                     else:
@@ -836,8 +1014,10 @@ class Reader:
     def _read_one(self, row: _Row, signs: Signs) -> Outcome:
         if self.kind == "amazon_ae_settlement_v2":
             return self.amazon.read(row)
-        if self.kind == "amazon_ae_all_orders":
-            return read_amazon_order(row)
+        if self.kind in ORDER_REPORTS:
+            return read_order(row, self.kind)
+        if self.kind in SIDE_REPORTS:
+            return read_side(row, self.kind)
         if self.kind == "noon_payout_summary":
             return read_noon_payout(row, signs)
         if self.kind == "settlement_overview":

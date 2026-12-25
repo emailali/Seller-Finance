@@ -34,12 +34,14 @@ from app.uploads import (
     State,
     Upload,
     WaitingFile,
+    delete_raw_files,
     files_to_open,
     get_upload,
     lock_step,
     move_on,
     open_files,
     refuse_upload,
+    set_aside,
 )
 
 ReportProblem = Literal[
@@ -100,8 +102,8 @@ Problems = dict[UUID, ReportFileProblem]
 def identify_upload(
     upload_id: UUID, body: IdentifyUpload, member: CurrentMember, store: RawFiles, request: Request
 ) -> Identification:
-    """Step 3. A file without a known report ends the upload, and so does one that was saved before and has no row
-    that waits for review."""
+    """Step 3. Sets aside a file without a known report, and one that was saved before and has no row that waits for
+    review. If no file with the report is left, that ends the upload."""
     steps: tuple[State, ...] = ("inspected", "identified")
     with member.transaction() as connection:
         marketplace = _marketplace(connection, member.organization_id, body.marketplace_account_id)
@@ -112,15 +114,18 @@ def identify_upload(
     for file_id, found in findings.items():
         if file_id not in problems and not any(recognise(sheet.headers) for sheet in found.sheets):
             problems[file_id] = ReportFileProblem(code="unknown_report", detail=_unknown_report())
-    kind = None if problems else _choose(findings, body.report_type)
+    usable = {file_id: found for file_id, found in findings.items() if file_id not in problems}
+    kind = _choose(usable, body.report_type) if usable else None
     if kind:
+        left = [file for file in files if file[0] in usable]
         with member.transaction() as connection:
             earlier = earlier_uploads(
-                connection, member.organization_id, upload_id, files, body.marketplace_account_id, kind
+                connection, member.organization_id, upload_id, left, body.marketplace_account_id, kind
             )
-            for file_id, detail in earlier.refused.items():
-                problems[file_id] = ReportFileProblem(code="already_processed", detail=detail)
-    if kind is None or problems:
+        for file_id, detail in earlier.refused.items():
+            problems[file_id] = ReportFileProblem(code="already_processed", detail=detail)
+            del usable[file_id]
+    if kind is None or not any(used_sheets(found, kind) for found in usable.values()):
         refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, body.marketplace_account_id, None, findings, problems)
 
@@ -128,7 +133,7 @@ def identify_upload(
         raise AppError(
             f"This is the {REPORTS[kind].title}, and the chosen account is for {MARKETPLACES[marketplace]}.", 409
         )
-    used = [sheet for found in findings.values() for sheet in used_sheets(found, kind)]
+    used = [sheet for found in usable.values() for sheet in used_sheets(found, kind)]
     is_stated = all(states_currency(kind, sheet.headers) for sheet in used)
     if not is_stated and body.currency is None:
         return _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems, needs_currency=True)
@@ -149,6 +154,9 @@ def identify_upload(
                 [body.marketplace_account_id, kind, currency, member.organization_id, upload_id],
             )
             move_on(connection, member, upload_id, "identified")
+        set_aside(connection, member, upload_id, {file_id: problem.code for file_id, problem in problems.items()})
+    if problems:
+        delete_raw_files(member, upload_id, store, only=list(problems))
     return _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems)
 
 
@@ -230,11 +238,14 @@ def earlier_uploads(
              join app.upload_batches batch
                on batch.organization_id = file.organization_id and batch.id = file.upload_batch_id
              where file.organization_id = %(organization)s and file.sha256 = any(%(files)s)
+               and file.refused_code is null
                and batch.state = 'processed' and batch.report_type = %(kind)s
                and (exists (select from app.statement_lines line where line.organization_id = file.organization_id
                               and line.upload_file_id = file.id)
                  or exists (select from app.order_lines line where line.organization_id = file.organization_id
                               and line.upload_file_id = file.id)
+                 or exists (select from app.side_records side where side.organization_id = file.organization_id
+                              and side.upload_file_id = file.id)
                  or exists (select from app.statements statement
                             join app.payouts payout on payout.organization_id = statement.organization_id
                               and payout.statement_id = statement.id
@@ -252,11 +263,17 @@ def earlier_uploads(
                or exists (select from app.order_lines line join app.upload_files file
                             on file.organization_id = line.organization_id and file.id = line.upload_file_id
                           where line.organization_id = here.organization_id and file.upload_batch_id = earlier.id
-                            and line.superseded_at is not null) as replaced,
+                            and line.superseded_at is not null)
+               or exists (select from app.side_records side join app.upload_files file
+                            on file.organization_id = side.organization_id and file.id = side.upload_file_id
+                          where side.organization_id = here.organization_id and file.upload_batch_id = earlier.id
+                            and side.superseded_at is not null) as replaced,
              (select count(*) from app.upload_files file where file.organization_id = here.organization_id
-                and file.upload_batch_id = earlier.id and file.sha256 <> all(%(files)s)) as other_files
+                and file.upload_batch_id = earlier.id and file.refused_code is null
+                and file.sha256 <> all(%(files)s)) as other_files
            from app.upload_files here join earlier on earlier.sha256 = here.sha256
            where here.organization_id = %(organization)s and here.upload_batch_id = %(upload)s
+             and here.refused_code is null and here.sha256 = any(%(files)s)
            order by here.created_at, here.id""",
         {"organization": organization_id, "upload": upload_id, "files": [file[2] for file in files], "kind": kind},
     ).fetchall()

@@ -7,7 +7,7 @@ For engineers. It describes required behaviour and what exists today. It is not 
 | Statement | State |
 | --- | --- |
 | Uploads exist | In the API and on the Uploads page. Synthetic files only until Gate S |
-| A cancelled or refused upload deletes its raw files | Yes, tested. `raw_deleted_at` is set only after the store confirms |
+| A cancelled or refused upload deletes its raw files, and so does a file that is set aside | Yes, tested. `raw_deleted_at` is set only after the store confirms |
 | Raw files are deleted after 24 hours | Yes, tested. The cleanup runs every 5 minutes, so a file can wait a few minutes longer |
 | Raw files are deleted after processing | Yes, tested. At once, and the cleanup tries again if the store did not confirm it |
 | Expenses are stored on a server | Yes. Only a demo build keeps them in the browser |
@@ -75,7 +75,7 @@ not to keep copies.
 
 - Mapping is an **allowlist**. A new column in a marketplace file is dropped by default. For Amazon.ae orders that includes the city,
   state, postal code and country of the buyer, and the product name. For Noon payouts it includes the bank account (IBAN) and the bank
-  reference.
+  reference. From a returns report the comments of the customer are dropped, and from a tax invoice all names and tax numbers.
 - Never stored: buyer name, email, phone, address, gift message, payment details.
 - Preview shows the names of dropped columns, never their values.
 - Quarantined lines follow the same allowlist.

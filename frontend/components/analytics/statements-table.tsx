@@ -1,4 +1,4 @@
-import { ChevronRight, PencilLine, RefreshCw, X } from "lucide-react";
+import { ChevronRight, ListFilter, PencilLine, RefreshCw, X } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
@@ -28,9 +28,11 @@ interface StatementsTableProps {
   deduction: DeductionKey | null;
   picked: string | null;
   onClear: () => void;
+  /** Shows the orders that a statement pays for. */
+  onOrders?: (id: string, name: string) => void;
 }
 
-export function StatementsTable({ data, deduction, picked, onClear }: StatementsTableProps) {
+export function StatementsTable({ data, deduction, picked, onClear, onOrders }: StatementsTableProps) {
   const id = useId();
   const chosen = data.statements.filter((row) => statementKey(row) === picked);
   const rows = chosen.length > 0 ? chosen : data.statements;
@@ -66,7 +68,7 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
             </tr>
           </thead>
           <tbody className="divide-y">
-            {rows.map((row) => <Row key={statementKey(row)} row={row} deduction={deduction} />)}
+            {rows.map((row) => <Row key={statementKey(row)} row={row} deduction={deduction} onOrders={onOrders} />)}
           </tbody>
         </table>
       </div>
@@ -80,7 +82,10 @@ export function StatementsTable({ data, deduction, picked, onClear }: Statements
   );
 }
 
-function Row({ row, deduction }: { row: AnalyticsStatement; deduction: DeductionKey | null }) {
+function Row({ row, deduction, onOrders }: {
+  row: AnalyticsStatement; deduction: DeductionKey | null; onOrders: StatementsTableProps["onOrders"];
+}) {
+  const { id } = row;
   const name = statementName(row);
   const isMoney = row.id !== null;
   const amount = (value: string) =>
@@ -125,12 +130,22 @@ function Row({ row, deduction }: { row: AnalyticsStatement; deduction: Deduction
           : <span className="num text-xs whitespace-nowrap text-muted-foreground">{rowsText(row.converted_rows)}, none held</span>}
       </td>
       <td className="py-1.5 pr-3 text-right @max-xl:pr-1">
-        <Link
-          href={`/uploads?result=${encodeURIComponent(row.upload_id)}`} aria-label={`Details of ${name}`} title="Details"
-          className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-primary-tint hover:text-primary-ink"
-        >
-          <ChevronRight className="size-4" aria-hidden />
-        </Link>
+        <span className="flex items-end justify-end @max-5xl:flex-col">
+          {onOrders && id && row.is_counted && (
+            <button
+              type="button" aria-label={`Orders of ${name}`} title="Its orders" onClick={() => onOrders(id, name)}
+              className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-primary-tint hover:text-primary-ink"
+            >
+              <ListFilter className="size-4" aria-hidden />
+            </button>
+          )}
+          <Link
+            href={`/uploads?result=${encodeURIComponent(row.upload_id)}`} aria-label={`Details of ${name}`} title="Details"
+            className="inline-grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-primary-tint hover:text-primary-ink"
+          >
+            <ChevronRight className="size-4" aria-hidden />
+          </Link>
+        </span>
       </td>
     </tr>
   );

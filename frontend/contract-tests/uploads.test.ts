@@ -5,11 +5,12 @@ import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
 import {
   FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "@/lib/codes";
+import { sumAmounts } from "@/lib/money";
 import type { Upload } from "@/lib/types";
-import { API_URL, Browser, checkError, join, newOwner, ORIGIN } from "./browser";
+import { API_URL, Browser, checkError, join, newKey, newOwner, ORIGIN } from "./browser";
 
 const UPLOAD = ["created_at", "failure_code", "files", "id", "report_type", "state"];
-const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "sha256", "size_bytes"];
+const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "refused_code", "sha256", "size_bytes"];
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
 const UNKNOWN = "00000000-0000-4000-8000-000000000000";
 const csv = (text = "order_ref,amount\nA-1,10.00\n") => new Blob([text], { type: "text/csv" });
@@ -161,7 +162,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   await owner.refused(409, /was not saved/, (api) => api.uploadResult(id));
   const preview = await owner.run((api) => api.previewUpload(id));
   assert.deepEqual(preview.converted, found.converted);
-  assert.deepEqual(preview.replaces, { statements: [], order_lines: 0 });
+  assert.deepEqual(preview.replaces, { statements: [], order_lines: 0, side_records: 0 });
   assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
   assert.deepEqual([preview.missing_columns, preview.unused_sheets], [[], []]);
   const fingerprint = preview.preview_fingerprint ?? "";
@@ -221,9 +222,44 @@ test("the analytics show what was saved, and nothing that was held", async () =>
   await owner.refused(422, /first date/, (api) => api.getAnalytics({ ...january, to: "2025-01-01" }));
 });
 
+test("orders, a list and a file that is set aside", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const before = await owner.run((api) => api.listOrders(january));
+  assert.ok(before);
+  const { strip } = before;
+  assert.equal(strip.net_payout, "100.00");
+  assert.equal(sumAmounts([...strip.stages.map((row) => row.net_in_range), strip.without_order]), strip.net_payout);
+  const [item] = before.items;
+  assert.deepEqual([item.match, item.match_reasons, item.order_price], ["unmatched", ["no_orders_export"], null]);
+
+  const { id } = await owner.run((api) => api.startUpload());
+  await owner.run((api) => api.addUploadFile(id, csv(
+    `Refund ID,Order ID,SKU,Refund Date,Refund Status,Refund Amount,Currency\nR-1,${item.order_ref},${item.sku ?? ""},2026-01-20,Teleported,40,AED\n`,
+  ), "csv"));
+  await owner.run((api) => api.addUploadFile(id, csv("nothing\nof use\n"), "csv"));
+  await owner.run((api) => api.inspectUpload(id));
+  const found = await owner.run((api) => api.identifyUpload(id, { accountId: item.account_id }));
+  assert.equal(found.report_type, "refund_log");
+  assert.deepEqual(checkWire(found.upload).files.map((file) => file.refused_code), [null, "no_table"]);
+  await owner.run((api) => api.mapUpload(id));
+  await owner.run((api) => api.validateUpload(id));
+  const preview = await owner.run((api) => api.previewUpload(id));
+  assert.deepEqual(preview.converted.side_records, [
+    { kind: "refund", state: "unknown", rows: 1, amount: "-40.00", rows_without_amount: 0 },
+  ]);
+  await owner.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), []));
+
+  const after = await owner.run((api) => api.listOrders({ ...january, stage: "refund_pending", search: item.order_ref }));
+  assert.deepEqual([after?.total, after?.items[0].stage_reason, after?.strip.net_payout], [1, "refund_status_unknown", "100.00"]);
+  const detail = await owner.run((api) => api.getOrder(item.account_id, item.order_ref));
+  assert.deepEqual(detail.records.map((row) => [row.status_text, row.amount]), [["Teleported", "-40.00"]]);
+  assert.equal(detail.items[0].net_total, "100.00");
+  await owner.refused(404, /not found/, (api) => api.getOrder(UNKNOWN, item.order_ref));
+});
+
 test("files that are refused", async () => {
   const { id } = await owner.run((api) => api.startUpload());
-  await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, csv(), "xlsx"));
+  await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, new Blob(["%PDF-1.7 invented"]), "xlsx"));
   await owner.refused(422, /empty/, (api) => api.addUploadFile(id, new Blob([]), "csv"));
   await owner.refused(422, /^File type must be one of/, (api) => api.addUploadFile(id, csv(), "xls" as "csv"));
   await owner.refused(404, /not found/, (api) => api.addUploadFile(UNKNOWN, csv(), "csv"));

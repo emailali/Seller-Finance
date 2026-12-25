@@ -36,8 +36,6 @@ export const UPLOAD_STATES = [
 export const FILE_PROBLEMS = [
   "has_password",
   "has_macros",
-  "has_external_links",
-  "has_embedded_files",
   "unsafe_path",
   "expands_too_much",
   "too_many_parts",
@@ -47,7 +45,6 @@ export const FILE_PROBLEMS = [
   "cell_too_long",
   "too_complex",
   "too_slow",
-  "unknown_encoding",
   "not_text",
   "no_table",
   "broken_file",
@@ -68,6 +65,12 @@ export const REPORT_TYPES = [
   "noon_statement_report",
   "noon_payout_summary",
   "settlement_overview",
+  "noon_orders",
+  "amazon_fba_returns",
+  "amazon_fba_reimbursements",
+  "refund_log",
+  "payout_schedule",
+  "uae_fee_tax_invoice",
 ] as const;
 
 export const LINE_TYPES = [
@@ -96,6 +99,7 @@ export const HELD_REASONS = [
   "other_marketplace",
   "duplicate_row",
   "member_decision",
+  "broken_row",
 ] as const;
 
 export const IGNORED_REASONS = [
@@ -121,6 +125,32 @@ export const LIVE_CHECKS = [
   "amazon_labels",
   "noon_sales_vat",
   "amazon_fee_vat",
+  "noon_orders_layout",
+  "amazon_side_layouts",
+] as const;
+
+export const FILE_NOTES = [
+  "letters_lost",
+  "broken_rows",
+  "outside_links",
+  "files_inside",
+] as const;
+
+export const SIDE_KINDS = [
+  "return",
+  "refund",
+  "adjustment",
+  "reimbursement",
+  "reserve",
+  "payout",
+  "fee_invoice",
+] as const;
+
+export const SIDE_STATES = [
+  "pending",
+  "done",
+  "rejected",
+  "unknown",
 ] as const;
 
 export const DEDUCTIONS = [
@@ -153,7 +183,72 @@ export const NOT_COUNTED = [
   "same_money",
   "payout_list",
   "orders",
+  "side_list",
   "no_statement",
+] as const;
+
+export const INVOICE_STATES = [
+  "no_invoice",
+  "matches",
+  "within_range",
+  "differs",
+] as const;
+
+export const ORDER_STAGES = [
+  "settled",
+  "refunded",
+  "refund_pending",
+  "awaiting_payout",
+  "unverified",
+] as const;
+
+export const STAGE_REASONS = [
+  "refund_requested",
+  "item_returned",
+  "refund_status_unknown",
+  "refund_not_on_a_statement",
+  "no_statement_saved",
+  "missing_from_statements",
+  "only_held_rows",
+  "only_on_a_list",
+] as const;
+
+export const ORDER_MATCHES = [
+  "exact",
+  "probable",
+  "unmatched",
+] as const;
+
+export const MATCH_REASONS = [
+  "order_number_written_differently",
+  "product_code_written_differently",
+  "other_product_code",
+  "product_not_named",
+  "dates_far_apart",
+  "no_orders_export",
+  "product_not_in_order",
+  "not_on_a_statement",
+] as const;
+
+export const ORDER_STEPS = [
+  "sale",
+  "vat_on_sales",
+  "marketplace_paid",
+  "commission",
+  "fulfilment",
+  "storage",
+  "advertising",
+  "other_fees",
+  "vat_on_fees",
+  "vat_withheld",
+  "refunds",
+  "rebates",
+  "penalties",
+  "adjustments",
+  "shipping_credits",
+  "reimbursements",
+  "reserve_held",
+  "reserve_released",
 ] as const;
 
 export const CLASSIFICATIONS = [

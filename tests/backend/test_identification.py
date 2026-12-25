@@ -71,6 +71,11 @@ KEPT = {
         "currency": "currency",
         "item-price": "amount",
         "item-tax": "vat_amount",
+        "asin": "other_sku",
+        "shipping-price": "shipping_amount",
+        "gift-wrap-price": "gift_wrap_amount",
+        "item-promotion-discount": "item_discount",
+        "ship-promotion-discount": "shipping_discount",
     },
     "noon_statement_detail": {
         "statement-nr": "statement_ref",
@@ -420,12 +425,21 @@ def test_a_report_needs_all_of_its_marks(kind):
         assert reports.recognise([h for h in HEADERS[kind] if reports.field_of(kind, h) != mark]) is None
 
 
-def test_an_unknown_report_ends_the_upload(owner_browser, account, raw_folder, owner):
-    upload = inspected(owner_browser, table(SETTLEMENT), table(BANK))
+def test_an_unknown_report_next_to_a_known_one_is_set_aside(owner_browser, account, raw_folder):
+    upload = inspected(owner_browser, table(BANK), table(SETTLEMENT))
+    body = identify(owner_browser, upload, account).json()
+    assert (body["upload"]["state"], body["report_type"]) == ("identified", "amazon_ae_settlement_v2")
+    assert [file["refused_code"] for file in body["upload"]["files"]] == ["unknown_report", None]
+    assert [file["problem"] and file["problem"]["code"] for file in body["files"]] == ["unknown_report", None]
+    assert len(stored(raw_folder)) == 1
+    assert map_columns(owner_browser, upload).json()["upload"]["state"] == "mapped"
+
+
+def test_unknown_reports_alone_end_the_upload(owner_browser, account, raw_folder, owner):
+    upload = inspected(owner_browser, table(BANK), table(BANK) + b"\nmore")
     body = ended(identify(owner_browser, upload, account), "unknown_report", raw_folder)
     assert body["report_type"] is None
-    known, unknown = body["files"]
-    assert known["problem"] is None
+    unknown = body["files"][0]
     assert "Amazon.ae settlement report" in unknown["problem"]["detail"]
     assert [sheet["columns"] for sheet in unknown["sheets"]] == [[]]
     assert owner.execute(

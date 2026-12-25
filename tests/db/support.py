@@ -27,6 +27,7 @@ TENANT_TABLES = [
     "payout_confirmations",
     "quarantined_lines",
     "held_row_decisions",
+    "side_records",
     "products",
     "product_listings",
     "product_costs",
@@ -202,6 +203,18 @@ def seed_tenant(owner, name: str) -> Tenant:
             row_number=2,
             reason="unknown_line_type",
             amount="7",
+        )
+        add(
+            "side_records",
+            marketplace_account_id=account,
+            upload_file_id=file,
+            row_number=1,
+            kind="refund",
+            state="pending",
+            order_ref="123-1234567-1234567",
+            happened_on="2026-11-05",
+            amount="-105",
+            currency="AED",
         )
         add(
             "held_row_decisions",

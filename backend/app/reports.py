@@ -23,7 +23,23 @@ ReportType = Literal[
     "noon_statement_report",
     "noon_payout_summary",
     "settlement_overview",
+    "noon_orders",
+    "amazon_fba_returns",
+    "amazon_fba_reimbursements",
+    "refund_log",
+    "payout_schedule",
+    "uae_fee_tax_invoice",
 ]
+# What the buyers ordered. It holds no statement.
+ORDER_REPORTS: tuple[ReportType, ...] = ("amazon_ae_all_orders", "noon_orders")
+# Lists next to the statements. They say where money is, and are never added to a net payout.
+SIDE_REPORTS: tuple[ReportType, ...] = (
+    "amazon_fba_returns",
+    "amazon_fba_reimbursements",
+    "refund_log",
+    "payout_schedule",
+    "uae_fee_tax_invoice",
+)
 
 
 @dataclass(frozen=True)
@@ -43,7 +59,17 @@ class Report:
     def known(self, header: str) -> str | None:
         """The name in `fields` for a header from a file, or None if the column is dropped."""
         name = normal(header)
-        return name if name in self.fields else self._by_meaning.get(meaning(header))
+        if name in self.fields:
+            return name
+        wanted = meaning(header)
+        return self._by_meaning.get(wanted) or self._by_typo(wanted)
+
+    def _by_typo(self, wanted: str) -> str | None:
+        """Forgives one wrong, missing, extra or swapped letter in a long header, if only one column is that close."""
+        if len(wanted) < 8:
+            return None
+        near = [known for known in self._by_meaning if len(known) >= 8 and _is_one_typo(known, wanted)]
+        return self._by_meaning[near[0]] if len({self.fields[self._by_meaning[known]] for known in near}) == 1 else None
 
     def found(self, headers: list[str]) -> dict[str, list[str]]:
         """Each field, with the known headers that hold it."""
@@ -55,6 +81,16 @@ class Report:
 
     def usual_header(self, field: str) -> str:
         return next(header for header, known in self.fields.items() if known == field)
+
+
+def _is_one_typo(one: str, other: str) -> bool:
+    if abs(len(one) - len(other)) > 1 or one == other:
+        return False
+    start = next((i for i, (a, b) in enumerate(zip(one, other, strict=False)) if a != b), min(len(one), len(other)))
+    a, b = one[start:], other[start:]
+    if any(sign.isdigit() or sign == "-" for sign in a[:1] + b[:1]):  # "fee 1" and "fee 2" are two columns
+        return False
+    return a[1:] == b[1:] or a[1:] == b or a == b[1:] or (a[:2] == b[1::-1] and a[2:] == b[2:] and len(a) > 1)
 
 
 def _any(field: str, *headers: str) -> dict[str, str]:
@@ -104,11 +140,17 @@ REPORTS: dict[ReportType, Report] = {
             "purchase-date": "posted_at",
             "order-status": "order_status",
             "sku": "marketplace_sku",
+            "asin": "other_sku",
             "quantity": "quantity",
             "currency": "currency",
             "item-price": "amount",
             "item-tax": "vat_amount",
+            "shipping-price": "shipping_amount",
+            "gift-wrap-price": "gift_wrap_amount",
+            "item-promotion-discount": "item_discount",
+            "ship-promotion-discount": "shipping_discount",
         },
+        optional=frozenset({"other_sku", "shipping_amount", "gift_wrap_amount", "item_discount", "shipping_discount"}),
     ),
     # https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report
     # Its fees are without VAT. The VAT has lines of its own.
@@ -258,6 +300,119 @@ REPORTS: dict[ReportType, Report] = {
             | {"reimbursement", "reserve_amount", "fee_adjustment"}
         ),
     ),
+    # Noon has an export of its orders, and does not publish the headers. These are the names in its other reports.
+    "noon_orders": Report(
+        marketplace="noon",
+        title="Noon orders export (layout not confirmed)",
+        signature=frozenset({"order_ref", "posted_at", "order_status", "marketplace_sku", "amount"}),
+        fields={
+            **_any("order_ref", "order-nr", "order-number", "order-id"),
+            **_PARTNER_SKU,
+            **_any("other_sku", "noon-sku", "sku"),
+            **_any("posted_at", "order-date", "ordered-date", "order-timestamp", "ordered-on"),
+            **_any("order_status", "status", "order-status", "item-status"),
+            "quantity": "quantity",
+            **_any("currency", "currency", "currency-code"),
+            **_any("amount", "offer-price", "item-price", "selling-price", "price"),
+            **_any("shipping_amount", "shipping-price", "shipping-charge"),
+            **_any("item_discount", "seller-discount", "coupon-discount"),
+        },
+        optional=frozenset({"other_sku", "quantity", "shipping_amount", "item_discount"}),
+    ),
+    # The next two are lists that sellers and tools keep, with the usual names of their columns. The log comes before
+    # Amazon's returns report, which has no amounts.
+    "refund_log": Report(
+        marketplace=None,
+        title="Refund and adjustment log",
+        signature=frozenset({"order_ref", "amount", "record_status"}),
+        fields={
+            **_any("record_ref", "refund-id", "return-id", "adjustment-id", "claim-id", "case-id", "rma-id"),
+            **_any("order_ref", "order-id", "order-nr", "order-number", "amazon-order-id"),
+            **_any("marketplace_sku", "sku", "partner-sku", "seller-sku", "merchant-sku"),
+            **_any("other_sku", "asin", "noon-sku"),
+            **_any("happened_on", "refund-date", "request-date", "requested-date", "return-date", "adjustment-date"),
+            **_any("happened_on", "return-request-date", "created-date", "claim-date"),
+            **_any("record_status", "refund-status", "return-status", "adjustment-status", "claim-status", "status"),
+            **_any("record_kind", "type", "refund-type", "adjustment-type"),
+            **_any("reason", "reason", "refund-reason", "return-reason", "adjustment-reason"),
+            **_any("amount", "refund-amount", "refunded-amount", "adjustment-amount", "claim-amount"),
+            **_any("quantity", "quantity", "return-quantity"),
+            **_any("currency", "currency", "currency-code"),
+        },
+        optional=frozenset({"record_ref", "other_sku", "record_kind", "reason", "quantity"}),
+    ),
+    "payout_schedule": Report(
+        marketplace=None,
+        title="Reserve and payout schedule",
+        signature=frozenset({"happened_on", "record_status", "amount"}),
+        fields={
+            **_any("statement_ref", "settlement-id", "statement-id", "statement-nr"),
+            **_any("record_ref", "payout-id", "payout-ref", "transfer-id", "reserve-id"),
+            **_any("happened_on", "scheduled-date", "scheduled-payout-date", "expected-date", "expected-payout-date"),
+            **_any("happened_on", "release-date", "expected-release-date", "scheduled-release-date"),
+            **_any("record_kind", "type", "entry-type", "schedule-type"),
+            **_any("record_status", "status", "payout-status", "reserve-status"),
+            **_any("reason", "reason", "reserve-reason"),
+            **_any("amount", "amount", "scheduled-amount", "expected-amount", "payout-amount", "reserve-amount"),
+            **_any("currency", "currency", "currency-code"),
+        },
+        optional=frozenset({"statement_ref", "record_ref", "reason"}),
+    ),
+    # https://developer-docs.amazon.com/sp-api/docs/report-type-values-fba
+    # Items that came back. It has no amounts, and the comments of customers are dropped.
+    "amazon_fba_returns": Report(
+        marketplace="amazon_ae",
+        title="Amazon FBA customer returns report",
+        signature=frozenset({"order_ref", "happened_on", "marketplace_sku", "reason"}),
+        fields={
+            "return-date": "happened_on",
+            **_any("order_ref", "order-id", "amazon-order-id"),
+            "sku": "marketplace_sku",
+            "asin": "other_sku",
+            "quantity": "quantity",
+            "detailed-disposition": "record_kind",
+            "reason": "reason",
+            "status": "record_status",
+            **_any("record_ref", "license-plate-number", "lpn"),
+        },
+        optional=frozenset({"other_sku", "record_kind", "record_status", "record_ref"}),
+    ),
+    "amazon_fba_reimbursements": Report(
+        marketplace="amazon_ae",
+        title="Amazon FBA reimbursements report",
+        signature=frozenset({"record_ref", "happened_on", "amount"}),
+        fields={
+            "approval-date": "happened_on",
+            "reimbursement-id": "record_ref",
+            "amazon-order-id": "order_ref",
+            "reason": "reason",
+            "sku": "marketplace_sku",
+            "asin": "other_sku",
+            "currency-unit": "currency",
+            "amount-total": "amount",
+            "quantity-reimbursed-total": "quantity",
+        },
+        optional=frozenset({"order_ref", "other_sku", "quantity"}),
+    ),
+    # The names and tax numbers on it are dropped.
+    "uae_fee_tax_invoice": Report(
+        marketplace=None,
+        title="UAE fee tax invoice (demo layout)",
+        signature=frozenset({"record_ref", "happened_on", "amount", "vat_amount"}),
+        fields={
+            "document-type": "record_kind",
+            **_any("record_ref", "invoice-number", "tax-invoice-number"),
+            "invoice-date": "happened_on",
+            "supply-period-start": "period_start",
+            "supply-period-end": "period_end",
+            **_any("reason", "service-/-fee-description", "description"),
+            **_any("amount_ex_vat", "net-amount-(aed)", "net-amount-(excl.-vat)"),
+            "vat-amount-(aed)": "vat_amount",
+            **_any("amount", "gross-amount-(incl.-vat)", "gross-amount-(aed)", "total-amount-(incl.-vat)"),
+            "currency": "currency",
+        },
+        optional=frozenset({"record_kind", "period_start", "period_end", "reason"}),
+    ),
 }
 assert set(REPORTS) == set(get_args(ReportType))
 MARKETPLACES: dict[Marketplace, str] = {"amazon_ae": "Amazon.ae", "noon": "Noon"}
@@ -273,7 +428,8 @@ def recognise(headers: list[str]) -> ReportType | None:
 
 
 def states_currency(kind: ReportType, headers: list[str]) -> bool:
-    return bool(REPORTS[kind].found(headers)["currency"])
+    """True also for a report that has no amounts."""
+    return bool(REPORTS[kind].found(headers).get("currency", True))
 
 
 def field_of(kind: ReportType, header: str) -> str | None:

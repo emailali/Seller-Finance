@@ -55,6 +55,9 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Audit and hardening of uploads, checks and analytics, asked for on 2026-12-24: the owner's sample files are tests
   (`tests/fixtures/synthetic/`, `tests/backend/test_samples.py`), one list of codes for both sides, simple formulas, settlement overviews, no
   whole-file refusal over a row, and every step from gross sales to the payout. Migration 17
+- [x] Orders and the way of their money, asked for on 2026-12-25 before Day 23 (`lifecycle.py`, migration 19): matching with a stated
+  confidence, five stages, one page for each order, six more kinds of report, VAT in three tiers, and files that are set aside instead of
+  ending the upload. Tests in `test_lifecycle.py` and `test_side_lists.py`. 28 errors planted in the code were all caught
 
 ## Open checks on a live export
 
@@ -67,13 +70,16 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 - [ ] Which labels real Amazon settlements use
 - [ ] Whether Noon's sales amounts include VAT (added on Day 19)
 - [ ] Whether Amazon's fees include VAT (added on Day 19)
+- [ ] Which headers Noon's orders export uses (added with the orders page)
+- [ ] Which headers and dates Amazon's returns and reimbursement reports use (added with the orders page)
 
 ## Open decisions
 
 None block Day 23. These were chosen on Days 11 to 22 and in the hardening, and can still change:
 
 - The same file is accepted again only while rows of it wait. If a member decided about all of them, they first take one decision back
-
+- An order that is on no statement is "Awaiting payout" until a saved statement ends more than 30 days after the sale, and then "Unverified"
+- A sale posted from 2 days before to 90 days after the order date is an exact match. Outside of that it is a probable one
 - A row that names Noon inside an Amazon settlement is held, although the note in the owner's stress test calls it OK
 - AED is asked for when a report states no currency, and never assumed
 - For overlapping days of one Noon account, Analytics adds up only the most detailed kind of report
@@ -121,6 +127,7 @@ All approved by the product owner on 2026-12-23.
 | D19 | Reimbursements and penalties stay out of the contribution. They are a step of their own before the payout |
 | D20 | Held rows are cleared by hand or by uploading the same file again. Decisions by hand are protected in a rebuild, and conflicts are shown first |
 | D21 | A row without a readable amount is only cleared by a separate manual adjustment |
+| D22 | A file is refused only if nothing of it can be used or it is unsafe: empty, damaged, a password, macros, no table, or saved before without waiting rows. The safety limits against ZIP bombs stay |
 
 ## Days 1 to 30
 
@@ -143,7 +150,7 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 10, deploy: Supabase is migrated and both services run on Render. **Check staging** passed 37 of 37 on 2026-12-24, and a
   visitor cannot fake `CLIENT_IP_HEADER`. Results in `STAGING_SETUP.md`. Staging takes invented data only until Gate S
 - [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
-  The seven questions are under "Open checks on a live export".
+  The nine questions are under "Open checks on a live export".
   The product owner made this a gate on 2026-12-24
 - [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
 - [ ] Before Gate S: an uptime monitor on `/health/cleanup`, so that somebody hears about a late deletion. And see on staging that a file

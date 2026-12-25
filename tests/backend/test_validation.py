@@ -552,6 +552,8 @@ def test_the_open_checks_are_shown_with_every_result(owner_browser):
         "amazon_labels",
         "noon_sales_vat",
         "amazon_fee_vat",
+        "noon_orders_layout",
+        "amazon_side_layouts",
     }
 
 

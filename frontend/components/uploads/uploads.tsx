@@ -23,7 +23,9 @@ import { ViewTitle } from "./view-title";
 type View =
   | { at: "start" }
   | { at: "working"; id: string | null; step: Step; detail: string | null }
-  | Exclude<Outcome, { at: "preview" }>
+  | Exclude<Outcome, { at: "preview" | "saved" }>
+  /** `others` are reports in the same files that are not saved yet. */
+  | (Extract<Outcome, { at: "saved" }> & { others: ReportType[] })
   /** The key belongs to this preview, so every retry of Confirm sends the same one. */
   | (Extract<Outcome, { at: "preview" }> & { key: string; isSaving: boolean; error: string | null })
   /** Something went wrong on the way. The upload still waits on the server. */
@@ -77,6 +79,10 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   /** The upload that the chosen files are going into. */
   const target = useRef<string | null>(null);
+  /** The files of the upload on screen, so that another report in them can follow. Gone with the page. */
+  const [sentFiles, setSentFiles] = useState<ChosenFile[]>([]);
+  /** Reports of those files that are saved. */
+  const savedReports = useRef(new Set<ReportType>());
   /** What is running now. Answers to anything older are ignored. */
   const run = useRef(new AbortController());
   /** Then the first heading takes the focus, because the button that had it is gone. */
@@ -112,6 +118,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     setView({ at: "start" });
     setReport(undefined);
     setIsAed(false);
+    setSentFiles([]);
+    savedReports.current.clear();
     setCameBack(true);
     reload();
   }
@@ -128,26 +136,27 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       const outcome = await readUpload(client, id, choice, onStep, signal);
       if (signal.aborted) return;
       if (outcome.at === "preview") setView({ ...outcome, key: crypto.randomUUID(), isSaving: false, error: null });
+      else if (outcome.at === "saved") setView({ ...outcome, others: [] });
       else setView(outcome);
     } catch (cause) {
       if (!signal.aborted) setView({ at: "stopped", id, message: messageOf(cause) });
     }
   }
 
-  async function send() {
+  async function send(chosen = files, wanted = report) {
     if (!accountId) return setNotice({ text: "Choose the marketplace account first.", isError: true });
-    if (files.length === 0) return setNotice({ text: "Choose at least one file.", isError: true });
+    if (chosen.length === 0) return setNotice({ text: "Choose at least one file.", isError: true });
     const signal = begin();
     const problems = new Map<string, string>();
-    const sent = new Set(files.filter((file) => file.isSent).map((file) => file.key));
+    const sent = new Set(chosen.filter((file) => file.isSent).map((file) => file.key));
     const progress = (index: number) => setView({
-      at: "working", id: target.current, step: "send", detail: `File ${index + 1} of ${files.length}`,
+      at: "working", id: target.current, step: "send", detail: `File ${index + 1} of ${chosen.length}`,
     });
     let failure: string | null = null;
     progress(0);
     try {
       target.current ??= (await client.startUpload()).id;
-      for (const [index, item] of files.entries()) {
+      for (const [index, item] of chosen.entries()) {
         signal.throwIfAborted();
         if (sent.has(item.key)) continue;
         progress(index);
@@ -171,7 +180,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     }
     if (signal.aborted) return;
     if (failure || problems.size > 0) {
-      setFiles((current) => current.map((item) => ({
+      setFiles(chosen.map((item) => ({
         ...item, isSent: sent.has(item.key), error: problems.get(item.key) ?? null,
       })));
       setNotice({
@@ -183,7 +192,15 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     }
     const id = target.current!;
     forgetFiles();
-    await read(id, { accountId, report }, signal);
+    setSentFiles(chosen.map((item) => ({ ...item, isSent: false })));
+    await read(id, { accountId, report: wanted }, signal);
+  }
+
+  function readOther(next: ReportType) {
+    setReport(next);
+    // A currency was said for one report, not for the next.
+    setIsAed(false);
+    void send(sentFiles, next);
   }
 
   async function cancel(id: string | null) {
@@ -222,7 +239,11 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       // Another choice is another request, so it needs a key of its own.
       const key = [shown.key, ...useReport.toSorted()].join(".");
       const result = await client.confirmUpload(upload.id, print, key.length > 200 ? await digest(key) : key, useReport);
-      if (!signal.aborted) setView({ at: "saved", result });
+      if (signal.aborted) return;
+      savedReports.current.add(result.report_type);
+      const others = new Set(shown.preview.unused_sheets.flatMap(({ report_type: kind }) =>
+        kind && kind !== "unknown" && !savedReports.current.has(kind) ? [kind] : []));
+      setView({ at: "saved", result, others: sentFiles.length > 0 ? [...others] : [] });
     } catch (cause) {
       if (!signal.aborted) {
         const lost = cause instanceof ApiError && cause.status === 0;
@@ -276,7 +297,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         <ResultView
           result={view.result} client={client} canEdit={canEdit}
           account={accountName(view.result.marketplace_account_id)}
-          fileName={fileNames(view.result.upload)} onDone={() => backToStart()}
+          fileName={fileNames(view.result.upload)} others={view.others} onRead={readOther} onDone={() => backToStart()}
         />
       );
 

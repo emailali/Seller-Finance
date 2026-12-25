@@ -72,7 +72,7 @@ def test_what_was_saved_is_read_back_and_compared(owner_browser, owner, content,
     upload, _ = saved(owner_browser, content, marketplace)
     found = outcomes(owner, upload)
     assert found.pop("statement_balance") is not None
-    assert set(found.values()) == {"passed"} and len(found) == 5
+    assert set(found.values()) == {"passed"} and len(found) == 6
 
 
 @pytest.mark.parametrize(

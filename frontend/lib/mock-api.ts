@@ -165,6 +165,10 @@ const respond = <T>(value: T, ms = 120) =>
 
 export const mockApi: FinanceApi = {
   getAnalytics: async () => null,
+  listOrders: async () => null,
+  getOrder: async () => {
+    throw new Error("Sample data has no orders.");
+  },
   async getOverview({ from, to, marketplace }) {
     const channels: Channel[] = marketplace === "all" ? ["amazon_ae", "noon"] : [marketplace];
     let sales = 0n;

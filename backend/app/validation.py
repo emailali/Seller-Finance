@@ -29,11 +29,11 @@ from app.identification import (
     identified_as,
     used_sheets,
 )
-from app.inspection import PROBLEMS, Findings, Pick, Rows, Sheet, read_rows
-from app.lines import RULES_VERSION, ZERO, Layout, LineType, Outcome, Reader, Reason, Record
+from app.inspection import NOTES, PROBLEMS, Findings, Note, Pick, Rows, Sheet, read_rows
+from app.lines import RULES_VERSION, ZERO, Layout, LineType, Outcome, Reader, Reason, Record, SideKind, SideState
 from app.money import Money, money_context
 from app.raw_files import RawFileStore
-from app.reports import REPORTS, ReportType
+from app.reports import ORDER_REPORTS, REPORTS, SIDE_REPORTS, ReportType
 from app.sessions import CurrentMember
 from app.uploads import (
     RawFiles,
@@ -67,6 +67,7 @@ REASONS: dict[Reason, str] = {
     "period_already_imported": "An earlier import ends on this day, so this row may already be saved.",
     "other_marketplace": "This row is from another marketplace, so it must not count for this account.",
     "duplicate_row": "Another file or sheet of this upload has exactly the same row.",
+    "broken_row": "The cells of this row cannot be told apart, because a quotation mark is in the wrong place.",
     "member_decision": "The app can read this row now, but an earlier decision of a member took its place.",
 }
 
@@ -78,6 +79,8 @@ ToCheck = Literal[
     "amazon_labels",
     "noon_sales_vat",
     "amazon_fee_vat",
+    "noon_orders_layout",
+    "amazon_side_layouts",
 ]
 _ALL_NOON: tuple[ReportType, ...] = (
     "noon_statement_detail",
@@ -98,6 +101,12 @@ TO_CHECK: tuple[tuple[ToCheck, tuple[ReportType, ...], str], ...] = (
     ("amazon_labels", ("amazon_ae_settlement_v2",), "Which labels real settlements use. Unknown ones are held."),
     ("noon_sales_vat", _ALL_NOON[:3], "Whether Noon's sales amounts include VAT. Until then it is unknown."),
     ("amazon_fee_vat", ("amazon_ae_settlement_v2",), "Whether Amazon's fees include VAT. Until then it is unknown."),
+    ("noon_orders_layout", ("noon_orders",), "Which headers and statuses Noon's orders export really has."),
+    (
+        "amazon_side_layouts",
+        ("amazon_fba_returns", "amazon_fba_reimbursements"),
+        "Whether the returns and reimbursements reports of Amazon.ae have the headers that Amazon documents.",
+    ),
 )
 
 
@@ -145,11 +154,28 @@ class OrdersFound(BaseModel):
     item_price_includes_vat: None = None  # not known until it is checked on a real export
 
 
+class SideTotal(BaseModel):
+    """Rows of a list next to the statements. Their amounts are in no other total."""
+
+    kind: SideKind
+    state: SideState
+    rows: int
+    amount: Money
+    rows_without_amount: int
+
+
 class Converted(BaseModel):
     totals: list[LineTotal]
     statements: list[StatementCheck]
     payouts: list[PayoutFound]
     orders: OrdersFound | None
+    side_records: list[SideTotal] = []
+
+
+class FileNote(BaseModel):
+    file_id: UUID
+    code: Note
+    detail: str
 
 
 class HeldReason(BaseModel):
@@ -198,6 +224,7 @@ class Reading(BaseModel):
     converted: Converted
     held_for_review: HeldForReview
     to_check_on_a_live_export: list[LiveCheck]
+    file_notes: list[FileNote] = []  # what was odd about a file that was read all the same
 
 
 class Validation(Reading):
@@ -237,6 +264,7 @@ class Exact:
     held: tuple[int, Decimal]
     lines: dict[LineType, tuple[int, Decimal]]
     orders: tuple[int, Decimal]
+    sides: tuple[int, Decimal, Decimal]  # with their VAT
 
 
 class Book:
@@ -265,6 +293,9 @@ class Book:
         self._labels: dict[str | None, list[Decimal]] = {}
         self._held: list[HeldRow] = []
         self._orders = OrdersFound(orders=0, quantity=0, item_price=ZERO, vat=ZERO)
+        self._sides: dict[tuple[SideKind, SideState], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO, ZERO])
+        self._side_vat = ZERO
+        self.notes: list[FileNote] = []
 
     def add_file(self, file_id: UUID, sheets: list[Sheet], picks: list[Pick], rows: Rows) -> int:
         layouts = {pick.sheet: Layout(_columns(self.kind, sheets[pick.sheet])) for pick in picks}
@@ -296,7 +327,8 @@ class Book:
             "statement": row.statement,
             "lines": [[line.line_type, str(line.amount), line.name, line.including_vat] for line in row.lines],
             "payout": row.payout and [row.payout.payout_ref, _text(row.payout.paid_on), str(row.payout.amount)],
-            "order": row.order and [row.order.quantity, str(row.order.item_price), _text(row.order.vat)],
+            "order": row.order and {name: _json(value) for name, value in vars(row.order).items()},
+            "side": row.side and {name: _json(value) for name, value in vars(row.side).items()},
             "ignored": row.ignored,
             "reason": row.reason,
             "name": row.name,
@@ -374,10 +406,16 @@ class Book:
             self._orders.quantity += row.order.quantity
             self._orders.item_price += row.order.item_price
             self._orders.vat += row.order.vat or ZERO
+        if row.side:
+            total = self._sides[row.side.kind, row.side.state]
+            total[0] += 1
+            total[1] += row.side.amount or ZERO
+            total[2] += row.side.amount is None
+            self._side_vat += row.side.vat or ZERO
         if row.payout:
             found = PayoutFound(payout_ref=row.payout.payout_ref, paid_on=row.payout.paid_on, amount=row.payout.amount)
             self.payouts.append(found)
-        if self.kind != "amazon_ae_all_orders":
+        if self.kind not in ORDER_REPORTS + SIDE_REPORTS:
             self._add_to_statement(self.statements.setdefault(row.statement, Statement()), row)
 
     def _add_to_statement(self, statement: Statement, row: Outcome) -> None:
@@ -419,6 +457,11 @@ class Book:
                 held=(sum(int(count) for count, _ in held), sum((total for _, total in held), ZERO)),
                 lines={kind: (int(count), total) for kind, (count, total) in self._totals.items()},
                 orders=(self._orders.orders, self._orders.item_price),
+                sides=(
+                    sum(int(total[0]) for total in self._sides.values()),
+                    sum((total[1] for total in self._sides.values()), ZERO),
+                    self._side_vat,
+                ),
             )
 
     def result(self) -> dict[str, Any]:
@@ -448,7 +491,11 @@ class Book:
                 totals=_totals(self._totals),
                 statements=statements,
                 payouts=self.payouts + stated,
-                orders=self._orders if self.kind == "amazon_ae_all_orders" else None,
+                orders=self._orders if self.kind in ORDER_REPORTS else None,
+                side_records=[
+                    SideTotal(kind=kind, state=state, rows=int(rows), amount=amount, rows_without_amount=int(without))
+                    for (kind, state), (rows, amount, without) in sorted(self._sides.items())
+                ],
             ),
             "held_for_review": HeldForReview(
                 rows=sum(int(count) for count, _ in self._reasons.values()),
@@ -465,6 +512,7 @@ class Book:
             "to_check_on_a_live_export": [
                 LiveCheck(code=code, detail=detail) for code, kinds, detail in TO_CHECK if self.kind in kinds
             ],
+            "file_notes": self.notes,
         }
 
     def check(self, name: str | None, statement: Statement) -> StatementCheck:
@@ -493,6 +541,12 @@ class Book:
 def place_of(row: dict[str, Any]) -> Place:
     """Of a row from `Book.kept_rows`."""
     return row["file"], row["sheet"], row["row"]
+
+
+def _json(value: object) -> object:
+    if isinstance(value, tuple):
+        return [str(item) for item in value]
+    return value if isinstance(value, int) else _text(value)
 
 
 def _text(value: object) -> str | None:
@@ -543,6 +597,11 @@ def read_everything(
 
         findings = open_files(files, store, request, visit)
         problems = file_problems(findings) | problems
+        book.notes = [
+            FileNote(file_id=file_id, code=note, detail=NOTES[note])
+            for file_id, found in findings.items()
+            for note in found.notes
+        ]
         if not problems and not book.rows_read:
             problems = empty
         yield (Book(account_id, kind, imported) if problems else book), problems, findings

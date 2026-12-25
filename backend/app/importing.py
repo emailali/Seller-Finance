@@ -28,7 +28,7 @@ from app.identification import earlier_uploads, first_code, identified_as, used_
 from app.lines import RULES_VERSION
 from app.money import Money, money_context
 from app.rebuilding import ReadingBefore, Rebuild, Side, prior_reading, read_now
-from app.reports import ReportType, field_of, missing, recognise
+from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType, field_of, missing, recognise
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import (
@@ -62,6 +62,7 @@ class Replaces(BaseModel):
 
     statements: list[ReplacedStatement]
     order_lines: int
+    side_records: int = 0
 
 
 class SheetColumns(BaseModel):
@@ -326,9 +327,17 @@ def _plan(
            group by s.id, s.statement_ref order by s.statement_ref, s.id""",
         [organization, book.account_id, list(refs.values()), rebuilds],
     ).fetchall()
-    orders = 0
-    orders_digest = ""
-    if book.kind == "amazon_ae_all_orders":
+    orders = sides = 0
+    orders_digest = sides_digest = ""
+    if book.kind in SIDE_REPORTS:
+        _load_sides(connection, book)
+        row = connection.execute(
+            f"select count(*), coalesce(md5(string_agg(s.id::text, ',' order by s.id)), '') {_OLD_SIDES}",
+            [organization, book.account_id, rebuilds],
+        ).fetchone()
+        assert row
+        sides, sides_digest = row
+    if book.kind in ORDER_REPORTS:
         _load_orders(connection, book)
         row = connection.execute(
             f"select count(*), coalesce(md5(string_agg(o.id::text, ',' order by o.id)), '') {_OLD_ORDERS}",
@@ -346,6 +355,7 @@ def _plan(
             orders_digest,
             [str(upload) for upload in rebuilds],
             [[str(item.id), item.fate] for item in decisions],
+            [sides, sides_digest],
         ]
     )
     prior = prior_reading(connection, organization, rebuilds) if rebuilds else None
@@ -355,6 +365,7 @@ def _plan(
         replaces=Replaces(
             statements=[ReplacedStatement(statement_ref=ref, lines=lines, total=total) for _, ref, lines, total in old],
             order_lines=orders,
+            side_records=sides,
         ),
         fingerprint=raw,
         decisions=decisions,
@@ -370,6 +381,39 @@ _OLD_ORDERS = """
         or o.upload_file_id in (select f.id from app.upload_files f where f.organization_id = o.organization_id
                                   and f.upload_batch_id = any(%s)))
 """
+
+
+# What makes two rows of such lists the same thing: its own number, or else its statement, or else order, SKU and day
+_SIDE_KEY = """case when s.record_ref is not null then 'record ' || s.record_ref
+                     when s.statement_ref is not null then 'statement ' || s.statement_ref
+                     else concat_ws(' ', 'row', s.order_ref, s.marketplace_sku, s.happened_on) end"""
+# The rows that an import replaces, such as a refund that was pending and is now paid
+_OLD_SIDES = f"""
+    from app.side_records s
+    where s.organization_id = %s and s.marketplace_account_id = %s and s.superseded_at is null
+      and ((s.kind, {_SIDE_KEY}) in (select kind, same from pg_temp.new_sides)
+        or s.upload_file_id in (select f.id from app.upload_files f where f.organization_id = s.organization_id
+                                  and f.upload_batch_id = any(%s)))
+"""
+
+
+def _side_key(row: "Row") -> str:
+    """The same as _SIDE_KEY."""
+    side = row["side"]
+    if side["record_ref"]:
+        return f"record {side['record_ref']}"
+    if side["statement_ref"]:
+        return f"statement {side['statement_ref']}"
+    return " ".join(filter(None, ("row", row["order_ref"], _safe_sku(row["sku"]), row["posted_on"])))
+
+
+def _load_sides(connection: Connection, book: Book) -> None:
+    connection.execute("create temp table new_sides (kind text, same text) on commit drop")
+    for rows in batched((row for row in book.kept_rows() if row["side"]), _AT_ONCE):
+        connection.execute(
+            "insert into pg_temp.new_sides select distinct * from unnest(%s::text[], %s::text[])",
+            [[row["side"]["kind"] for row in rows], [_side_key(row) for row in rows]],
+        )
 
 
 def _rebuild(book: Book, rebuilds: list[UUID], prior: ReadingBefore, decisions: list[Earlier]) -> Rebuild:
@@ -421,14 +465,20 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
         "update app.statements set superseded_at = now() where organization_id = %s and id = any(%s)",
         [organization, plan.statement_ids],
     )
-    if book.kind == "amazon_ae_all_orders":
+    replaced = plan.rebuild.replaced_uploads if plan.rebuild else []
+    if book.kind in SIDE_REPORTS:
+        connection.execute(
+            f"update app.side_records set superseded_at = now() where id in (select s.id {_OLD_SIDES})",
+            [organization, book.account_id, replaced],
+        )
+    if book.kind in ORDER_REPORTS:
         connection.execute(
             """update app.order_lines set superseded_at = now()
                where organization_id = %s and marketplace_account_id = %s and superseded_at is null
                  and ((order_ref, marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)
                    or upload_file_id in (select f.id from app.upload_files f where f.organization_id = %s
                                            and f.upload_batch_id = any(%s)))""",
-            [organization, book.account_id, organization, plan.rebuild.replaced_uploads if plan.rebuild else []],
+            [organization, book.account_id, organization, replaced],
         )
     statements: dict[str | None, UUID] = {}
     for name, ref, found in _statements(book):
@@ -466,10 +516,11 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
         _insert(connection, "payouts", _PAYOUTS, _payouts(organization, statements, rows))
         _insert(connection, "statement_lines", _LINES, _lines(organization, statements, vat, rows))
         _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
+        _insert(connection, "side_records", _SIDES, _side_records(organization, book.account_id, rows))
         _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
 
     carry_over(connection, member, upload_id, plan.decisions)
-    rebuilt = [str(upload) for upload in plan.rebuild.replaced_uploads] if plan.rebuild else []
+    rebuilt = [str(upload) for upload in replaced]
     for upload in rebuilt:
         details = {"replaced_upload": upload}
         record(
@@ -537,6 +588,7 @@ _LINES: Columns = _PLACE | {
     "component": "int2",
     "statement_id": "uuid",
     "order_ref": "text",
+    "marketplace_sku": "text",
     "line_type": "text",
     "fee_name": "text",
     "posted_at": "timestamptz",
@@ -557,6 +609,29 @@ _ORDERS: Columns = _PLACE | {
     "sold_on": "date",
     "amount_inc_vat": "numeric",
     "printed_vat": "numeric",
+    "order_status": "text",
+    "other_sku": "text",
+    "shipping_amount": "numeric",
+    "discount_amount": "numeric",
+    "currency": "text",
+}
+_SIDES: Columns = _PLACE | {
+    "marketplace_account_id": "uuid",
+    "kind": "text",
+    "state": "text",
+    "status_text": "text",
+    "record_ref": "text",
+    "statement_ref": "text",
+    "order_ref": "text",
+    "marketplace_sku": "text",
+    "other_sku": "text",
+    "label": "text",
+    "quantity": "int4",
+    "happened_on": "date",
+    "period_start": "date",
+    "period_end": "date",
+    "amount": "numeric",
+    "vat_amount": "numeric",
     "currency": "text",
 }
 _HELD: Columns = _PLACE | {
@@ -604,6 +679,7 @@ def _lines(
                 component,
                 statements[row["statement"]],
                 row["order_ref"],
+                _safe_sku(row["sku"]),
                 line_type,
                 name,
                 row["posted_at"],
@@ -621,30 +697,62 @@ def _lines(
 def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         if row["order"]:
-            quantity, price, vat = row["order"]
+            order = row["order"]
             yield (
                 *_place(organization, row),
                 account_id,
                 row["order_ref"],
                 row["sku"],
-                quantity,
+                order["quantity"],
                 row["posted_on"],
-                price,
-                vat,
+                order["item_price"],
+                order["vat"],
+                order["status"],
+                _safe_sku(order["other_sku"]),
+                order["shipping"],
+                order["discount"],
                 "AED",
             )
+
+
+def _side_records(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+    for row in rows:
+        if side := row["side"]:
+            yield (
+                *_place(organization, row),
+                account_id,
+                side["kind"],
+                side["state"],
+                side["status"],
+                side["record_ref"],
+                side["statement_ref"],
+                row["order_ref"],
+                _safe_sku(row["sku"]),
+                _safe_sku(side["other_sku"]),
+                side["label"],
+                side["quantity"],
+                row["posted_on"],
+                *(side["period"] or (None, None)),
+                side["amount"],
+                side["vat"],
+                None if side["amount"] is None else "AED",
+            )
+
+
+def _safe_sku(sku: str | None) -> str | None:
+    """These columns take no at sign, so that no email address can get in."""
+    return sku if sku and "@" not in sku else None
 
 
 def _held(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         if row["reason"]:
-            sku = row["sku"]
             yield (
                 *_place(organization, row),
                 statements.get(row["statement"]),
                 row["reason"],
                 row["order_ref"],
-                sku if sku and "@" not in sku else None,
+                _safe_sku(row["sku"]),
                 row["name"],
                 row["posted_on"],
                 row["amount"],

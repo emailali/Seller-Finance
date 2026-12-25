@@ -33,8 +33,9 @@ const reading: Reading = {
       statement_ref: "S-1", period_start: "2026-01-01", period_end: "2026-01-14", period_is_from_rows: false, rows_without_date: 2, unclear: [],
       totals: [], held_amount: "3.25", read_total: "103.25", stated_total: null, difference: null, balance: "not_possible",
     }],
-    payouts: [], orders: null,
+    payouts: [], orders: null, side_records: [],
   },
+  file_notes: [],
   held_for_review: {
     rows: 3, amount: "3.25",
     reasons: [{ reason: "unknown_line_type", detail: "The app does not know this label.", rows: 3, amount: "3.25" }],
@@ -71,13 +72,13 @@ class Server {
     id: "u1", state: this.state, failure_code: null, report_type: null, created_at: "2026-12-24T12:00:00Z",
     files: this.files.map((sha256, index) => ({
       id: `file-${index + 1}`, file_type: "csv", size_bytes: 5, sha256, created_at: "2026-12-24T12:00:00Z",
-      raw_expires_at: "2026-12-25T12:00:00Z", raw_deleted_at: this.deleted ? "2026-12-24T12:01:00Z" : null,
+      raw_expires_at: "2026-12-25T12:00:00Z", raw_deleted_at: this.deleted ? "2026-12-24T12:01:00Z" : null, refused_code: null,
     })),
   });
 
   preview = (): Preview => ({
     ...reading, upload: this.upload(), problems: {}, preview_fingerprint: "print",
-    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00" }], order_lines: 0 }, rebuild: null, decisions: [],
+    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00" }], order_lines: 0, side_records: 0 }, rebuild: null, decisions: [],
     dropped_columns: [{ file_id: "file-1", sheet: null, headers: ["ship-city"] }],
     missing_columns: [{ file_id: "file-1", sheet: null, headers: ["sku"] }],
     unused_sheets: [{ file_id: "file-1", sheet: "Orders", report_type: "amazon_ae_all_orders" }],
@@ -143,7 +144,7 @@ class Server {
     upload: this.upload(), marketplace_account_id: "shop", report_type: "amazon_ae_settlement_v2", needs_currency: false, files: [],
   });
   result = () => ({
-    ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0 }, rebuild: null, decisions: [],
+    ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0, side_records: 0 }, rebuild: null, decisions: [],
   });
 
   count = (name: keyof UploadsApi) => this.calls.filter((call) => call.startsWith(`${name} `) || call === name).length;
@@ -200,7 +201,7 @@ test("the preview shows both sides, and what will not be saved", async () => {
   screen.getByText("Saving this replaces earlier imports");
   screen.getByText("ship-city", { exact: false });
   screen.getByText("sku", { exact: false, selector: "li" });
-  screen.getByText(/all orders report\. To save it too, upload this file again/);
+  screen.getByText(/all orders report\. Each upload saves one report, so this one can follow after it/);
   screen.getByText("How real exports write dates.");
   screen.getByText("The first 1 of 3.");
   screen.getByText("Unreadable");
@@ -294,7 +295,8 @@ test("files with two reports ask which one to save", async () => {
   await press("Read the files");
   await screen.findByText("These files hold two reports. Choose one.");
   await userEvent.click(screen.getByRole("combobox", { name: "Report to save" }));
-  assert.equal(screen.getAllByRole("option").length, 3, "only reports of this marketplace");
+  const offered = screen.getAllByRole("option").map((option) => option.textContent!);
+  assert.ok(offered.length > 2 && !offered.some((name) => name.includes("Noon")), "only reports of this marketplace");
   await userEvent.click(screen.getByRole("option", { name: "Amazon.ae all orders report" }));
   await press("Continue");
   await screen.findByRole("heading", { name: /^Preview:/ });
@@ -399,7 +401,7 @@ test("sample data says that nothing can be uploaded", () => {
 test("files are checked before they are sent", async () => {
   await open();
   await choose(csv("report.pdf"), csv(), csv());
-  screen.getByText("report.pdf: Use a CSV, TXT or Excel (.xlsx) file.");
+  screen.getByText("report.pdf: Use a CSV, TSV, TXT or Excel (.xlsx) file.");
   assert.equal(within(screen.getByRole("list", { name: "Chosen files" })).getAllByRole("listitem").length, 1);
 
   const check = (name: string, size = 1) => checkFile({ name, size }, LIMITS);
@@ -408,7 +410,9 @@ test("files are checked before they are sent", async () => {
   assert.deepEqual(check("a.csv", LIMITS.max_file_bytes), { type: "csv" });
   assert.deepEqual(check("a.csv", LIMITS.max_file_bytes + 1), { problem: "This file is larger than 20 MB." });
   assert.deepEqual(check("a.csv", 0), { problem: "This file is empty." });
-  assert.ok("problem" in check("old.xls") && "problem" in check("csv.exe"));
+  assert.ok("problem" in check("scan.pdf") && "problem" in check("photo.JPG"));
+  // The server looks at the content, and says what is wrong with these.
+  assert.deepEqual([check("old.xls"), check("export.dat"), check("report")], [{ type: "xlsx" }, { type: "csv" }, { type: "csv" }]);
   assert.deepEqual([formatBytes(5), formatBytes(2048), formatBytes(1.5 * 1024 ** 2)], ["5 B", "2 KB", "1.5 MB"]);
 });
 
@@ -575,4 +579,46 @@ test("a rebuild that changes nothing cannot be saved, unless a conflict is settl
   assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
   await userEvent.click(screen.getByRole("radio", { name: "Use the report" }));
   screen.getByRole("button", { name: "Confirm and save" });
+});
+
+test("files that hold two reports can be saved one after the other", async () => {
+  await toPreview();
+  await press("Confirm and save");
+  await screen.findByRole("heading", { name: "These files hold more" });
+  server.state = "uploaded";
+  server.files = [];
+  await press("Read the Amazon.ae all orders report");
+  await screen.findByRole("heading", { name: /^Preview:/ });
+  assert.equal(server.count("startUpload"), 2);
+  assert.equal(server.count("addUploadFile"), 2, "the same file goes into a new upload");
+  assert.ok(server.calls.includes("identifyUpload u1 shop amazon_ae_all_orders"));
+  assert.equal(server.count("confirmUpload"), 1, "the next one is only shown");
+});
+
+test("a file that was set aside and a list are named for what they are", async () => {
+  const { preview } = server;
+  server.preview = () => {
+    const body = preview();
+    body.upload.files.push({ ...body.upload.files[0], id: "file-2", sha256: "other", refused_code: "already_processed" });
+    body.file_notes = [{ file_id: "file-1", code: "letters_lost", detail: "Some letters could not be read." }];
+    body.converted = { ...body.converted, side_records: [
+      { kind: "refund", state: "pending", rows: 2, amount: "-100.00", rows_without_amount: 1 },
+      { kind: "return", state: "done", rows: 4, amount: "0.00", rows_without_amount: 4 },
+    ] };
+    body.replaces = { ...body.replaces, side_records: 3 };
+    return body;
+  };
+  server.api.previewUpload = async () => {
+    server.state = "previewed";
+    return server.preview();
+  };
+  await toPreview();
+  const notes = screen.getByRole("region", { name: "About these files" });
+  assert.match(notes.textContent!, /File 2 was set aside, and nothing of it is used\. This report was already saved\./);
+  assert.match(notes.textContent!, /January\.csv: Some letters could not be read\./);
+  const records = within(screen.getByRole("region", { name: "Converted records of this list" }));
+  records.getByText("Waiting");
+  records.getByText("−100.00");
+  assert.equal(records.getAllByText("Not stated").length, 1, "no amount is not zero");
+  screen.getByText(/includes 3 records of an earlier list/);
 });

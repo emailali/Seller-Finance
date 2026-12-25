@@ -2,7 +2,8 @@ import { ApiError, type UploadsApi } from "./api";
 import { formatDate } from "./period";
 import type { FILE_PROBLEMS, IGNORED_REASONS, REPORT_PROBLEMS } from "./codes";
 import type {
-  ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, Upload, UploadFileType, UploadList, UploadState,
+  ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, SideKind, SideState, Upload, UploadFileType,
+  UploadList, UploadState,
 } from "./types";
 
 /** The marketplace is null if a report can be of either. */
@@ -14,6 +15,12 @@ export const REPORT: Record<ReportType, { title: string; marketplace: Marketplac
   noon_statement_report: { title: "Noon statement report", marketplace: "noon" },
   noon_payout_summary: { title: "Noon payout summary", marketplace: "noon" },
   settlement_overview: { title: "Settlement overview (one row for each settlement)", marketplace: null },
+  noon_orders: { title: "Noon orders export", marketplace: "noon" },
+  amazon_fba_returns: { title: "Amazon FBA customer returns", marketplace: "amazon_ae" },
+  amazon_fba_reimbursements: { title: "Amazon FBA reimbursements", marketplace: "amazon_ae" },
+  refund_log: { title: "Refund or adjustment log", marketplace: null },
+  payout_schedule: { title: "Payout or reserve schedule", marketplace: null },
+  uae_fee_tax_invoice: { title: "Tax invoice for marketplace fees", marketplace: null },
   unknown: { title: "Report that this page does not know yet", marketplace: null },
 };
 
@@ -21,6 +28,14 @@ export const LINE_LABEL: Record<LineTotal["line_type"], string> = {
   sale: "Sales", refund: "Refunds", fee: "Marketplace fees", vat: "VAT", reserve_held: "Reserve held back",
   reserve_released: "Reserve released", adjustment: "Adjustments",
   unknown: "Other lines",
+};
+
+export const SIDE_LABEL: Record<SideKind, string> = {
+  return: "Returned items", refund: "Refunds", adjustment: "Adjustments", reimbursement: "Reimbursements",
+  reserve: "Reserves", payout: "Payouts", fee_invoice: "Tax invoices for fees", unknown: "Other records",
+};
+export const SIDE_STATE_LABEL: Record<SideState, string> = {
+  pending: "Waiting", done: "Done", rejected: "Rejected", unknown: "Status not clear",
 };
 
 /** Why a row was left out on purpose. A newer server may have a reason, so an unknown one is shown as it is. */
@@ -33,18 +48,23 @@ export const ignoredLabel = (reason: string) => IGNORED[reason as keyof typeof I
 /** For the list of earlier uploads, which has only the code. A refusal itself comes with a full sentence. */
 const FAILURE: Record<(typeof FILE_PROBLEMS)[number] | (typeof REPORT_PROBLEMS)[number], string> = {
   has_password: "a file has a password", has_macros: "a file has macros",
-  has_external_links: "a file takes data from other files", has_embedded_files: "a file has other files inside it",
   unsafe_path: "a file is built in an unsafe way", expands_too_much: "a file becomes too large when opened",
   too_many_parts: "a file has too many parts", too_many_sheets: "a file has too many sheets",
   too_many_rows: "a file has too many rows", too_many_columns: "a file has too many columns",
   cell_too_long: "a cell is too long", too_complex: "a file is too complex", too_slow: "a file takes too long to open",
-  unknown_encoding: "the letters in a file cannot be read", not_text: "a file is not a CSV file",
+  not_text: "a file is not a CSV file",
   no_table: "a file has no table", broken_file: "a file is damaged", unknown_report: "no known report was found",
   already_processed: "this report was already saved", no_rows: "the report has no rows",
   too_many_statements: "a file has too many statements",
 };
 export const failureLabel = (code: string | null) =>
   (code && FAILURE[code as keyof typeof FAILURE]) || "a file could not be used";
+
+/** The same for one file that was set aside. "This report was already saved" and so on. */
+export const refusalText = (code: string | null) => {
+  const text = failureLabel(code);
+  return `${text[0].toUpperCase()}${text.slice(1)}.`;
+};
 
 const FINAL: readonly UploadState[] = ["processed", "failed", "cancelled", "expired"];
 export const hasEnded = ({ state }: Upload) => FINAL.includes(state);
@@ -68,14 +88,19 @@ export function formatMoment(iso: string): string {
 }
 
 /** Marketplaces also give out tab-separated reports as .txt. The server finds the separator by itself. */
-const TYPE_OF: Record<string, UploadFileType> = { csv: "csv", txt: "csv", tsv: "csv", xlsx: "xlsx" };
+const TYPE_OF: Record<string, UploadFileType> = {
+  csv: "csv", txt: "csv", tsv: "csv", tab: "csv", xlsx: "xlsx", xlsm: "xlsx", xls: "xlsx",
+};
+/** Never a table. Any other ending goes to the server, which looks at the content and says what is wrong with it. */
+const NO_TABLE = new Set(["pdf", "doc", "docx", "ppt", "pptx", "png", "jpg", "jpeg", "gif", "heic", "zip", "rar", "7z"]);
 
 /** Looks at the name and size only. The server looks at the content. */
 export function checkFile(
   file: Pick<File, "name" | "size">, limits: UploadList["limits"],
 ): { type: UploadFileType } | { problem: string } {
-  const type = TYPE_OF[file.name.split(".").pop()!.toLowerCase()];
-  if (!type || !limits.file_types.includes(type)) return { problem: "Use a CSV, TXT or Excel (.xlsx) file." };
+  const ending = file.name.split(".").pop()!.toLowerCase();
+  const type = TYPE_OF[ending] ?? "csv";
+  if (NO_TABLE.has(ending) || !limits.file_types.includes(type)) return { problem: "Use a CSV, TSV, TXT or Excel (.xlsx) file." };
   if (file.size === 0) return { problem: "This file is empty." };
   if (file.size > limits.max_file_bytes)
     return { problem: `This file is larger than ${formatBytes(limits.max_file_bytes)}.` };

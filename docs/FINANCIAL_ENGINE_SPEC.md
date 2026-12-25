@@ -61,9 +61,9 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
 
 | Cell | Read | Quarantined |
 | --- | --- | --- |
-| Amount | `1250.50`, `-12`, `1,250.50`, at most 4 decimals | `1,50`, `(12.00)`, `AED 5`, `1e3`. An empty amount is missing, not zero |
+| Amount | `1250.50`, `-12`, `1,250.50`, `(12.00)`, `12.00-`, `AED 5`, Arabic digits, at most 4 decimals | `1,50`, `1e3`, another currency. An empty amount is missing, not zero |
 | Amount that Excel stores as a number | The stored text, rounded to the 15 digits that Excel shows. Never a float | More than 4 decimals after that |
-| Date | `2026-01-31`, `31.01.2026`, with or without a time, and Excel dates | `01/02/2026`, unless other dates prove the order |
+| Date | `2026-01-31`, `2026/1/31`, `31.01.2026`, `31 Jan 2026`, with or without a time, and Excel dates | `01/02/2026` and `01-02-2026`, unless other dates prove the order |
 | Time with a zone | The date in the UAE | |
 | Time without a zone | The date as printed | |
 | Date with slashes | `31/01/2026` and `01/31/2026`, which can be read in one way only. `01/02/2026` is read if such dates in the same file prove the order | `01/02/2026` if nothing proves it, or if two dates disagree |
@@ -81,7 +81,7 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
   `conflicting_columns`. The 5% only compares two printed amounts. For Noon, the one that gives the row's own total counts. In an Amazon
   settlement such a column is never added up, because the fee has a line of its own.
 - **Headers and labels:** capitals, spaces, signs, plurals and a short list of known spellings ("Fullfilment", "Nr", "incl.") make no
-  difference. No other similar name is accepted. "Including VAT" and another currency always stay a difference.
+  difference. A header of 8 letters or more may have one typo, if only one known name is that close. A label may not. "Including VAT" and another currency always stay a difference.
 - **Amazon statement facts** (period, total, payout date) that are unreadable or contradict each other are not used and are named in
   `unclear`. The lines are still converted, and the balance is then `not_possible`. If more than half of the rows agree on a date, that
   date counts, and the row that differs is held. A total or currency never goes by majority.
@@ -104,6 +104,8 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
   what is wrong with it, and never shows the value.
 - **An empty posted date** in an Amazon settlement is no reason to hold the row if the settlement states its period. The line is saved without
   a day (migration 16), and the statement shows how many there are. A date that is filled and unreadable is still held.
+- **Letters that are neither UTF-8 nor UTF-16** become a replacement mark and are never guessed. A number or code that has one is not used.
+- **A CSV row with broken quotes** is held as `broken_row`. The rows around it are read.
 - **A CSV row that is wholly in quotes** is one cell. It is opened if that gives exactly as many columns as the table has, and at least four.
 
 **To confirm on live exports before a real seller:** all headers, `item-price` with or without VAT, the sign of Noon's deductions, the header
@@ -209,6 +211,49 @@ a `Decimal` with precision 28, and half a fils is rounded up.
 - Noon reports can describe the same money. For one account and overlapping days only the most detailed kind counts: statement detail,
   then statement report, then transactions export. A settlement overview counts only where no other report does. The list of payouts only checks statements. The others are listed as "not added up".
 - The change is against the month before for a month or its first days, and otherwise against the same number of days just before.
+
+### VAT in three tiers
+
+| Tier | Where it comes from |
+| --- | --- |
+| Reported in the exports | `on_sales` and `on_fees`: VAT that a statement prints or settles |
+| Checked with tax invoices | `invoiced`: the VAT of the uploaded invoices and credit notes for fees whose supply period ends in the range. `matches`, `differs`, or `within_range` while the VAT of some fees is unknown |
+| Incomplete, so a range | The bounds above |
+
+An invoice changes no other figure. No tier says what was paid to the tax authority.
+
+## Orders and the way of their money (`backend/app/lifecycle.py`)
+
+**Matching** goes by fixed rules, and never by a similar amount or date alone:
+
+| Match | When |
+| --- | --- |
+| Exact | The orders report and a statement of the same account have the same order number and product code |
+| Probable | The order number differs only in `-`, `_` or capitals; or the product code differs only in signs or capitals; or it is the marketplace's own number of the product; or the statement names no product and the order has one; or the sale is posted more than 2 days before or 90 days after the order date |
+| Unmatched | No orders report has the order ("needs orders export"), the orders report has it without this product, or no saved statement has it |
+
+- If two products could be meant, nothing is chosen: the line stays an item of its own.
+- Every line of every counted statement is in exactly one item, or in `without_order` if it names none. The test for it adds them up again.
+
+**Stage** of an item, the first that fits:
+
+| Stage | When |
+| --- | --- |
+| Refunded | A statement has a refund of it. In part, if it is less than the sale |
+| Refund pending | A list has a refund that waits, is done or has an unknown status, or the item came back, and no statement shows a refund |
+| Settled | A statement has it |
+| Unverified | Only held rows or a list name it, no statement of the account is saved, or a saved statement ends more than 30 days after the sale without it |
+| Awaiting payout | None of these: the sale is too recent for the saved statements |
+
+- **Strip:** the items of all stages, on statements that end in the range, plus the lines without an order, give the net payout exactly.
+  The order value of items that wait is shown as "before fees" and is in no payout.
+- **What the buyer was charged** comes from the statement, or else from the orders report. Products, shipping, separate VAT, the seller's
+  discounts and what the marketplace paid are apart. "Paid by the buyer" is empty if a source does not settle it: always for Noon, which
+  states proceeds only, and after a refund.
+- **Lists** (returns, refund logs, reimbursements, payout and reserve schedules) repeat what statements say. They set a stage and are in no
+  sum. A newer list replaces records with the same number, or else the same order, product and day.
+- **Held rows** are counted beside an item and are in none of its sums. A decision by hand is a part of its step with its own amount, and a
+  conflict after a rebuild has a badge.
 
 ## Test Family 2: profit-error injection
 

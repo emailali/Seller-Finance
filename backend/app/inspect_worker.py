@@ -49,6 +49,8 @@ MAX_ROWS = 500_000
 MAX_COLUMNS = 200
 MAX_CELL = 32_767
 
+# Stands for bytes that are no letter in this encoding. Alone in every cell, it marks a broken row.
+NO_LETTER = "\ufffd"
 HEADER_ROWS = 50  # how far down the header may start
 KNOWN_NAMES = 3  # with fewer known names, a row is not taken for the header because of them
 SHOWN_CHARACTERS = 100
@@ -218,17 +220,30 @@ def _require_a_table(sheets: list[dict[str, Any]]) -> None:
 # CSV
 
 
-def _encoding(start: bytes) -> str:
+def encoding_of(start: bytes) -> str:
+    """UTF-8, unless the first bytes say or show UTF-16. No other one is guessed, because that could change names."""
     if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return "utf-16"
-    return "utf-8-sig" if start.startswith(codecs.BOM_UTF8) else "utf-8"
+    if start.startswith(codecs.BOM_UTF8):
+        return "utf-8-sig"
+    even, odd = start[0::2].count(0), start[1::2].count(0)  # headers are Latin letters, so every other byte is zero
+    if len(start) >= 16 and max(even, odd) * 4 > len(start) and min(even, odd) == 0:
+        return "utf-16-le" if odd else "utf-16-be"
+    return "utf-8"
 
 
-def _lines(text: io.TextIOWrapper) -> Iterator[str]:
-    for line in text:
-        if "\0" in line:
-            raise Refused("not_text")
-        yield line
+class _Lines:
+    def __init__(self, text: io.TextIOWrapper, notes: set[str]) -> None:
+        self._text, self._notes = text, notes
+
+    def __iter__(self) -> Iterator[str]:
+        self._text.seek(0)
+        for line in self._text:
+            if "\0" in line:
+                raise Refused("not_text")
+            if NO_LETTER in line:
+                self._notes.add("letters_lost")
+            yield line
 
 
 def _filled(row: list[str]) -> dict[int, str]:
@@ -250,6 +265,32 @@ def _delimiter(sample: str) -> str:
     return max(",;\t|", key=score)
 
 
+def _is_sound(lines: Iterable[str], delimiter: str) -> bool:
+    """Whether the quotes of the file are in order. One that is never closed would swallow all rows until the next."""
+    width = 0
+    try:
+        for row in csv.reader(lines, delimiter=delimiter, strict=True):
+            width = max(width, len(row))
+            for cell in row:
+                if "\n" in cell and width >= 4:
+                    if any(line.count(delimiter) >= width - 1 for line in cell.split("\n")):
+                        return False
+    except csv.Error:
+        return False
+    return True
+
+
+def _line_by_line(lines: Iterable[str], delimiter: str) -> Iterator[list[str]]:
+    """For a file with a quote out of place. Such a line is given as broken, because its cells may have moved."""
+    for line in lines:
+        try:
+            yield next(csv.reader([line], delimiter=delimiter, strict=True), [])
+        except csv.Error as error:
+            if "field larger" in str(error):
+                raise Refused("cell_too_long") from None
+            yield [NO_LETTER]
+
+
 def _unwrapped(rows: Iterator[list[str]], delimiter: str) -> Iterator[list[str]]:
     """Some programs put a whole row in quotes, which makes it one cell. It is opened only if that gives exactly as many
     columns as the table has. A sentence with commas is left alone."""
@@ -264,31 +305,40 @@ def _unwrapped(rows: Iterator[list[str]], delimiter: str) -> Iterator[list[str]]
 
 
 @contextmanager
-def _csv_rows(file: BinaryIO) -> Iterator[tuple[str, str, Iterator[tuple[int, dict[int, str]]]]]:
+def _csv_rows(file: BinaryIO, notes: set[str]) -> Iterator[tuple[str, str, Iterator[tuple[int, dict[int, str]]]]]:
     """The encoding, the delimiter, and the number and filled cells of each row."""
     csv.field_size_limit(MAX_CELL)
-    encoding = _encoding(file.read(4))
+    encoding = encoding_of(file.read(1024))
     file.seek(0)
-    text = io.TextIOWrapper(file, encoding=encoding, errors="strict", newline="")
+    text = io.TextIOWrapper(file, encoding=encoding, errors="replace", newline="")
     try:
         delimiter = _delimiter(text.read(_CHUNK))
-        text.seek(0)
-        rows = enumerate(_unwrapped(csv.reader(_lines(text), delimiter=delimiter, strict=True), delimiter), start=1)
-        yield encoding, delimiter, ((number, _filled(row)) for number, row in rows)
-    except UnicodeError:  # guessing another encoding could turn names and signs into different ones
-        raise Refused("unknown_encoding") from None
-    except csv.Error as error:
-        raise Refused("cell_too_long" if "field larger" in str(error) else "broken_file") from None
+        lines = _Lines(text, notes)
+        if _is_sound(lines, delimiter):
+            rows: Iterator[list[str]] = csv.reader(lines, delimiter=delimiter, strict=True)
+        else:
+            notes.add("broken_rows")
+            rows = _line_by_line(lines, delimiter)
+        numbered = enumerate(_unwrapped(rows, delimiter), start=1)
+        yield encoding, delimiter, ((number, _filled(row)) for number, row in numbered)
+    except UnicodeError:  # a UTF-16 file that ends in the middle of a letter
+        raise Refused("broken_file") from None
 
 
 def inspect_csv(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[str, Any]:
     table = Table()
-    with _csv_rows(file) as (encoding, delimiter, rows):
+    notes: set[str] = set()
+    with _csv_rows(file, notes) as (encoding, delimiter, rows):
         for number, cells in rows:
             table.add(number, cells)
     sheets = [_describe(None, table, table.header(known))]
     _require_a_table(sheets)
-    return {"encoding": "utf-16" if encoding == "utf-16" else "utf-8", "delimiter": delimiter, "sheets": sheets}
+    return {
+        "encoding": encoding[:6] if encoding.startswith("utf-16") else "utf-8",
+        "delimiter": delimiter,
+        "sheets": sheets,
+        "notes": sorted(notes),
+    }
 
 
 # Excel
@@ -308,6 +358,7 @@ class Workbook:
             raise Refused("broken_file") from None
         self._read = 0
         self.dates_from_1904 = False
+        self.notes: set[str] = set()
         self._check_entries(self._zip.infolist())
 
     def _check_entries(self, entries: list[zipfile.ZipInfo]) -> None:
@@ -326,10 +377,11 @@ class Workbook:
                 raise Refused("broken_file")
             if "vbaproject" in name or "/macrosheets/" in name or "/activex/" in name:
                 raise Refused("has_macros")
+            # Neither is ever opened. The cells hold the values that were saved with the file.
             if "/embeddings/" in name or name.endswith((".zip", ".xlsx", ".xlsm", ".xls", ".gz", ".7z", ".rar")):
-                raise Refused("has_embedded_files")
+                self.notes.add("files_inside")
             if "/externallinks/" in name or name.endswith("/connections.xml"):
-                raise Refused("has_external_links")
+                self.notes.add("outside_links")
 
     def _chunks(self, name: str) -> Iterator[bytes]:
         try:
@@ -411,7 +463,9 @@ class Workbook:
             kind, target = parts.get(attributes.get("id", ""), ("", ""))
             if kind == "worksheet":  # a chart sheet has no cells
                 found.append((attributes.get("name", ""), target, attributes.get("state", "visible") != "visible"))
-            elif kind != "chartsheet":
+            elif "macro" in kind.lower():
+                raise Refused("has_macros")
+            elif not kind:
                 raise Refused("broken_file")
             if len(found) > MAX_SHEETS:
                 raise Refused("too_many_sheets")
@@ -734,7 +788,7 @@ def inspect_xlsx(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[st
         for name, hidden, sheet in read
     ]
     _require_a_table(sheets)
-    return {"encoding": None, "delimiter": None, "sheets": sheets}
+    return {"encoding": None, "delimiter": None, "sheets": sheets, "notes": sorted(workbook.notes)}
 
 
 # Rows
@@ -790,9 +844,10 @@ def print_rows(file_type: str, file: BinaryIO, picks: list[dict[str, Any]], outp
     try:
         if file_type == "csv":
             (pick,) = picks
-            with _csv_rows(file) as (_, _, rows):
+            with _csv_rows(file, set()) as (_, _, rows):
                 for number, cells in rows:
-                    picked.row(pick, number, cells)
+                    is_broken = cells == {1: NO_LETTER}
+                    picked.row(pick, number, dict.fromkeys(pick["columns"], NO_LETTER) if is_broken else cells)
         else:
             workbook = Workbook(file)
             parts, shared = workbook.sheets()

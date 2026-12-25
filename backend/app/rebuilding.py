@@ -49,7 +49,9 @@ class Content:
     payouts: tuple[tuple[str, Decimal], ...]
     lines: dict[tuple[str, str | None], tuple[int, Decimal]]  # by type and name: how many, and their sum
     held: dict[tuple[str, str | None], tuple[int, Decimal]]  # by reason and label
-    orders: tuple[int, int, Decimal]
+    orders: tuple[Any, ...]
+    sides: tuple[Any, ...]
+    lines_with_sku: int
 
 
 def prior_reading(connection: Connection, organization_id: UUID, uploads: list[UUID]) -> ReadingBefore:
@@ -68,10 +70,18 @@ def prior_reading(connection: Connection, organization_id: UUID, uploads: list[U
         f"""select reason, fee_name, count(*), coalesce(sum(amount), 0)
             from app.quarantined_lines t {source} group by 1, 2"""
     )
-    ((orders, quantity, price),) = rows(
-        f"""select count(*), coalesce(sum(quantity), 0), coalesce(sum(amount_inc_vat), 0)
+    (found_orders,) = rows(
+        f"""select count(*), coalesce(sum(quantity), 0), coalesce(sum(amount_inc_vat), 0),
+              count(*) filter (where order_status <> 'shipped'), count(other_sku), coalesce(sum(shipping_amount), 0),
+              coalesce(sum(discount_amount), 0)
             from app.order_lines t {source}"""
     )
+    (sides,) = rows(
+        f"""select count(*), coalesce(sum(amount), 0), coalesce(sum(vat_amount), 0),
+              count(*) filter (where state = 'pending'), count(*) filter (where state = 'done')
+            from app.side_records t {source}"""
+    )
+    ((with_sku,),) = rows(f"select count(marketplace_sku) from app.statement_lines t {source}")
     ((waiting, waiting_amount),) = rows(
         f"select count(*), coalesce(sum(amount), 0) from app.quarantined_lines t {source} and t.resolution is null"
     )
@@ -101,7 +111,7 @@ def prior_reading(connection: Connection, organization_id: UUID, uploads: list[U
     )
     return ReadingBefore(
         side=Side(
-            converted_rows=converted + orders + paid_rows[0][0],
+            converted_rows=converted + found_orders[0] + sides[0] + paid_rows[0][0],
             converted_amount=amount,
             waiting_rows=waiting,
             waiting_amount=waiting_amount,
@@ -113,7 +123,9 @@ def prior_reading(connection: Connection, organization_id: UUID, uploads: list[U
             payouts=tuple(sorted((ref, total) for ref, total in payouts)),
             lines={(kind, name): (count, total) for kind, name, count, total in lines},
             held={(reason, name): (count, total) for reason, name, count, total in held},
-            orders=(orders, quantity, price),
+            orders=tuple(found_orders),
+            sides=tuple(sides),
+            lines_with_sku=with_sku,
         ),
     )
 
@@ -123,7 +135,7 @@ def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | N
     lines: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     held: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     payouts = [(found.statement_ref or "", stated) for _, found, stated in statements if stated is not None]
-    orders, quantity, price = 0, 0, ZERO
+    orders, sides, with_sku = [ZERO] * 7, [ZERO] * 5, 0
     with money_context():
         for row in book.kept_rows():
             for kind, text, name, _ in row["lines"]:
@@ -134,14 +146,23 @@ def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | N
                 held[row["reason"], row["name"]][1] += Decimal(row["amount"] or 0)
             if row["payout"]:
                 payouts.append((row["payout"][0], Decimal(row["payout"][2])))
-            if row["order"]:
-                orders += 1
-                quantity += row["order"][0]
-                price += Decimal(row["order"][1])
+            with_sku += len(row["lines"]) if row["sku"] else 0
+            if order := row["order"]:
+                found = (
+                    *(1, order["quantity"], order["item_price"], order["status"] != "shipped"),
+                    *(order["other_sku"] is not None, order["shipping"] or 0, order["discount"] or 0),
+                )
+                orders = [total + Decimal(value) for total, value in zip(orders, found, strict=True)]
+            if side := row["side"]:
+                is_state = side["state"] == "pending", side["state"] == "done"
+                numbers = 1, side["amount"] or 0, side["vat"] or 0, *is_state
+                sides = [total + Decimal(value) for total, value in zip(sides, numbers, strict=True)]
     return Content(
         statements=frozenset((ref, found.period_start, found.period_end, stated) for ref, found, stated in statements),
         payouts=tuple(sorted(payouts)),
         lines={what: (int(count), total) for what, (count, total) in lines.items()},
         held={what: (int(count), total) for what, (count, total) in held.items()},
-        orders=(orders, quantity, price),
+        orders=tuple(orders),
+        sides=tuple(sides),
+        lines_with_sku=with_sku,
     )

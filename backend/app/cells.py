@@ -1,11 +1,12 @@
 """Turns a cell into an amount, a date or a reference. What is unclear raises Unreadable and is never guessed."""
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal
 from zoneinfo import ZoneInfo
 
-from app.inspect_worker import UNSOLVED, words
+from app.inspect_worker import NO_LETTER, UNSOLVED, words
 from app.inspection import Cell, Number
 
 UAE = ZoneInfo("Asia/Dubai")
@@ -16,7 +17,10 @@ class Unreadable(Exception):
 
 
 # Thousands commas are fine if they are in the right places. A decimal comma is not, because 1,250 would be unclear.
-_AMOUNT = re.compile(r"-?([0-9]{1,3}(,[0-9]{3})+|[0-9]+)(\.[0-9]+)?", re.ASCII)
+_AMOUNT = re.compile(r"([0-9]{1,3}(,[0-9]{3})+|[0-9]+)(\.[0-9]+)?", re.ASCII)
+# Other ways to write the same amount: Arabic digits and points, and the longer minus signs
+_SAME_SIGNS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬\u2212\u2013", "0123456789.,--")
+_CURRENCY = re.compile(r"\b(?:AED|DHS?)\b\.?|د\.إ\.?", re.IGNORECASE)
 _EXCEL_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?", re.ASCII)
 _EXCEL_PRECISION = Context(prec=15, rounding=ROUND_HALF_UP)
 _LARGEST = Decimal(10) ** 14  # what numeric(18,4) holds
@@ -41,16 +45,33 @@ def amount(cell: Cell) -> Decimal | None:
         return None
     if isinstance(cell, Number):
         value = _excel_number(cell)
-    elif len(text) <= 40 and _AMOUNT.fullmatch(text):
-        value = Decimal(text.replace(",", ""))
     else:
-        raise Unreadable
+        value = _printed_amount(text)
     if abs(value) >= _LARGEST:
         raise Unreadable
     exact = value.quantize(Decimal("0.0001"))
     if exact != value:
         raise Unreadable
     return exact
+
+
+def _printed_amount(text: str) -> Decimal:
+    """1,200.00 also as AED 1,200.00, and minus 12.50 as -12.50, 12.50- or (12.50). One sign only."""
+    if len(text) > 40:
+        raise Unreadable
+    text, currencies = _CURRENCY.subn("", text.translate(_SAME_SIGNS))
+    text = text.strip()
+    is_negative = False
+    if text.startswith("(") and text.endswith(")"):
+        text, is_negative = text[1:-1].strip(), True
+    elif text.startswith("-") or text.endswith("-"):
+        text, is_negative = (text[1:] if text.startswith("-") else text[:-1]).strip(), True
+    elif text.startswith("+"):
+        text = text[1:]
+    if currencies > 1 or not _AMOUNT.fullmatch(text):
+        raise Unreadable
+    value = Decimal(text.replace(",", ""))
+    return -value if is_negative and value else value
 
 
 def quantity(cell: Cell) -> int | None:
@@ -62,18 +83,26 @@ def quantity(cell: Cell) -> int | None:
     return int(value)
 
 
-_TIME = r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?\s?(Z|UTC|GMT|[+-][0-9]{2}:?[0-9]{2})?)?"
-_YEAR_FIRST = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})" + _TIME, re.ASCII)
-_SLASHES = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})" + _TIME, re.ASCII)
-_DAY_FIRST = re.compile(r"([0-9]{2})\.([0-9]{2})\.([0-9]{4})" + _TIME, re.ASCII)
+_TIME = (
+    r"(?:(?:T|,? )(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?::(?P<second>[0-9]{2})(?:\.[0-9]+)?)?"
+    r"\s?(?P<half>[AP]M)?\s?(?P<zone>Z|UTC|GMT|GST|(?:UTC|GMT)?[+-][0-9]{2}:?[0-9]{2})?)?"
+)
+_YEAR_FIRST = re.compile(r"([0-9]{4})([-/])([0-9]{1,2})\2([0-9]{1,2})" + _TIME, re.ASCII | re.IGNORECASE)
+_SLASHES = re.compile(r"([0-9]{1,2})([-/])([0-9]{1,2})\2([0-9]{4})" + _TIME, re.ASCII | re.IGNORECASE)
+_DAY_FIRST = re.compile(r"([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})" + _TIME, re.ASCII | re.IGNORECASE)
+_MONTHS = {name: number for number, name in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_MONTH = "(january|february|march|april|may|june|july|august|september|october|november|december|sept|[a-z]{3})"
+_NAMED = re.compile(r"([0-9]{1,2})[ -]" + _MONTH + r"\.?,?[ -]([0-9]{4})" + _TIME, re.ASCII | re.IGNORECASE)
+_NAMED_FIRST = re.compile(_MONTH + r"\.? ([0-9]{1,2}),? ([0-9]{4})" + _TIME, re.ASCII | re.IGNORECASE)
 
 
 def day_comes_first(cell: Cell) -> bool | None:
-    """What a date with slashes proves. 31/01/2026 has the day first, 01/31/2026 has not, 01/02/2026 is unclear."""
+    """What a date such as 31/01/2026 or 31-01-2026 proves: the day is first. In 01/31/2026 it is not, and 01/02/2026
+    is unclear."""
     match = None if isinstance(cell, Number) else _SLASHES.fullmatch(text_of(cell))
     if match is None:
         return None
-    first, second = int(match.group(1)), int(match.group(2))
+    first, second = int(match.group(1)), int(match.group(3))
     return True if first > 12 >= second else False if second > 12 >= first else None
 
 
@@ -95,30 +124,44 @@ def moment(
                 raise Unreadable
             return _sensible((date(1904, 1, 1) if dates_from_1904 else date(1899, 12, 30)) + timedelta(days=days)), None
         if match := _YEAR_FIRST.fullmatch(text):
-            year, month, day = match.group(1, 2, 3)
+            year, month, day = match.group(1, 3, 4)
         elif match := _DAY_FIRST.fullmatch(text):
             day, month, year = match.group(1, 2, 3)
         elif match := _SLASHES.fullmatch(text):
-            first, second, year = match.group(1, 2, 3)
+            first, second, year = match.group(1, 3, 4)
             order = day_comes_first(cell)
             if order is None:
                 order = True if first == second else day_first  # 05/05/2026 is the same either way
             if order is None:
                 raise Unreadable
             day, month = (first, second) if order else (second, first)
+        elif match := _NAMED.fullmatch(text):
+            day, month, year = match.group(1), _month(match.group(2)), match.group(3)
+        elif match := _NAMED_FIRST.fullmatch(text):
+            month, day, year = _month(match.group(1)), match.group(2), match.group(3)
         else:
             raise Unreadable
-        hour, minute, second, zone = match.group(4, 5, 6, 7)
+        hour, minute, second, half, zone = match.group("hour", "minute", "second", "half", "zone")
+        if half:
+            if not 1 <= int(hour) <= 12:
+                raise Unreadable
+            hour = str(int(hour) % 12 + (12 if half.upper() == "PM" else 0))
         if zone is None:
             datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
             return _sensible(date(int(year), int(month), int(day))), None
-        offset = "+0000" if zone in ("Z", "UTC", "GMT") else zone.replace(":", "")
+        zone = zone.upper()
+        offset = {"Z": "+0000", "UTC": "+0000", "GMT": "+0000", "GST": "+0400"}.get(zone) or zone[-6:].lstrip("UTCGM")
+        offset = offset.replace(":", "")
         exact = datetime.strptime(
             f"{year}-{month}-{day} {hour}:{minute}:{second or '00'} {offset}", "%Y-%m-%d %H:%M:%S %z"
         ).astimezone(UTC)
         return _sensible(exact.astimezone(UAE).date()), exact
     except (ValueError, OverflowError):
         raise Unreadable from None
+
+
+def _month(name: str) -> str:
+    return str(_MONTHS.get(name[:3].lower(), 0))  # 0 is no month, so the date is unreadable
 
 
 def _sensible(day: date) -> date:
@@ -194,6 +237,12 @@ def why_no_amount(cell: Cell) -> str:
     return "not clear"
 
 
+def is_broken(cells: Iterable[Cell]) -> bool:
+    """What the worker prints for a row that it could not take apart."""
+    found = list(cells)
+    return bool(found) and all(cell == NO_LETTER for cell in found)
+
+
 def label(cell: Cell) -> str | None:
     """The name of a fee or a kind of row, as printed. None if it could be an email address."""
     text = text_of(cell)[:120].strip()
@@ -201,11 +250,14 @@ def label(cell: Cell) -> str | None:
 
 
 def sku(cell: Cell) -> str | None:
-    """Any product code or name that fits the database. None for one that looks like an email address."""
+    """Any product code or name that fits the database. None if it looks like an email address or has lost letters."""
     text = text_of(cell)
-    return text if text and len(text) <= 100 and not re.search(r"@\S+\.\S", text) else None
+    if not text or len(text) > 100 or NO_LETTER in text:
+        return None
+    return None if re.search(r"@\S+\.\S", text) else text
 
 
 def key(cell: Cell) -> str:
     """For comparing labels: without capitals, signs, plurals and known typos, and with the words joined."""
-    return "".join(words(text_of(cell)))
+    text = text_of(cell)
+    return text if NO_LETTER in text else "".join(words(text))

@@ -1,12 +1,14 @@
 import { sumAmounts, toFils } from "./money.ts";
 import {
-  BALANCES, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES,
-  HELD_REASONS, HELD_ROW_ACTIONS, LINE_TYPES, LIVE_CHECKS,
-  NOT_COUNTED, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+  BALANCES, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FILE_NOTES, FILE_PROBLEMS,
+  HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
+  NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
+  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes.ts";
 import {
   EXPENSE_CATEGORIES, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
-  type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Preview, type Upload,
+  type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OrderDetail, type OrderPage,
+  type OverviewResponse, type Preview, type Upload,
   type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
 
@@ -166,6 +168,9 @@ export function checkUploadFile(value: unknown): UploadFile {
   if (typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.sha256)) fail("file.sha256");
   // A missing value must not read as "not deleted yet" or as "deleted".
   if (file.raw_deleted_at !== null) text(file.raw_deleted_at, "file.raw_deleted_at");
+  file.refused_code ??= null;
+  if (file.refused_code !== null)
+    known(file, "refused_code", [...FILE_PROBLEMS, ...REPORT_PROBLEMS], "unknown", "file.refused_code");
   return value as UploadFile;
 }
 
@@ -277,6 +282,17 @@ function checkTotals(value: unknown) {
   }
 }
 
+function checkSides(value: unknown, field: string) {
+  for (const part of list(value, field)) {
+    const side = object(part, field);
+    known(side, "kind", SIDE_KINDS, "unknown", `${field}.kind`);
+    known(side, "state", SIDE_STATES, "unknown", `${field}.state`);
+    count(side.rows, `${field}.rows`);
+    count(side.rows_without_amount, `${field}.rows_without_amount`, 0);
+    amount(side.amount, `${field}.amount`);
+  }
+}
+
 function checkReading(body: Json) {
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
@@ -312,6 +328,15 @@ function checkReading(body: Json) {
     if (orders.item_price_includes_vat !== null) fail("orders.item_price_includes_vat");
   }
 
+  converted.side_records ??= [];
+  checkSides(converted.side_records, "side_records");
+  body.file_notes ??= [];
+  for (const item of list(body.file_notes, "file_notes")) {
+    const note = object(item, "file_notes");
+    for (const key of ["file_id", "detail"]) text(note[key], `file_notes.${key}`);
+    known(note, "code", FILE_NOTES, "unknown", "file_notes.code");
+  }
+
   const held = object(body.held_for_review, "held_for_review");
   count(held.rows, "held_for_review.rows", 0);
   amount(held.amount, "held_for_review.amount");
@@ -345,7 +370,8 @@ function checkReading(body: Json) {
 
 function checkReplaces(value: unknown) {
   const replaces = object(value, "replaces");
-  count(replaces.order_lines, "replaces.order_lines", 0);
+  replaces.side_records ??= 0;
+  for (const key of ["order_lines", "side_records"]) count(replaces[key], `replaces.${key}`, 0);
   for (const item of list(replaces.statements, "replaces.statements")) {
     const statement = object(item, "replaces.statements");
     text(statement.statement_ref, "replaces.statement_ref");
@@ -527,6 +553,11 @@ export function checkAnalytics(value: unknown): Analytics {
   for (const name of ["amount", "difference"]) orNull(bank[name], amount, `bank.${name}`);
   counts(vat, ["lines_without_vat_facts"], "vat");
   known(vat, "status", STATUSES, "incomplete", "vat.status");
+  vat.invoiced ??= { state: "no_invoice", invoices: 0, vat: null, difference: null };
+  const invoiced = object(vat.invoiced, "vat.invoiced");
+  known(invoiced, "state", INVOICE_STATES, "unknown", "vat.invoiced.state");
+  count(invoiced.invoices, "vat.invoiced.invoices", 0);
+  for (const key of ["vat", "difference"]) orNull(invoiced[key], amount, `vat.invoiced.${key}`);
 
   for (const item of list(body.points, "points")) {
     const point = object(item, "points");
@@ -581,4 +612,103 @@ export function checkAnalytics(value: unknown): Analytics {
   count(body.statements_total, "statements_total", 0);
   orNull(body.latest_statement_on, day, "latest_statement_on");
   return value as Analytics;
+}
+
+function checkOrderItem(value: unknown) {
+  const item = object(value, "items");
+  oneOf(item.marketplace, SELLER_MARKETPLACES, "items.marketplace");
+  for (const key of ["account_id", "account", "order_ref"]) text(item[key], `items.${key}`);
+  for (const key of ["sku", "other_sku"]) orNull(item[key], text, `items.${key}`);
+  if (item.quantity !== null) count(item.quantity, "items.quantity", 0);
+  for (const key of ["sold_on", "last_posted_on"]) orNull(item[key], day, `items.${key}`);
+  known(item, "stage", ORDER_STAGES, "unknown", "items.stage");
+  if (item.stage_reason !== null) known(item, "stage_reason", STAGE_REASONS, null, "items.stage_reason");
+  known(item, "match", ORDER_MATCHES, "unknown", "items.match");
+  item.match_reasons = list(item.match_reasons, "items.match_reasons")
+    .filter((reason) => (MATCH_REASONS as readonly unknown[]).includes(reason));
+  for (const key of ["is_partly_refunded", "is_rebuilt", "has_conflict"]) flag(item[key], `items.${key}`);
+  for (const key of ["held_rows", "manual_rows"]) count(item[key], `items.${key}`, 0);
+  orNull(item.order_price, amount, "items.order_price");
+  for (const key of ["net_in_range", "net_total", "refund_total", "refund_requested", "held_amount"])
+    amount(item[key], `items.${key}`);
+  for (const part of list(item.statements, "items.statements")) {
+    const statement = object(part, "items.statements");
+    for (const key of ["id", "statement_ref"]) text(statement[key], `items.statements.${key}`);
+    flag(statement.is_in_range, "items.statements.is_in_range");
+  }
+}
+
+export function checkOrders(value: unknown): OrderPage {
+  const body = object(value, "orders");
+  const period = object(body.period, "period");
+  for (const key of ["from", "to"]) day(period[key], `period.${key}`);
+  oneOf(body.marketplace, MARKETPLACES, "marketplace");
+  const strip = object(body.strip, "strip");
+  for (const key of ["net_payout", "without_order", "reserve_held"]) amount(strip[key], `strip.${key}`);
+  for (const part of list(strip.stages, "strip.stages")) {
+    const stage = object(part, "strip.stages");
+    known(stage, "stage", ORDER_STAGES, "unknown", "strip.stage");
+    count(stage.items, "strip.stages.items", 0);
+    for (const key of ["net_in_range", "order_price", "refund_total", "refund_requested"])
+      amount(stage[key], `strip.stages.${key}`);
+  }
+  for (const part of list(strip.matches, "strip.matches")) {
+    const match = object(part, "strip.matches");
+    known(match, "match", ORDER_MATCHES, "unknown", "strip.match");
+    for (const key of ["items", "needs_orders_export"]) count(match[key], `strip.matches.${key}`, 0);
+    amount(match.net_in_range, "strip.matches.net_in_range");
+  }
+  checkSides(strip.lists, "strip.lists");
+  list(body.items, "items").forEach(checkOrderItem);
+  for (const key of ["total", "offset"]) count(body[key], key, 0);
+  return value as OrderPage;
+}
+
+export function checkOrder(value: unknown): OrderDetail {
+  const body = object(value, "order");
+  oneOf(body.marketplace, SELLER_MARKETPLACES, "order.marketplace");
+  for (const key of ["account", "order_ref"]) text(body[key], `order.${key}`);
+  for (const part of list(body.items, "items")) {
+    checkOrderItem(part);
+    const item = part as Json;
+    for (const line of list(item.steps, "steps")) {
+      const step = object(line, "steps");
+      known(step, "step", ORDER_STEPS, "unknown", "steps.step");
+      for (const key of ["amount", "manual_amount"]) amount(step[key], `steps.${key}`);
+    }
+    if (item.charged !== null) {
+      const charged = object(item.charged, "charged");
+      oneOf(charged.source, ["statement", "orders_export"], "charged.source");
+      for (const key of ["products", "marketplace_paid"]) amount(charged[key], `charged.${key}`);
+      for (const key of ["shipping", "vat", "seller_discounts", "buyer_paid"])
+        orNull(charged[key], amount, `charged.${key}`);
+    }
+  }
+  for (const part of list(body.statements, "statements")) {
+    const statement = object(part, "statements");
+    for (const key of ["id", "statement_ref"]) text(statement[key], `statements.${key}`);
+    orNull(statement.period_start, day, "statements.period_start");
+    day(statement.ended_on, "statements.ended_on");
+    amount(statement.amount, "statements.amount");
+    for (const key of ["balance", "bank"]) known(statement, key, BALANCES, "not_possible", `statements.${key}`);
+    for (const key of ["is_bank_confirmed", "is_rebuilt"]) flag(statement[key], `statements.${key}`);
+  }
+  for (const part of list(body.records, "records")) {
+    const record = object(part, "records");
+    known(record, "kind", SIDE_KINDS, "unknown", "records.kind");
+    known(record, "state", SIDE_STATES, "unknown", "records.state");
+    for (const key of ["status_text", "record_ref", "sku", "label"]) orNull(record[key], text, `records.${key}`);
+    day(record.happened_on, "records.happened_on");
+    orNull(record.amount, amount, "records.amount");
+  }
+  for (const part of list(body.held_rows, "held_rows")) {
+    const row = object(part, "held_rows");
+    for (const key of ["upload_id", "detail"]) text(row[key], `held_rows.${key}`);
+    known(row, "reason", HELD_REASONS, "unknown", "held_rows.reason");
+    for (const key of ["label", "sku"]) orNull(row[key], text, `held_rows.${key}`);
+    for (const key of ["amount", "decided_amount"]) orNull(row[key], amount, `held_rows.${key}`);
+    if (row.decision !== null) known(row, "decision", CLASSIFICATIONS, "unknown", "held_rows.decision");
+    flag(row.is_adjustment, "held_rows.is_adjustment");
+  }
+  return value as OrderDetail;
 }

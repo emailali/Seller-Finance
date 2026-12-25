@@ -25,8 +25,8 @@ from app.engine import Evidence, Figure, Status, status_of
 from app.errors import AppError
 from app.expenses import BusinessDate
 from app.marketplace_accounts import Marketplace
-from app.money import Money, money_context
-from app.reports import ReportType
+from app.money import Money, money_context, to_money
+from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
 from app.sessions import CurrentMember
 from app.vat import STANDARD_RATE
 
@@ -71,7 +71,7 @@ _SAME_MONEY: tuple[ReportType, ...] = (
 )
 
 Percent = Annotated[str, Field(pattern=r"^-?\d+\.\d$", examples=["12.5"])]
-NotCounted = Literal["same_money", "payout_list", "orders", "no_statement"]
+NotCounted = Literal["same_money", "payout_list", "orders", "side_list", "no_statement"]
 
 
 class Range(BaseModel):
@@ -94,6 +94,15 @@ class Rate(BaseModel):
     status: Status
 
 
+class InvoicedVat(BaseModel):
+    """VAT on fees as the tax invoices state it. Only what was uploaded, and no proof of what was paid to anyone."""
+
+    state: Literal["no_invoice", "matches", "within_range", "differs"]
+    invoices: int
+    vat: Money | None  # null without an invoice
+    difference: Money | None  # to the VAT on fees that the statements show. Null if that is not known in full
+
+
 class Vat(BaseModel):
     """Only what the reports show. They do not tell what was paid to the tax authority."""
 
@@ -107,6 +116,7 @@ class Vat(BaseModel):
     on_sales_highest: Money
     on_fees_lowest: Money
     on_fees_highest: Money
+    invoiced: InvoicedVat
     withheld: Money  # VAT on sales that the marketplace kept. It says nothing about what it paid on
     status: Status
 
@@ -393,7 +403,10 @@ def choose(sources: Iterable[Source]) -> None:
         if source.kind == "noon_payout_summary":
             source.not_counted = "payout_list"
         elif source.id is None:
-            source.not_counted = "orders" if source.kind == "amazon_ae_all_orders" else "no_statement"
+            if source.kind in ORDER_REPORTS:
+                source.not_counted = "orders"
+            else:
+                source.not_counted = "side_list" if source.kind in SIDE_REPORTS else "no_statement"
     for source in sorted((s for s in sources if s.counts and s.kind in order), key=lambda s: order[s.kind]):
         same_days = (
             other
@@ -560,7 +573,7 @@ def _row(source: Source) -> StatementRow:
 # From the database
 
 
-def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: str) -> list[Source]:
+def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: str) -> list[Source]:
     """Every live statement, because one outside the range can still have the same money as one inside it."""
     rows = cursor.execute(
         """select s.id, s.upload_batch_id, s.statement_ref, s.period_start, s.period_end, s.stated_total,
@@ -602,6 +615,17 @@ def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketp
              from app.order_lines t join app.upload_files f on f.organization_id = t.organization_id
                and f.id = t.upload_file_id
              where t.organization_id = b.organization_id and f.upload_batch_id = b.id
+           ) orders
+           cross join lateral (
+             select count(*) filter (where superseded_at is null) as rows, count(*) as all_rows,
+                    max(happened_on) filter (where superseded_at is null) as last_day
+             from app.side_records t join app.upload_files f on f.organization_id = t.organization_id
+               and f.id = t.upload_file_id
+             where t.organization_id = b.organization_id and f.upload_batch_id = b.id
+           ) sides
+           cross join lateral (
+             select orders.rows + sides.rows as rows, orders.all_rows + sides.all_rows as all_rows,
+                    greatest(orders.last_day, sides.last_day) as last_day
            ) o
            cross join lateral (
              select count(*) as rows, coalesce(sum(t.amount), 0) as amount,
@@ -649,7 +673,7 @@ def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketp
     return sources
 
 
-def _fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequence[Source]) -> None:
+def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequence[Source]) -> None:
     """The figures and checks of these statements. Lines never change once saved, so several queries see the same."""
     by_id = {source.id: source for source in sources if source.id}
     asked = [organization_id, list(by_id)]
@@ -733,6 +757,30 @@ def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: 
             source.bank = bank if source.bank is None else source.bank
 
 
+def check_range(start: date, end: date) -> None:
+    if start > end:
+        raise AppError("The first date must not be after the last date.", 422)
+    if start.year < 2000 or end.year > 2100:
+        raise AppError("Choose dates between the years 2000 and 2100.", 422)
+
+
+def invoiced_vat(invoices: int, vat: Decimal, sums: Sums) -> InvoicedVat:
+    """Compares the tax invoices with the VAT on fees of the statements, or with its bounds where lines are unknown."""
+    if not invoices:
+        return InvoicedVat(state="no_invoice", invoices=0, vat=None, difference=None)
+    with money_context():
+        known = sums.total(lambda s: s.vat_on_fees)
+        lowest = known + sums.total(lambda s: s.unknown_fees_vat[0])
+        highest = known + sums.total(lambda s: s.unknown_fees_vat[1])
+        if lowest != highest or not sums.counted:
+            state: Literal["within_range", "differs"] = "within_range" if lowest <= vat <= highest else "differs"
+            return InvoicedVat(state=state, invoices=invoices, vat=vat, difference=None)
+        difference = to_money(vat - known)
+        return InvoicedVat(
+            state="differs" if difference else "matches", invoices=invoices, vat=vat, difference=difference
+        )
+
+
 router = APIRouter(prefix="/v1/analytics", tags=["analytics"])
 
 
@@ -743,17 +791,14 @@ def get_analytics(
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: Literal["all", "amazon_ae", "noon"] = "all",
 ) -> Analytics:
-    if from_date > to_date:
-        raise AppError("The first date must not be after the last date.", 422)
-    if from_date.year < 2000 or to_date.year > 2100:
-        raise AppError("Choose dates between the years 2000 and 2100.", 422)
+    check_range(from_date, to_date)
     before_from, before_to = previous_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        everything = _load_sources(cursor, member.organization_id, marketplace)
+        everything = load_sources(cursor, member.organization_id, marketplace)
         choose(everything)
         now = [source for source in everything if from_date <= source.end <= to_date]
         before = [source for source in everything if before_from <= source.end <= before_to]
-        _fill(cursor, member.organization_id, [*now, *before])
+        fill(cursor, member.organization_id, [*now, *before])
         saved = cursor.execute(
             """select max(b.confirmed_at) filter (where b.state = 'processed') as last_saved,
                       count(*) filter (where b.state in
@@ -764,11 +809,21 @@ def get_analytics(
                where b.organization_id = %s and (%s = 'all' or a.marketplace is null or a.marketplace = %s)""",
             [member.organization_id, marketplace, marketplace],
         ).fetchone()
-    assert saved
+        invoices = cursor.execute(
+            """select count(distinct (r.marketplace_account_id, r.record_ref)) as invoices,
+                      coalesce(sum(r.vat_amount), 0) as vat
+               from app.side_records r join app.marketplace_accounts a
+                 on a.organization_id = r.organization_id and a.id = r.marketplace_account_id
+               where r.organization_id = %s and r.kind = 'fee_invoice' and r.superseded_at is null
+                 and (%s = 'all' or a.marketplace = %s) and coalesce(r.period_end, r.happened_on) between %s and %s""",
+            [member.organization_id, marketplace, marketplace, from_date, to_date],
+        ).fetchone()
+    assert saved and invoices
     return build(
         (from_date, to_date), marketplace, now, before,
         latest=max((source.end for source in everything if source.counts), default=None),
         waiting=saved["waiting"], last_saved=saved["last_saved"],
+        invoiced=(invoices["invoices"], invoices["vat"]),
     )  # fmt: skip
 
 
@@ -781,6 +836,7 @@ def build(
     latest: date | None = None,
     waiting: int = 0,
     last_saved: datetime | None = None,
+    invoiced: tuple[int, Decimal] = (0, ZERO),
 ) -> Analytics:
     sums, earlier = Sums(now), Sums(before)
     there_was_one = bool(earlier.counted)
@@ -808,6 +864,7 @@ def build(
                 on_sales_highest=on_sales + sums.total(lambda s: s.unknown_sales_vat[1]),
                 on_fees_lowest=on_fees + sums.total(lambda s: s.unknown_fees_vat[0]),
                 on_fees_highest=on_fees + sums.total(lambda s: s.unknown_fees_vat[1]),
+                invoiced=invoiced_vat(*invoiced, sums),
                 withheld=sums.deductions["vat_withheld"],
                 sales_without_vat_facts=sums.total(lambda s: s.unknown_sales),
                 fees_without_vat_facts=sums.total(lambda s: s.unknown_fees),

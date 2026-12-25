@@ -69,21 +69,23 @@ Rules:
 
 ```
 Upload      id, state, failure_code | null, report_type | null, created_at, files[]
-UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null
+UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null, refused_code | null
 Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
 Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[] }
             its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null },
             missing_columns[], double_columns[]
 Reading     marketplace_account_id, report_type, rows { read, converted, ignored { reason: count }, held_for_review },
-            converted { totals[], statements[], payouts[], orders | null },
+            converted { totals[], statements[], payouts[], orders | null,
+                        side_records[] { kind, state, rows, amount, rows_without_amount } },
+            file_notes[] { file_id, code, detail },
             held_for_review { rows, amount, reasons[] { reason, detail, rows, amount },
                               unknown_labels[] { label, rows, amount }, items[] (the first 100) },
             to_check_on_a_live_export[] { code, detail }
             its statements: statement_ref | null, period_start | null, period_end | null, period_is_from_rows, unclear[],
             totals[] { line_type, lines, amount }, held_amount, read_total, stated_total | null, difference | null, balance
 Validation  upload, problems { file_id: { code, detail } }, and a Reading
-Preview     a Validation, preview_fingerprint | null, replaces { statements[] { statement_ref, lines, total }, order_lines },
+Preview     a Validation, preview_fingerprint | null, replaces { statements[] { statement_ref, lines, total }, order_lines, side_records },
             dropped_columns[] and missing_columns[] { file_id, sheet | null, headers[] },
             unused_sheets[] { file_id, sheet | null, report_type | null }
 Result      upload, confirmed_at, replaced (as `replaces`), and a Reading
@@ -98,7 +100,10 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **Limits:** 20 MB a file, 10 files an upload, 10 open uploads and 200 MB of waiting files an organization, 2 files at the same time
   an organization and 4 in total. A file is cut off after 20 seconds of silence or 5 minutes. After a refusal the API reads up to 30 MB more, so that
   the browser gets the reason and not a broken connection.
-- **One bad file ends the upload** and deletes all its raw files. The answer says which file it was and why.
+- **A bad file is set aside** and the others go on (D22). Its raw file is deleted at once, `refused_code` says why, and `audit_events` has the
+  code. The upload ends only if no file with the report is left. The first look goes by content, so a wrong ending such as `.dat` does not matter.
+- **`file_notes`** say what was odd about a file without stopping it: letters that could not be read, rows with broken quotes, links to other
+  workbooks (never followed) and embedded files (never opened).
 - **What Inspect finds is shown and not stored.** In a file without a header row, the first line is data and can hold a buyer's name.
   `header_row` is a guess until Identify knows the report.
 - **One report type for each upload.** If the files hold more than one known report, Identify answers 409 until `report_type` says which.
@@ -112,17 +117,23 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon statement detail report | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report) |
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
   | Settlement overview | The product owner's own table. It fits an account of either marketplace |
-- **A report that was saved before** ends the upload (`already_processed`). That is judged by file and report type together, so the other
+  | Noon orders | Noon describes its orders export without printing the headers, so the names are likely ones. To check on a live export |
+  | Amazon FBA customer returns, FBA reimbursements | Names in public descriptions of these reports. To check on a live export |
+  | Refund or adjustment log, payout or reserve schedule | Any table that names an order or a statement, a status, a date and an amount |
+  | Tax invoice for fees | The sheet `UAE_Fee_Tax_Invoice` of the demo workbook |
+- **A report that was saved before** is set aside (`already_processed`), and ends the upload if nothing else is left. That is judged by file and report type together, so the other
   reports of the same workbook can still be saved. The one exception is a file with rows that still wait: see Rebuild below.
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
-- **What still ends an upload:** a file that cannot be opened safely (Inspect), an unknown report, a file that was saved before, no
-  rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
+- **What still ends an upload,** if no other file is usable: an empty or damaged file, a password, macros, a file over the safety limits, no table,
+  an unknown report, a file that was saved before without waiting rows, no rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
 - **Nothing to save:** if no row was converted, Confirm answers 409 and the upload stays open. A cancelled upload, or an old import that saved no
   row, never blocks the same file.
 - **No currency:** Identify answers `needs_currency: true` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
   in `upload_batches.member_currency`.
 - **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.
+- **Headers with one typo** are accepted if they have at least 8 letters and are like one known name only. The preview shows which field each
+  header was taken for.
 - **Everything else is converted or held.** An odd row, label or header never ends an upload (the product owner's rule of 2026-12-24).
   `rows.read` is always the sum of converted, ignored and held rows. The rules are in `FINANCIAL_ENGINE_SPEC.md`.
 - **The screen shows both sides:** `converted` and `held_for_review`, with the reasons. Also `to_check_on_a_live_export`: the open questions
@@ -133,6 +144,19 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   The preview lists that first. The old rows stay in the database and no longer count.
 - **`balance` is `not_possible`** if the report states no total of its own, as in all Noon statement reports. The screen must not show that as passed.
 - **Sizes and counts** are JSON numbers. They are never money.
+
+## Orders and where their money stands (`backend/app/lifecycle.py`)
+
+`GET /v1/analytics/orders?from&to&marketplace&stage&match&statement_id&q&offset` gives a strip for the whole range and 50 items a page. An item is one
+product of one order of one account. `GET /v1/analytics/orders/{account_id}/{order_ref}` gives one order step by step. Nothing is stored:
+both are worked out from the saved reports at each request, so a new upload or decision counts at once. The rules are in
+`FINANCIAL_ENGINE_SPEC.md`.
+
+- The strip adds up to the net payout of the Analytics page exactly. Filters change the list and never the strip.
+- It says nothing about a live connection, because v1 has none. "Settled" means that a saved statement has the order.
+- Statements saved before migration 19 have no product code on their lines. Their orders match as "product not named".
+- With 20,000 orders in the range an answer takes about 2 seconds on a developer's computer (measured on 2026-12-25). Store the
+  result per upload if sellers get much larger.
 
 ## Rebuild and Enrich are separate operations
 

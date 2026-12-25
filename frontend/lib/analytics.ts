@@ -23,6 +23,7 @@ export const NOT_COUNTED_LABEL: Record<NonNullable<AnalyticsStatement["not_count
   same_money: "Not added up: a more detailed report has the same money",
   payout_list: "Not added up: only used to check statements",
   orders: "Not added up: orders, not payouts",
+  side_list: "Not added up: a list next to the statements",
   no_statement: "Not added up: these rows name no statement",
   unknown: "Not added up",
 };
@@ -54,7 +55,8 @@ export function overallBalance({ balance, payout_list, bank }: AnalyticsStatemen
 
 export const statementKey = (row: AnalyticsStatement) => row.id ?? row.upload_id;
 export const statementName = (row: AnalyticsStatement) =>
-  row.statement_ref ?? (row.not_counted === "orders" ? "Orders" : "Rows without a statement");
+  row.statement_ref
+  ?? (row.not_counted === "orders" ? "Orders" : row.not_counted === "side_list" ? "Record list" : "Rows without a statement");
 
 /** The badges of a period. Empty only if everything in it was understood and matches. */
 export function warnings(point: Pick<AnalyticsPoint, "held_rows" | "balance" | "statements">): Label[] {

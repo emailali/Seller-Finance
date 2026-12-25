@@ -75,7 +75,7 @@ def test_the_preview_shows_both_sides_and_saves_nothing(owner_browser, owner, ra
     assert [total["line_type"] for total in body["converted"]["totals"]] == ["fee", "reserve_held", "sale", "vat"]
     (reason,) = body["held_for_review"]["reasons"]
     assert (reason["reason"], reason["rows"], reason["amount"]) == ("unknown_line_type", 1, "3.25")
-    assert body["replaces"] == {"statements": [], "order_lines": 0}
+    assert body["replaces"] == {"statements": [], "order_lines": 0, "side_records": 0}
     (dropped,) = body["dropped_columns"]
     assert "shipment-id" in dropped["headers"] and "amount" not in dropped["headers"]
     nothing_saved(owner, upload)
@@ -85,6 +85,7 @@ def test_the_preview_shows_both_sides_and_saves_nothing(owner_browser, owner, ra
 
 
 CHECKS = "line_completeness lines_saved_as_shown held_rows_saved_as_shown orders_saved_as_shown vat_arithmetic"
+CHECKS += " side_records_saved_as_shown"
 OUTCOMES = dict.fromkeys(CHECKS.split(), "passed")
 
 
@@ -248,7 +249,7 @@ def test_orders_are_saved_as_printed_and_replaced_by_newer_ones(owner_browser, o
         date(2026, 1, 6),
     ), "nothing claims to know whether VAT is in the price"
     _, body = saved(owner_browser, report(ORDERS, [order("404-2", "61"), order("404-3", "70")]))
-    assert body["replaced"] == {"statements": [], "order_lines": 1}
+    assert body["replaced"] == {"statements": [], "order_lines": 1, "side_records": 0}
     live = "order_ref, marketplace_sku, superseded_at is null"
     assert rows(owner, "order_lines", first, live) == [
         ("404-1", "CUP", True),

@@ -68,10 +68,10 @@ export function FilePicker({ files, limits, onAdd, onRemove }: FilePickerProps) 
         <UploadCloud className="mb-1 size-6 text-muted-foreground" aria-hidden />
         <span className="text-sm font-medium">Choose files, or drop them here</span>
         <span id={`${id}-limits`} className="text-xs text-muted-foreground">
-          CSV, TXT or Excel (.xlsx), up to {formatBytes(limits.max_file_bytes)} each and {limits.max_files} files
+          CSV, TSV, TXT or Excel (.xlsx), up to {formatBytes(limits.max_file_bytes)} each and {limits.max_files} files
         </span>
         <input
-          id={`${id}-files`} type="file" multiple accept=".csv,.txt,.tsv,.xlsx" className="sr-only"
+          id={`${id}-files`} type="file" multiple accept=".csv,.txt,.tsv,.tab,.xlsx" className="sr-only"
           aria-describedby={`${id}-limits`}
           onChange={(event) => {
             if (event.target.files) take(event.target.files);

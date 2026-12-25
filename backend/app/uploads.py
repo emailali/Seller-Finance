@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, BinaryIO, Literal, get_args
@@ -30,7 +30,7 @@ from starlette.requests import ClientDisconnect
 
 from app.audit import record
 from app.errors import AppError
-from app.inspect_worker import MAX_SECONDS
+from app.inspect_worker import MAX_SECONDS, encoding_of
 from app.inspection import PROBLEMS, Findings, InspectionUnavailable, Problem, Sheet, inspect_file
 from app.raw_files import MAX_FILE_BYTES, RawFileMissing, RawFileStore, RawFilesUnavailable
 from app.reports import ReportType
@@ -80,6 +80,7 @@ class UploadFile(BaseModel):
     created_at: UtcTime
     raw_expires_at: UtcTime
     raw_deleted_at: UtcTime | None  # null means that the raw file may still exist
+    refused_code: str | None  # why this file was set aside while the others went on
 
 
 class Upload(BaseModel):
@@ -152,7 +153,7 @@ RawFiles = Annotated[RawFileStore, Depends(get_raw_files)]
 
 router = APIRouter(prefix="/v1/uploads", tags=["uploads"])
 
-_FILE_COLUMNS = "id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at"
+_FILE_COLUMNS = "id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at, refused_code"
 
 
 def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID | None = None) -> list[Upload]:
@@ -281,7 +282,7 @@ async def _take_file(
         # The file has no name on disk, so nothing is left behind if this process is killed.
         with tempfile.TemporaryFile() as received:
             size, sha256 = await _receive(request, received)
-            _check_content(file_type, received)
+            file_type = _type_by_content(file_type, received)
             hours = request.app.state.settings.raw_file_max_age_hours
             return await run_in_threadpool(_save, member, upload_id, file_type, size, sha256, received, store, hours)
 
@@ -311,20 +312,24 @@ def cancel_upload(upload_id: UUID, member: CurrentMember, store: RawFiles) -> Up
 
 @router.post("/{upload_id}/inspect")
 def inspect_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request: Request) -> Inspection:
-    """Step 2: opens every file. One bad file ends the upload and deletes its raw files.
+    """Step 2: opens every file. An unusable one is set aside and its raw file deleted. If none is left, that ends the
+    upload.
 
     Calling it again is safe, and gives the same answer while the upload is still at this step.
     """
     steps: tuple[State, ...] = ("uploaded", "inspected")
     files = files_to_open(member, upload_id, steps)
     findings = open_files(files, store, request)
-    problem = next((found.problem for found in findings.values() if found.problem), None)
-    if problem:
-        refuse_upload(member, upload_id, files, steps, problem, store)
+    problems = {file_id: found.problem for file_id, found in findings.items() if found.problem}
+    if len(problems) == len(files):
+        refuse_upload(member, upload_id, files, steps, next(iter(problems.values())), store)
     else:
         with member.transaction() as connection:
             if lock_step(connection, member.organization_id, upload_id, files, steps) == "uploaded":
                 move_on(connection, member, upload_id, "inspected")
+            set_aside(connection, member, upload_id, problems)
+        if problems:
+            delete_raw_files(member, upload_id, store, only=list(problems))
     return Inspection(
         upload=get_upload(upload_id, member),
         files=[
@@ -359,6 +364,7 @@ def waiting_files(connection: Connection, organization_id: UUID, upload_id: UUID
     return connection.execute(
         """select id, file_type, sha256, storage_key from app.upload_files
            where organization_id = %s and upload_batch_id = %s and raw_deleted_at is null and raw_expires_at > now()
+             and refused_code is null
            order by created_at, id""",
         [organization_id, upload_id],
     ).fetchall()
@@ -415,6 +421,20 @@ def move_on(connection: Connection, member: Member, upload_id: UUID, state: Stat
     record(connection, member.organization_id, member.user_id, f"upload.{state}", entity=("upload_batch", upload_id))
 
 
+def set_aside(connection: Connection, member: Member, upload_id: UUID, problems: Mapping[UUID, str]) -> None:
+    """Goes on without these files. Delete their raw files after the transaction."""
+    for file_id, problem in problems.items():
+        connection.execute(
+            "update app.upload_files set refused_code = %s where organization_id = %s and id = %s",
+            [problem, member.organization_id, file_id],
+        )
+        details = {"problem": problem, "upload_file": str(file_id)}
+        entity = ("upload_batch", upload_id)
+        record(
+            connection, member.organization_id, member.user_id, "upload.file_refused", entity=entity, details=details
+        )
+
+
 def refuse_upload(
     member: Member,
     upload_id: UUID,
@@ -465,13 +485,17 @@ def _open_all(
     return findings
 
 
-def delete_raw_files(member: Member, upload_id: UUID, store: RawFileStore) -> None:
-    """For an upload that has ended. If the store cannot confirm it, cleanup.py tries again."""
+def delete_raw_files(
+    member: Member, upload_id: UUID, store: RawFileStore, *, only: Collection[UUID] | None = None
+) -> None:
+    """For an upload that has ended, or `only` the files that were set aside. If the store cannot confirm it, cleanup.py
+    tries again."""
     with member.transaction() as connection:
         files = connection.execute(
             """select id, storage_key from app.upload_files
-               where organization_id = %s and upload_batch_id = %s and raw_deleted_at is null""",
-            [member.organization_id, upload_id],
+               where organization_id = %s and upload_batch_id = %s and raw_deleted_at is null
+                 and (%s::uuid[] is null or id = any(%s))""",
+            [member.organization_id, upload_id, *[None if only is None else list(only)] * 2],
         ).fetchall()
     for file_id, storage_key in files:
         try:
@@ -560,19 +584,20 @@ async def _discard_rest(request: Request) -> None:
 _ZIP = b"PK\x03\x04"
 _OLD_OFFICE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # .xls, and .xlsx with a password
 _OTHER_FILES = (b"PK", b"%PDF", b"\x1f\x8b", b"Rar!", b"7z\xbc\xaf", b"\x89PNG", b"\xff\xd8\xff", b"MZ", b"\x7fELF")
-_UTF_16 = (b"\xff\xfe", b"\xfe\xff")
 
 
-def _check_content(file_type: FileType, file: BinaryIO) -> None:
-    """A first look, so that an obviously wrong file is never stored. Inspect opens the file and is the real check."""
+def _type_by_content(file_type: FileType, file: BinaryIO) -> FileType:
+    """A first look, so that an obviously wrong file is never stored. Inspect opens the file and is the real check.
+    A table with the wrong ending in its name is taken for what it is."""
     file.seek(0)
     start = file.read(64 * 1024)
     if start.startswith(_OLD_OFFICE):
         raise AppError("This is an older Excel file or has a password. Save it as .xlsx without a password.", 422)
-    if file_type == "xlsx" and not start.startswith(_ZIP):
-        raise AppError("This is not an Excel (.xlsx) file.", 422)
-    if file_type == "csv" and (start.startswith(_OTHER_FILES) or (b"\0" in start and not start.startswith(_UTF_16))):
-        raise AppError("This is not a CSV file.", 422)
+    if start.startswith(_ZIP):
+        return "xlsx"
+    if start.startswith(_OTHER_FILES) or (b"\0" in start and not encoding_of(start[:1024]).startswith("utf-16")):
+        raise AppError(f"This is not {'an Excel (.xlsx)' if file_type == 'xlsx' else 'a CSV'} file.", 422)
+    return "csv"
 
 
 def _save(

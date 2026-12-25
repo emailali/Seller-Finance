@@ -86,6 +86,10 @@ def check_saved(connection: Connection, organization_id: UUID, upload_id: UUID, 
     ).fetchall()
     held = one(f"select count(*), coalesce(sum(amount), 0) from app.quarantined_lines t {source} {where}")
     orders = one(f"select count(*), coalesce(sum(amount_inc_vat), 0) from app.order_lines t {source} {where}")
+    sides = one(
+        f"""select count(*), coalesce(sum(amount), 0), coalesce(sum(vat_amount), 0)
+            from app.side_records t {source} {where}"""
+    )
     vat = one(
         f"""select count(*) from app.statement_lines t {source} {where}
               and amount_ex_vat + vat_amount is distinct from amount_inc_vat and amount_ex_vat is not null"""
@@ -96,6 +100,7 @@ def check_saved(connection: Connection, organization_id: UUID, upload_id: UUID, 
         "lines_saved_as_shown": {kind: (count, total) for kind, count, total in lines} == shown.lines,
         "held_rows_saved_as_shown": held == shown.held,
         "orders_saved_as_shown": orders == shown.orders,
+        "side_records_saved_as_shown": sides == shown.sides,
         "vat_arithmetic": vat == (0,),
     }
     if failed := [name for name, passed in outcomes.items() if not passed]:

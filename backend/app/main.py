@@ -17,6 +17,7 @@ from app import (
     health,
     identification,
     importing,
+    lifecycle,
     marketplace_accounts,
     organizations,
     uploads,
@@ -108,6 +109,7 @@ def create_app(
         importing,
         decisions,
         analytics,
+        lifecycle,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

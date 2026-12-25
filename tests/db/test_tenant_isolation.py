@@ -22,7 +22,7 @@ def columns_of(owner, table: str) -> list[str]:
 def test_the_table_list_is_complete(owner):
     tables = owner.execute("select tablename from pg_tables where schemaname = 'app'").fetchall()
     assert {row[0] for row in tables} == set(ALL_TABLES)
-    assert len(ALL_TABLES) == 21
+    assert len(ALL_TABLES) == 22
 
 
 @pytest.mark.parametrize("table", ALL_TABLES)

@@ -7,8 +7,8 @@ import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { formatDate, formatPeriod } from "@/lib/period";
-import type { Balance, DataStatus, LineTotal, Reading, Replaces } from "@/lib/types";
-import { formatCount, ignoredLabel, LINE_LABEL, rowsText } from "@/lib/uploads";
+import type { Balance, DataStatus, LineTotal, Reading, Replaces, UploadFile } from "@/lib/types";
+import { formatCount, ignoredLabel, LINE_LABEL, refusalText, rowsText, SIDE_LABEL, SIDE_STATE_LABEL } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
 /** What to call a file, by its id. */
@@ -78,7 +78,7 @@ const LINE_COLUMNS: Column<LineTotal>[] = [
 ];
 
 function Converted({ reading: { rows, converted } }: { reading: Reading }) {
-  const { totals, payouts, orders } = converted;
+  const { totals, payouts, orders, side_records: sides } = converted;
   const ignored = Object.entries(rows.ignored);
   return (
     <Card aria-labelledby="converted-title" className="min-w-0">
@@ -131,6 +131,35 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
             ]}
           />
           <p className="mt-2 text-xs text-muted-foreground">Not checked against your bank.</p>
+        </>
+      )}
+      {sides.length > 0 && (
+        <>
+          <Sub>Records of this list</Sub>
+          <Table
+            caption="Converted records of this list" rows={sides}
+            columns={[
+              {
+                header: "Type",
+                cell: ({ kind, state }) => (
+                  <>
+                    {SIDE_LABEL[kind]}
+                    <span className="block text-xs text-muted-foreground">{SIDE_STATE_LABEL[state]}</span>
+                  </>
+                ),
+              },
+              { header: "Rows", cell: (side) => formatCount(side.rows), isNumber: true },
+              {
+                header: "Amount (AED)", isNumber: true,
+                cell: (side) => side.rows_without_amount === side.rows
+                  ? <span className="font-sans text-muted-foreground">Not stated</span>
+                  : <Money value={side.amount} currency={false} />,
+              },
+            ]}
+          />
+          <p className="mt-2 text-xs text-muted-foreground">
+            They show where an order stands. They change no payout, because the statements have the same money.
+          </p>
         </>
       )}
       {rows.converted === 0 && <p className="mt-4 text-sm">No row could be converted.</p>}
@@ -291,8 +320,8 @@ function HeldRows({ held, fileName }: { held: Reading["held_for_review"]; fileNa
 
 /** Earlier imports that this upload takes the place of. */
 export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boolean }) {
-  const { statements, order_lines: orders } = replaces;
-  if (statements.length === 0 && orders === 0) return null;
+  const { statements, order_lines: orders, side_records: sides } = replaces;
+  if (statements.length === 0 && orders === 0 && sides === 0) return null;
   return (
     <Card aria-labelledby="replaces-title" className="min-w-0 border-status-estimated/50">
       <h3 id="replaces-title" className="flex items-center gap-2 font-semibold">
@@ -302,6 +331,7 @@ export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boo
       <p className="mt-1 text-sm text-muted-foreground">
         The earlier version stays in the history and {isDone ? "no longer counts" : "will no longer count"}.
         {orders > 0 && ` That includes ${formatCount(orders)} order ${orders === 1 ? "line" : "lines"}.`}
+        {sides > 0 && ` That includes ${formatCount(sides)} ${sides === 1 ? "record" : "records"} of an earlier list.`}
       </p>
       {statements.length > 0 && (
         <div className="mt-3">
@@ -319,9 +349,33 @@ export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boo
   );
 }
 
+/** Files that were left out, and what was odd about the others. Neither stopped the upload. */
+function FileNotes({ reading, files, fileName }: { reading: Reading; files: UploadFile[]; fileName: FileName }) {
+  const refused = files.filter((file) => file.refused_code !== null);
+  if (refused.length + reading.file_notes.length === 0) return null;
+  return (
+    <Card aria-labelledby="file-notes-title" className="min-w-0 border-status-estimated/50">
+      <h3 id="file-notes-title" className="flex items-center gap-2 font-semibold">
+        <TriangleAlert className="size-4 shrink-0 text-status-estimated" aria-hidden />
+        About these files
+      </h3>
+      <ul className="mt-2 space-y-1.5 text-sm">
+        {refused.map((file) => (
+          <li key={file.id} className="wrap-anywhere">
+            <span className="font-medium">{fileName(file.id)}</span> was set aside, and nothing of it is used. {refusalText(file.refused_code)}
+          </li>
+        ))}
+        {reading.file_notes.map(({ file_id, code, detail }) => (
+          <li key={`${file_id} ${code}`} className="wrap-anywhere"><span className="font-medium">{fileName(file_id)}:</span> {detail}</li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 /** Both sides of a reading, next to each other. The same for a preview and for what was saved. */
-export function ReadingReport({ reading, fileName, heldRows }: {
-  reading: Reading; fileName: FileName;
+export function ReadingReport({ reading, files, fileName, heldRows }: {
+  reading: Reading; files: UploadFile[]; fileName: FileName;
   /** Takes the place of the list of held rows. */
   heldRows?: React.ReactNode;
 }) {
@@ -332,6 +386,7 @@ export function ReadingReport({ reading, fileName, heldRows }: {
       <p className="text-sm text-muted-foreground">
         {rowsText(reading.rows.read)} read. Every one is either converted, held for review, or left out for a stated reason.
       </p>
+      <FileNotes reading={reading} files={files} fileName={fileName} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Converted reading={reading} />
         <Held held={held} />

@@ -24,8 +24,6 @@ WORKER = Path(__file__).with_name("inspect_worker.py")
 Problem = Literal[
     "has_password",
     "has_macros",
-    "has_external_links",
-    "has_embedded_files",
     "unsafe_path",
     "expands_too_much",
     "too_many_parts",
@@ -35,7 +33,6 @@ Problem = Literal[
     "cell_too_long",
     "too_complex",
     "too_slow",
-    "unknown_encoding",
     "not_text",
     "no_table",
     "broken_file",
@@ -43,8 +40,6 @@ Problem = Literal[
 PROBLEMS: dict[Problem, str] = {
     "has_password": "This file has a password. Save it without one.",
     "has_macros": "This file has macros. Save it as a plain .xlsx or CSV file.",
-    "has_external_links": "This file takes data from other files or websites. Save the values alone.",
-    "has_embedded_files": "This file has other files inside it. Save the table alone.",
     "unsafe_path": "This file is built in an unsafe way. Download it from the marketplace again.",
     "expands_too_much": "This file becomes far too large when it is opened.",
     "too_many_parts": "This file has too many parts. Save the table alone.",
@@ -54,12 +49,21 @@ PROBLEMS: dict[Problem, str] = {
     "cell_too_long": "A cell in this file is too long.",
     "too_complex": "This file is too complex to open.",
     "too_slow": "This file takes too long to open. Download a shorter period.",
-    "unknown_encoding": "The letters in this file cannot be read. Save it as CSV UTF-8.",
     "not_text": "This is not a CSV file.",
     "no_table": "No table with at least two columns was found in this file.",
     "broken_file": "This file is damaged or incomplete. Download it from the marketplace again.",
 }
 assert set(PROBLEMS) == set(get_args(Problem))
+
+Note = Literal["letters_lost", "broken_rows", "outside_links", "files_inside"]
+"""Something odd about a file that was read all the same."""
+NOTES: dict[Note, str] = {
+    "letters_lost": "Some letters could not be read, because the file is not in UTF-8. Rows that need them are held.",
+    "broken_rows": "Some rows have a quotation mark in the wrong place. They are held, and the others are read.",
+    "outside_links": "The workbook points to other files. They were not opened, and the saved values were read.",
+    "files_inside": "The workbook has other files inside it. They were not opened.",
+}
+assert set(NOTES) == set(get_args(Note))
 
 
 class InspectionUnavailable(Exception):
@@ -83,6 +87,7 @@ class Findings(BaseModel):
     encoding: Literal["utf-8", "utf-16"] | None = None
     delimiter: Literal[",", ";", "\t", "|"] | None = None
     sheets: list[Sheet] = Field(default=[], max_length=MAX_SHEETS)
+    notes: list[Note] = Field(default=[], max_length=len(NOTES))
 
 
 def _run(

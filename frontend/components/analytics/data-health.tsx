@@ -9,7 +9,7 @@ import { Legend } from "./chart-parts";
 
 const CONVERTED = "var(--chart-contribution)";
 const HELD = "var(--status-estimated)";
-const SHOWN = 6;
+const SHOWN = 8;
 
 interface DataHealthProps {
   data: Analytics;

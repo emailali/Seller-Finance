@@ -3,7 +3,7 @@
 import { ArrowRight, ChevronDown, PencilLine, RefreshCw, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
@@ -18,7 +18,10 @@ import { MARKETPLACE_LABEL, type Analytics as Data, type DeductionKey } from "@/
 import { cn } from "@/lib/utils";
 import { DataHealth } from "./data-health";
 import { KpiStrip } from "./kpi-strip";
+import { LifecycleStrip } from "./lifecycle-strip";
+import { OrdersTable } from "./orders-table";
 import { StatementsTable } from "./statements-table";
+import { useOrders, type OrderFilters } from "./use-orders";
 
 const loading = () => <Skeleton className="h-96" />;
 const PayoutTrend = dynamic(() => import("./payout-trend").then((module) => module.PayoutTrend), { ssr: false, loading });
@@ -52,6 +55,9 @@ export function Analytics() {
     () => (isNarrow ? api.getAnalytics({ from: first, to: last, marketplace }) : Promise.resolve(null)),
     [isNarrow, first, last, marketplace],
   ));
+
+  const orders = useOrders({ from: first, to: last, marketplace });
+  const ordersTable = useRef<HTMLElement>(null);
 
   const error = whole.error ?? (isNarrow ? part.error : null);
   if (error)
@@ -91,12 +97,27 @@ export function Analytics() {
     setPoint(picked?.from === next.from ? null : { from: next.from, to: next.to, filters });
   }
 
+  /** The table is further down, so it comes into view. */
+  function filterOrders(next: OrderFilters) {
+    orders.setFilters(next);
+    if (!Object.values(next).some(Boolean)) return;
+    const isCalm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    ordersTable.current?.scrollIntoView?.({ behavior: isCalm ? "auto" : "smooth", block: "start" });
+    ordersTable.current?.focus({ preventScroll: true });
+  }
+
   function showLatest(day: string) {
     setPreset("custom");
     setCustomPeriod({ from: startOfMonth(day), to: day });
   }
 
   const pill = HEALTH[health.state];
+  // Orders can wait for a payout in a range without a statement.
+  const strip = orders.data?.strip;
+  const hasOrders = strip?.stages.some((row) => row.items > 0) || strip?.lists.some((row) => row.rows > 0);
+  const lifecycle = strip && hasOrders && <LifecycleStrip strip={strip} filters={orders.filters} onFilter={filterOrders} />;
+  // Null means that this server has no list of orders. A failure is said, and the figures above stay.
+  const table = (hasOrders || orders.error) && <OrdersTable ref={ordersTable} orders={orders} />;
   return (
     <div aria-busy={isOld} className={cn("space-y-4 transition-opacity", isOld && "opacity-60")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
@@ -124,10 +145,17 @@ export function Analytics() {
         </Link>
       </div>
 
-      {health.state === "empty" ? <Empty data={data} onShow={showLatest} /> : (
+      {health.state === "empty" ? (
+        <>
+          <Empty data={data} onShow={showLatest} />
+          {lifecycle}
+          {table}
+        </>
+      ) : (
         <>
           <Warning health={health} held={figures.held} byHand={figures.by_hand} />
           <KpiStrip data={data} points={whole.data.points} compare={!isNarrow} />
+          {lifecycle}
           <div className="grid gap-4 xl:grid-cols-3">
             <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
               <PayoutTrend
@@ -150,7 +178,9 @@ export function Analytics() {
           <StatementsTable
             data={data} deduction={deduction} picked={chosen}
             onClear={() => (chosen ? setStatement(null) : setDeduction(null))}
+            onOrders={hasOrders ? (id, name) => filterOrders({ statement: { id, name } }) : undefined}
           />
+          {table}
         </>
       )}
     </div>

@@ -8,13 +8,14 @@ import sys
 from pathlib import Path
 from typing import Any, get_args
 
-from app.analytics import Classification, DeductionKey, Health, NotCounted
+from app.analytics import Classification, DeductionKey, Health, InvoicedVat, NotCounted
 from app.balance import Balance
 from app.decisions import Action, Fate
 from app.engine import Status
 from app.identification import ReportProblem
-from app.inspection import Problem
-from app.lines import Ignored, LineType, Reason
+from app.inspection import Note, Problem
+from app.lifecycle import Match, MatchReason, Stage, StageReason, Step
+from app.lines import Ignored, LineType, Reason, SideKind, SideState
 from app.marketplace_accounts import Marketplace
 from app.reports import ReportType
 from app.uploads import FileType, State
@@ -33,9 +34,18 @@ CODES: dict[str, Any] = {
     "IGNORED_REASONS": Ignored,
     "BALANCES": Balance,
     "LIVE_CHECKS": ToCheck,
+    "FILE_NOTES": Note,
+    "SIDE_KINDS": SideKind,
+    "SIDE_STATES": SideState,
     "DEDUCTIONS": DeductionKey,
     "HEALTH_STATES": Health.model_fields["state"].annotation,
     "NOT_COUNTED": NotCounted,
+    "INVOICE_STATES": InvoicedVat.model_fields["state"].annotation,
+    "ORDER_STAGES": Stage,
+    "STAGE_REASONS": StageReason,
+    "ORDER_MATCHES": Match,
+    "MATCH_REASONS": MatchReason,
+    "ORDER_STEPS": Step,
     "CLASSIFICATIONS": Classification,
     "HELD_ROW_ACTIONS": Action,
     "DECISION_FATES": Fate,
