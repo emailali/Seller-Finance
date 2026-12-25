@@ -92,7 +92,8 @@ def test_returned_items_have_no_amount_and_ask_no_currency(owner_browser, owner)
     kept = records(owner, upload, "order_ref, other_sku, label, status_text, amount, currency")
     assert kept == [("404-1", "B0INVENTED", "UNWANTED_ITEM", "Unit returned to inventory", None, None)]
     whole = owner.execute("select r::text from app.side_records r where order_ref = '404-1'").fetchall()
-    assert "Fatima" not in str(whole) and "050" not in json.dumps(body)
+    kept_and_shown = str(whole) + json.dumps(body)  # a short piece such as "050" is in some ids by chance
+    assert "Fatima" not in kept_and_shown and "0501234567" not in kept_and_shown
 
 
 def test_reimbursements_are_a_list_and_change_no_payout(owner_browser, owner):

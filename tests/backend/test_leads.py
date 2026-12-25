@@ -140,12 +140,12 @@ def test_a_corrected_message_is_one_of_its_own(mailbox, browser):
 
 
 def test_nothing_personal_is_logged(mailbox, browser, caplog):
-    body = lead(notes="My phone is 050")
+    body = lead(notes="My phone is 0501234567")
     with caplog.at_level(logging.DEBUG):
         for mailbox.status in (500, 200):
             browser().post("/v1/leads", json=body)
     assert "accepted by Resend as 49a3999c" in caplog.text
-    for private in (body["email"], "Mona", "050", "re_secret", "owner@example.com"):
+    for private in (body["email"], "Mona", "0501234567", "re_secret", "owner@example.com"):
         assert private not in caplog.text
 
 
