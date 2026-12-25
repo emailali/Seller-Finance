@@ -1,7 +1,10 @@
 "use client";
 
+import { Mail } from "lucide-react";
 import { useState } from "react";
+import { AppContact } from "@/components/contact/app-contact";
 import { ExpenseCalculatorDrawer } from "@/components/expenses/expense-calculator-drawer";
+import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Header } from "./header";
 import { SidebarNav } from "./sidebar-nav";
@@ -35,6 +38,14 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
         <main id="main" tabIndex={-1} className="mx-auto max-w-[1440px] p-4 outline-none md:p-6">
           {children}
         </main>
+        <footer className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-6 text-xs text-muted-foreground md:px-6">
+          Something here looks wrong or unclear?
+          <AppContact>
+            <Button variant="link" size="xs" className="px-0 text-primary-ink underline">
+              <Mail aria-hidden /> Ask about this page
+            </Button>
+          </AppContact>
+        </footer>
       </div>
 
       <ExpenseCalculatorDrawer />

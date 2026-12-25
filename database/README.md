@@ -34,6 +34,7 @@ isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
 | `20261225001800_held_row_decisions` | Decisions about held rows by hand, and what a rebuild replaced |
 | `20261225001900_order_lifecycle` | Refund logs, returns, schedules and tax invoices, which are in no payout |
 | `20261225002000_payout_confirmations_by_number` | Bank confirmations that name an account and a payout number |
+| `20261225002100_leads` | `outreach.leads`, outside of the tenant tables. The backend can add a lead and read none |
 
 ## Apply
 

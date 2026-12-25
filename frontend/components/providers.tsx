@@ -1,26 +1,21 @@
 "use client";
 
-import { MotionConfig } from "framer-motion";
-import { ThemeProvider } from "next-themes";
 import { Suspense } from "react";
 import { ExpenseProvider } from "@/components/expenses/expense-provider";
 import { FiltersProvider } from "@/components/layout/filters-provider";
 import { SessionProvider } from "@/components/session/session-provider";
 
+/** What the pages behind the sign-in need. The public page has none of it. */
 export function Providers({ children }: { children: React.ReactNode }) {
+  // The date range depends on today, so it renders per visit, not at build time.
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
-      <MotionConfig reducedMotion="user">
-        {/* The date range depends on today, so it renders per visit, not at build time. */}
-        <Suspense fallback={<ShellFallback />}>
-          <SessionProvider fallback={<ShellFallback />}>
-            <FiltersProvider>
-              <ExpenseProvider>{children}</ExpenseProvider>
-            </FiltersProvider>
-          </SessionProvider>
-        </Suspense>
-      </MotionConfig>
-    </ThemeProvider>
+    <Suspense fallback={<ShellFallback />}>
+      <SessionProvider fallback={<ShellFallback />}>
+        <FiltersProvider>
+          <ExpenseProvider>{children}</ExpenseProvider>
+        </FiltersProvider>
+      </SessionProvider>
+    </Suspense>
   );
 }
 

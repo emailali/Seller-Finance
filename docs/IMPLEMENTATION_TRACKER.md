@@ -96,11 +96,13 @@ None block Day 27. These were chosen on Days 11 to 26 and in the hardening, and 
 
 - Raw files wait in a private Supabase Storage bucket, which the API makes itself
 - An organization can have 10 open uploads and 200 MB of waiting files
-- One bad file ends the whole upload, as the pipeline table says. The other files then have to be sent again
+- One bad file is set aside with the reason, and the other files of the upload go on
 - One upload holds one type of report. A workbook with several needs one upload for each
 - The screen also takes .txt files, because Amazon gives settlements out that way. They are read as CSV
-- The tax invoice and bank statement sheets of the demo workbook are not read. Neither is in the approved plan: a member confirms a
-  payout by hand (Day 24). Their columns hold an IBAN, tax numbers and free bank text
+- The bank statement sheet of the demo workbook is not read, because a member confirms a payout by hand (Day 24). Its columns hold an
+  IBAN and free bank text
+- The public page is at `/welcome` on the app address. A front page on the bare domain needs that domain added at Render first
+- Leads are kept until the product owner deletes them in Supabase
 - A date such as 01/02/2026 is read only if other dates in the same file prove the order. Otherwise the row is held
 - When the oldest file of an upload is 24 hours old, the whole upload ends, also if other files are newer
 - A newer import of the same statement or order line replaces the older one. The preview says so first
@@ -136,6 +138,8 @@ All approved by the product owner on 2026-12-23.
 | D20 | Held rows are cleared by hand or by uploading the same file again. Decisions by hand are protected in a rebuild, and conflicts are shown first |
 | D21 | A row without a readable amount is only cleared by a separate manual adjustment |
 | D22 | A file is refused only if nothing of it can be used or it is unsafe: empty, damaged, a password, macros, no table, or saved before without waiting rows. The safety limits against ZIP bombs stay |
+| D23 | The public page shows no prices: one line for each of Starter, Growth and Scale, and a note that packaging and billing are confirmed on request |
+| D24 | Contact is a form that saves a lead. A personal mailbox is never published |
 
 ## Days 1 to 30
 
@@ -191,6 +195,10 @@ All approved by the product owner on 2026-12-23.
   survives a rebuild
 - [x] Day 25: Fees and refunds (`fees.py`)
 - [x] Day 26: Products and COGS (`products.py`), with the Family 2 test that removes a product cost
+- [x] Public page `/welcome`, interest form (`leads.py`, migration 21) and contact drawer. Not part of the 30-day plan, asked for on
+  2026-12-25. The sample on the page is a real reading of `public/sample-amazon-settlement.csv` by the app, which
+  `tests/backend/test_public_sample.py` compares. 42 errors planted in the code of Days 24 to 26 and the form are all caught, eight of them
+  by tests that were added for them
 - [ ] Day 27: exports with formula escaping
 
 **Release**

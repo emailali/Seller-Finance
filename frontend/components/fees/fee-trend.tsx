@@ -70,7 +70,7 @@ export function FeeTrend({ points, areMonths }: { points: Point[]; areMonths: bo
         </>
       ) : (
         <div className="mt-4 max-h-72 overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Fees by date">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm max-[22rem]:text-xs">
             <caption className="sr-only">Fees and refunds by date, in AED</caption>
             <thead className="sticky top-0 bg-subtle text-xs">
               <tr>

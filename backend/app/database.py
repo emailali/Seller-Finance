@@ -83,9 +83,15 @@ class Database:
 
     @contextmanager
     def cleanup_transaction(self) -> Iterator[Connection]:
-        """For cleanup.py only. It works for nobody, so row-level security shows it no rows at all."""
+        """For work that belongs to nobody. It works for nobody, so row-level security shows it no rows at all."""
         with self._pool.connection() as connection, connection.transaction():
             set_context(connection, None, None)
+            yield connection
+
+    @contextmanager
+    def lead_transaction(self) -> Iterator[Connection]:
+        """For leads.py only. It works for nobody, like the cleanup."""
+        with self.cleanup_transaction() as connection:
             yield connection
 
     @contextmanager

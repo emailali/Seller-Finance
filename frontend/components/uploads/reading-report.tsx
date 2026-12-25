@@ -29,15 +29,18 @@ export function Table<T>({ caption, columns, rows, first = FIRST }: {
   const shown = all ? rows : rows.slice(0, first);
   return (
     <>
-      {/* The focus lets the arrow keys scroll a table that is wider than the screen. */}
-      <div role="region" aria-label={caption} tabIndex={0} className="-mx-1 overflow-x-auto px-1">
-        <table className="w-full text-sm">
+      {/* The focus lets the arrow keys scroll a table that is still wider than its card. */}
+      <div
+        role="region" aria-label={caption} tabIndex={0}
+        className={cn("-mx-1 overflow-x-auto px-1", columns.length > 3 && "stack-rows")}
+      >
+        <table role="table" className="w-full text-sm">
           <caption className="sr-only">{caption}</caption>
-          <thead>
-            <tr className="border-b text-xs text-muted-foreground">
+          <thead role="rowgroup">
+            <tr role="row" className="border-b text-xs text-muted-foreground">
               {columns.map(({ header, isNumber }) => (
                 <th
-                  key={header} scope="col"
+                  key={header} role="columnheader" scope="col"
                   className={cn("py-1.5 pr-4 font-medium last:pr-0", isNumber ? "text-right" : "text-left")}
                 >
                   {header}
@@ -45,12 +48,15 @@ export function Table<T>({ caption, columns, rows, first = FIRST }: {
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {shown.map((row, index) => (
-              <tr key={index} className="border-b align-top last:border-0">
+              <tr key={index} role="row" className="border-b align-top last:border-0">
                 {columns.map(({ header, cell, isNumber }) => (
-                  <td key={header} className={cn("py-1.5 pr-4 last:pr-0", isNumber && "num text-right whitespace-nowrap")}>
-                    {cell(row)}
+                  <td
+                    key={header} role="cell" data-label={header}
+                    className={cn("py-1.5 pr-4 last:pr-0", isNumber && "num text-right whitespace-nowrap")}
+                  >
+                    <div className="min-w-0">{cell(row)}</div>
                   </td>
                 ))}
               </tr>
@@ -305,7 +311,7 @@ function HeldRows({ held, fileName }: { held: Reading["held_for_review"]; fileNa
           },
           { header: "Label", cell: (item) => <span className="wrap-anywhere">{item.label ?? "None"}</span> },
           { header: "Order", cell: (item) => <span className="num whitespace-nowrap">{item.order_ref ?? "None"}</span> },
-          { header: "Why", cell: (item) => <span className="block min-w-52">{item.detail}</span> },
+          { header: "Why", cell: (item) => <span className="block xl:min-w-52">{item.detail}</span> },
           {
             header: "Amount (AED)", isNumber: true,
             cell: (item) => item.amount === null

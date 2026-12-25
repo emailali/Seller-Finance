@@ -58,6 +58,10 @@ def test_backend_cannot_hard_delete(as_a, table, command):
         "update app.audit_events set event_type = 'changed'",
         "update app.expenses set created_by = gen_random_uuid()",
         "select * from app_migrations.applied",
+        "select * from outreach.leads",
+        "insert into outreach.leads (name, email, region, source) values ('a', 'a@example.com', 'Dubai', 'x')",
+        "update outreach.leads set notes = 'changed'",
+        "delete from outreach.leads",
     ],
 )
 def test_backend_is_refused(as_a, statement):

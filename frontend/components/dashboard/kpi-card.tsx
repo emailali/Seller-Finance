@@ -25,10 +25,10 @@ export function KpiCard({ title, caption, info, value, status, notes = [], empty
   return (
     <Card
       aria-label={title}
-      className={cn("flex min-w-0 flex-col p-4", primary && "border-primary/50 bg-linear-to-b from-primary-tint to-transparent")}
+      className={cn("flex min-w-0 flex-col p-3 sm:p-4", primary && "border-primary/50 bg-linear-to-b from-primary-tint to-transparent")}
     >
       {/* Fixed height keeps the figures on one line when a title wraps. */}
-      <div className="sm:min-h-14">
+      <div className="min-h-18 sm:min-h-14">
         <div className="flex items-start justify-between gap-2">
           <h2 className="text-sm font-medium">{title}</h2>
           <InfoTip about={title}>

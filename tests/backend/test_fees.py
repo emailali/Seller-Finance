@@ -4,7 +4,7 @@ from decimal import Decimal as D
 
 import pytest
 from test_analytics import JANUARY, analytics
-from test_held_rows import decide, done
+from test_held_rows import decide, done, reopen
 from test_identification import NOON_STATEMENT, SETTLEMENT
 from test_importing import saved
 from test_lifecycle import STATEMENT
@@ -88,6 +88,30 @@ def test_a_fee_that_a_member_explained(owner_browser):
         "0.00",
         "3.25",
     )
+
+
+def test_a_decision_that_was_taken_back_counts_nowhere(owner_browser):
+    upload, _ = saved(owner_browser, amazon())
+    done(decide(owner_browser, upload, 11, what="advertising"))
+    done(reopen(owner_browser, upload, 11))
+    assert [n for n in agrees_with_analytics(owner_browser)["names"] if n["is_by_hand"]] == []
+
+
+def test_a_refund_two_weeks_after_the_sale(owner_browser):
+    """What the first statement gave back belongs to that statement."""
+    credit = line("Order", "ItemFees", "Commission", "7.00")
+    saved(owner_browser, settlement(line("Order", "ItemPrice", "Principal", "200.00"), credit))
+    later = FACTS | {
+        "settlement-id": "S-2", "settlement-start-date": "01.02.2026 00:00:00 UTC", "total-amount": "-90.00",
+        "settlement-end-date": "14.02.2026 00:00:00 UTC", "deposit-date": "16.02.2026 00:00:00 UTC",
+    }  # fmt: skip
+    rows = [
+        line("Refund", "ItemPrice", "Principal", "-100.00", settlement_id="S-2", posted_date="05.02.2026"),
+        line("Refund", "ItemFees", "Commission", "10.00", settlement_id="S-2", posted_date="05.02.2026"),
+    ]
+    saved(owner_browser, report(SETTLEMENT, [later, *rows]))
+    (row,) = agrees_with_analytics(owner_browser, **{"from": "2026-02-01", "to": "2026-02-28"})["refunded_products"]
+    assert (row["refunded"], row["fees_given_back"], row["sold"]) == ("100.00", "10.00", "0.00")
 
 
 def test_a_refund_that_names_no_order(owner_browser):

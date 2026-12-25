@@ -1,0 +1,27 @@
+/** On the page and, word for word, in what search engines read. */
+export const FAQ = [
+  {
+    q: "Do you connect to my Amazon.ae or Noon seller account?",
+    a: "No. You download reports from the marketplace and upload them. We never ask for your marketplace password or an API key.",
+  },
+  {
+    q: "Which files can I upload?",
+    a: "CSV and Excel files: Amazon.ae settlements and order reports, and Noon statements, payout summaries and order exports. We are still comparing the formats with live exports, and finish that before the first seller starts.",
+  },
+  {
+    q: "What happens to a row the app does not understand?",
+    a: "It is held for review with the reason, and the rest of the file goes ahead. Held rows are in no total until you say what they are.",
+  },
+  {
+    q: "Will it tell me my net profit?",
+    a: "It shows what is left after marketplace costs, and after product costs once you enter them. We do not call that net profit, because no marketplace report knows all of your costs.",
+  },
+  {
+    q: "Does it file my VAT return?",
+    a: "No. It shows the VAT your reports state, and a range where they say nothing. Your tax adviser decides what goes into the return.",
+  },
+  {
+    q: "What does it cost?",
+    a: "We confirm the package and the billing with you on request, before you pay anything.",
+  },
+] as const;

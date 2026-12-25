@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     client_ip_header: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,60}$")
     session_hours: int = Field(default=12, ge=1, le=24 * 7)
     dev_login_password: SecretStr | None = Field(default=None, min_length=12)
+    # Leads are always saved. With these two they are also emailed.
+    resend_api_key: SecretStr | None = None
+    leads_to: str | None = Field(default=None, pattern=r"^[^\s@<>]{1,64}@[^\s@<>]+\.[^\s@<>]+$")
+    leads_from: str = Field(default="Seller Ledger <onboarding@resend.dev>", pattern=r"^[^\r\n]{3,200}$")
     raw_file_max_age_hours: int = Field(default=24, ge=1, le=24)
 
     @property
@@ -98,6 +102,8 @@ class Settings(BaseSettings):
             problems.append("SUPABASE_URL and SUPABASE_SECRET_KEY go together")
         if self.supabase_url and self.dev_login_password:
             problems.append("DEV_LOGIN_PASSWORD cannot be used together with SUPABASE_URL")
+        if bool(self.resend_api_key) != bool(self.leads_to):
+            problems.append("RESEND_API_KEY and LEADS_TO go together")
         if not self.is_development:
             if self.dev_login_password:
                 problems.append("DEV_LOGIN_PASSWORD is for development only")

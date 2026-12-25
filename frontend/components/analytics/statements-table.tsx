@@ -52,7 +52,7 @@ export function StatementsTable({ data, deduction, picked, onClear, onOrders }: 
         )}
       </div>
       <div className="max-h-[30rem] overflow-auto border-t" tabIndex={0} role="region" aria-label="Table of statements">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm @max-[19rem]:[&_th_span]:whitespace-normal">
           <thead className="sticky top-0 z-10 bg-subtle text-xs">
             <tr>
               <th scope="col" className={cn(head, "pl-5 text-left @max-xl:pl-4")}>Statement</th>

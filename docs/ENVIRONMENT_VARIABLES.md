@@ -20,6 +20,12 @@ Names and rules only. Never put a real value in this file.
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_API_BASE_URL` | Empty for sample data | Staging API | Production API |
 | `NEXT_PUBLIC_USE_SAMPLE_DATA` | Not needed | `true` only for a demo without a backend | **Never set** |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | Empty | Optional | Optional |
+| `NEXT_PUBLIC_SITE_URL` | Empty | Empty means the staging app | Address of the app, for links that search engines show |
+
+`NEXT_PUBLIC_CONTACT_EMAIL` is shown to everyone who opens the site, so it must be an alias such as `hello@` on the product's own
+domain. Addresses at Gmail, Outlook and other personal providers are ignored. Without it the interest form works, and only the
+"copy address" and "open mail app" buttons are missing.
 
 A production build with neither variable stops with an error. If the URL is set, it wins. CI must also fail a production
 deploy that sets `NEXT_PUBLIC_USE_SAMPLE_DATA`.
@@ -41,6 +47,9 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `SUPABASE_URL` | Project address alone, such as `https://abc.supabase.co` | Yes | No |
 | `SUPABASE_SECRET_KEY` | Checks passwords, finds people and reads member emails. Must start with `sb_secret_`. Bypasses RLS | Yes | **Yes** |
 | `CLIENT_IP_HEADER` | Header in which the proxy names the visitor, for the sign-in limits. `X-Forwarded-For` is refused, because visitors can write it themselves | Yes | No |
+| `RESEND_API_KEY` | Emails a notice of each lead through [Resend](https://resend.com/docs/api-reference/emails/send-email). Goes together with `LEADS_TO` | No | **Yes** |
+| `LEADS_TO` | Who gets the notice. It is never shown on a page or written to a log | No | Private |
+| `LEADS_FROM` | Sender of the notice. The default is Resend's test sender, which only reaches the address of the Resend account itself | No | No |
 
 Supabase is [replacing `anon` and `service_role` keys](https://supabase.com/docs/guides/api/api-keys) with publishable and
 secret keys and plans to deprecate the old ones in early 2027, so new work uses the new kind. The frontend needs neither,

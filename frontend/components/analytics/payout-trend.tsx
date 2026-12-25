@@ -164,25 +164,27 @@ function PointTip({ point }: { point: AnalyticsPoint }) {
   );
 }
 
+const AMOUNTS = ["Gross sales", "Net payout", "Held", "VAT on sales", "VAT in fees"];
+
 /** Every figure of the trend, the VAT chart and the small lines, for the eye and for the keyboard. */
 function PointsTable({ points, picked, onPick }: Omit<PointsProps, "areMonths">) {
   return (
-    <div className="mt-4 h-[21rem] overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Figures by date">
-      <table className="w-full text-sm">
+    <div className="mt-4 stack-rows h-[21rem] overflow-auto rounded-lg border [&_tr]:@max-xl:px-3" tabIndex={0} role="region" aria-label="Figures by date">
+      <table role="table" className="w-full text-sm">
         <caption className="sr-only">Figures by date, in AED</caption>
-        <thead className="sticky top-0 z-10 bg-subtle text-xs">
-          <tr>
-            {["Ended", "Gross sales", "Net payout", "Held", "VAT on sales", "VAT in fees", "State"].map((name, index) => (
-              <th key={name} scope="col" className={cn("px-3 py-2 font-medium whitespace-nowrap", index > 0 && index < 6 ? "text-right" : "text-left")}>{name}</th>
+        <thead role="rowgroup" className="sticky top-0 z-10 bg-subtle text-xs">
+          <tr role="row">
+            {["Ended", ...AMOUNTS, "State"].map((name, index) => (
+              <th key={name} role="columnheader" scope="col" className={cn("px-3 py-2 font-medium whitespace-nowrap", index > 0 && index < 6 ? "text-right" : "text-left")}>{name}</th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y">
+        <tbody role="rowgroup" className="divide-y">
           {points.map((point) => {
             const problems = warnings(point);
             return (
-              <tr key={point.from} className={cn("hover:bg-subtle", point.from === picked && "bg-primary-tint")}>
-                <th scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap">
+              <tr key={point.from} role="row" className={cn("hover:bg-subtle", point.from === picked && "bg-primary-tint")}>
+                <th role="rowheader" scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap">
                   <button
                     type="button" aria-pressed={point.from === picked} onClick={() => onPick(point)}
                     className="num rounded-sm underline decoration-border underline-offset-4 hover:decoration-current"
@@ -191,10 +193,10 @@ function PointsTable({ points, picked, onPick }: Omit<PointsProps, "areMonths">)
                   </button>
                 </th>
                 {[point.gross_sales, point.net_payout, point.held_amount, point.vat_on_sales, point.vat_on_fees].map((value, index) => (
-                  <td key={index} className="px-3 py-2 text-right"><Money value={value} currency={false} /></td>
+                  <td key={index} role="cell" data-label={AMOUNTS[index]} className="px-3 py-2 text-right"><Money value={value} currency={false} /></td>
                 ))}
-                <td className="px-3 py-2">
-                  <div className="flex gap-1">
+                <td role="cell" data-label="State" className="px-3 py-2">
+                  <div className="flex flex-wrap justify-end gap-1 @xl:flex-nowrap @xl:justify-start">
                     {problems.map((problem) => <StatusBadge key={problem.label} {...problem} />)}
                     {problems.length === 0 && (point.statements > 0
                       ? <StatusBadge status="matched" label="Matches" />

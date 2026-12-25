@@ -92,7 +92,7 @@ export function OrdersTable({ orders, ref }: OrdersTableProps) {
             aria-busy={loading} tabIndex={0} role="region" aria-label="Table of orders"
             className={cn("max-h-[32rem] overflow-auto border-t transition-opacity", loading && "opacity-60")}
           >
-            <table className="w-full text-sm">
+            <table className="w-full text-sm @max-[19rem]:[&_:is(td,thead_th)]:px-1 @max-[19rem]:[&_th_span]:whitespace-normal">
               <thead className="sticky top-0 z-10 bg-subtle text-xs">
                 <tr>
                   <th scope="col" className={cn(head, "pl-5 text-left @max-xl:pl-4")}>Order and product</th>

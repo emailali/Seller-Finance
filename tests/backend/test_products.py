@@ -127,6 +127,16 @@ def test_the_cost_of_the_day_of_the_sale(january):
     assert [row["effective_from"] for row in one["costs"]] == ["2026-01-06", "2026-01-05", "2025-12-01"]
 
 
+def test_the_day_of_the_order_counts_and_not_the_day_it_was_posted(owner_browser):
+    row = line("Order", "ItemPrice", "Principal", "100.00", sku="M-1", posted_date="09.01.2026")
+    saved(owner_browser, report(SETTLEMENT, [FACTS | {"total-amount": "100.00"}, row]))
+    saved(owner_browser, report(ORDERS, [printed("404-1")]))
+    one = product(owner_browser)
+    cost(owner_browser, one, "10.00", "2026-01-05")
+    cost(owner_browser, one, "40.00", "2026-01-08")
+    assert product(owner_browser)["product_costs"] == "10.00"
+
+
 def test_a_correction(january, owner):
     one = product(january)
     first = cost(january, one)
@@ -240,6 +250,19 @@ def test_a_product_that_costs_nothing_is_a_known_cost(january):
     one = product(january)
     assert (one["cost_state"], one["product_costs"]) == ("known", "0.00")
     assert one["contribution_after_product_costs"] == one["contribution"]
+
+
+def test_a_second_code_of_the_same_shop_is_not_suggested(owner_browser):
+    """The mug of Amazon is the cup of Noon here. The Noon code "MUG" then belongs to something else."""
+    rows = [line("Order", "ItemPrice", "Principal", "50.00", sku=sku) for sku in ("CUP", "MUG")]
+    saved(owner_browser, report(SETTLEMENT, [FACTS | {"total-amount": "100.00"}, *rows]))
+    sales = [
+        noon("Order", "50.00", "-5.00", "-0.25", "44.75", **{"Partner SKU": sku, "Order Nr": sku})
+        for sku in ("CUP", "MUG")
+    ]
+    saved(owner_browser, report(NOON_STATEMENT, sales, ","), "noon")
+    join(owner_browser, product(owner_browser, "CUP", "noon"), product(owner_browser, "MUG"))
+    assert product(owner_browser, "MUG")["same_code_as"] is None
 
 
 def test_sales_that_name_no_product(owner_browser):

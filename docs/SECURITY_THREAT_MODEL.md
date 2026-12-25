@@ -146,6 +146,15 @@ Applies to every export, including one of quarantined lines.
 - OWASP warns that no method is safe in every spreadsheet program, and that Excel can drop the protection when a file is
   saved again.
 
+## The public interest form
+
+The only endpoint that writes without a sign-in. A stolen `app_backend` connection can add leads and read none of them.
+
+- Needs the app's own origin, and a JSON body within the usual limit.
+- 5 messages an hour from one address, and 500 a day in the database for all. A hidden field drops simple bots.
+- The answer is the same for a new, repeated or dropped message, so it shows nothing about who wrote before.
+- The notice by email is plain text, and warns that a stranger typed it.
+
 ## Gate S
 
 No production seller data until every line passes in staging, with evidence.

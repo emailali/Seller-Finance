@@ -97,8 +97,9 @@ test("the bridge leads to the payout, with an exact sum behind the ranges", asyn
   bridge.getByText("Explanation only, not proof of profit");
   const sum = bridge.getByText("Together, whatever the VAT is").parentElement!;
   within(sum).getByText("1,097.50");
-  bridge.getByText(/the ranges move\s+together/);
   assert.equal(bridge.getAllByRole("definition").length, 8);
+  await userEvent.click(bridge.getByRole("button", { name: "About the ranges in this bridge" }));
+  await screen.findByText(/the ranges move\s+together/);
 });
 
 test("a range without a statement shows no zero, and offers the last month that has one", async () => {
@@ -146,7 +147,7 @@ test("flags ask for the range on screen, and link to the place that explains the
     asked.push(query);
     return checkFlags([
       flag("quarantined_lines", { count: 1, amount: "3.25", names: ["S-1"], target: "uploads" }),
-      flag("needs_orders_export", { target: "unmatched_orders" }), flag("missing_cogs", { names: ["CUP"] }),
+      flag("needs_orders_export", { target: "unmatched_orders" }), flag("missing_cogs", { names: ["CUP"], target: "products" }),
     ]);
   };
   show(<AdvisorFlags />);
@@ -154,8 +155,8 @@ test("flags ask for the range on screen, and link to the place that explains the
   screen.getByText(/AED 3.25 is held and in none of the figures. In S-1./);
   assert.deepEqual(Object.keys(asked[0] as object), ["from", "to", "marketplace"]);
   const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
-  assert.deepEqual(links, ["/uploads", "/analytics?orders=unmatched"]);
-  screen.getByText(/No profit after product costs is shown/);
+  assert.deepEqual(links, ["/uploads", "/analytics?orders=unmatched", "/products"]);
+  screen.getByText(/No contribution after product costs is shown without them/);
 });
 
 test("the Overview shows the first eight, and the others on request", async () => {

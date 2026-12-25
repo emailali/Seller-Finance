@@ -305,7 +305,8 @@ def list_payouts(
         fill(cursor, member.organization_id, now)
         found = payouts_of(cursor, member.organization_id, everything, now)
         planned = cursor.execute(
-            """select a.display_name as account, a.marketplace, r.kind, r.state, r.status_text, r.record_ref,
+            """select a.display_name as account, a.marketplace, r.kind, r.state, r.status_text,
+                      coalesce(r.record_ref, r.statement_ref) as record_ref,
                       r.happened_on, r.amount, count(*) over () as total
                from app.side_records r join app.marketplace_accounts a
                  on a.organization_id = r.organization_id and a.id = r.marketplace_account_id

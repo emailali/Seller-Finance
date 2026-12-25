@@ -37,7 +37,7 @@ class SignInLimits:
 
     def start(self, email: str, address: str) -> "Attempt":
         """Counts the attempt, or refuses it with 429. A refused attempt does not make the wait longer."""
-        network = _network(address)
+        network = network_of(address)
         limits: dict[Key, int] = {
             ("pair", email, network): PER_EMAIL_AND_ADDRESS,
             ("address", network): PER_ADDRESS,
@@ -105,7 +105,7 @@ def _too_many(seconds: float) -> AppError:
     )
 
 
-def _network(address: str) -> str:
+def network_of(address: str) -> str:
     """One home or server often has a whole /64 of IPv6 addresses, so those count as one."""
     try:
         parsed = ip_address(address)

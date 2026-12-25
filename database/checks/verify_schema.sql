@@ -113,3 +113,17 @@ select pg_temp.expect_none('every function fixes its search_path', array(
 select pg_temp.expect_none('views run with the rights of the caller', array(
   select relname::text from pg_class where relnamespace = 'app'::regnamespace and relkind = 'v'
     and not coalesce('security_invoker=true' = any (reloptions), false)));
+select pg_temp.expect_none('leads are closed: app_backend can add one and read none', array(
+  select 'app_backend on ' || c.relname from pg_class c
+    where c.relnamespace = 'outreach'::regnamespace and c.relkind in ('r', 'p', 'v')
+      and (has_table_privilege('app_backend', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+        or has_any_column_privilege('app_backend', c.oid, 'SELECT, INSERT, UPDATE') or not c.relrowsecurity)
+  union all
+  select r.rolname || ' on schema outreach' from pg_roles r
+    where r.rolname in ('anon', 'authenticated', 'service_role', 'authenticator')
+      and has_schema_privilege(r.oid, 'outreach', 'USAGE, CREATE')
+  union all
+  select p.proname::text from pg_proc p where p.pronamespace = 'outreach'::regnamespace
+    and (p.proname not in ('save_lead', 'lead_was_emailed') or p.proacl is null
+      or not coalesce(array_to_string(p.proconfig, ',') ~ 'search_path=', false)
+      or exists (select from aclexplode(p.proacl) a where a.grantee not in (p.proowner, 'app_backend'::regrole)))));

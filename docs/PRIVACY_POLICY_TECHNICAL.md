@@ -18,6 +18,12 @@ and the tests below pass. Until then, use planned wording.
 `frontend/components/layout/privacy-dialog.test.tsx` guards this. Change that test and the wording together, only after
 Gate S.
 
+## People who write through the interest form
+
+Name, email, region and notes are saved in `outreach.leads`, apart from the workspaces of customers and from marketplace data. They are
+used to answer the message only, are never written to a log, and are deleted by hand when the person asks or the contact ends. With
+`RESEND_API_KEY` set, a copy goes to the product owner by email through Resend. The form says what happens with the details.
+
 ## Two classes of data
 
 | | Raw files | Normalized records |

@@ -7,6 +7,7 @@ import {
 import { AXIS_TICK } from "@/components/analytics/chart-parts";
 import { Card } from "@/components/shared/card";
 import { Range } from "@/components/shared/figure";
+import { InfoTip } from "@/components/shared/info-tip";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatFilsTick } from "@/lib/analytics";
@@ -58,10 +59,16 @@ export default function PerformanceChart({ points, areMonths }: { points: Overvi
           <h2 id={`${id}-title`} className="font-semibold">Sales, Marketplace Costs and Contribution</h2>
           <p className="text-xs text-muted-foreground">
             AED without VAT, by {areMonths ? "month" : "day"} on which statements ended
-            {points.some(isRange) && ". A band runs from the lowest to the highest possible figure"}
           </p>
         </div>
-        {hasTrend && <Segmented label="Chart view" value={view} onValueChange={setView} options={VIEWS} />}
+        <div className="flex items-center gap-2">
+          {points.some(isRange) && (
+            <InfoTip about="the bands in this chart">
+              <p>A band runs from the lowest to the highest possible figure, where a report does not state the VAT.</p>
+            </InfoTip>
+          )}
+          {hasTrend && <Segmented label="Chart view" value={view} onValueChange={setView} options={VIEWS} />}
+        </div>
       </div>
 
       <div role="group" aria-label="Series to show" className="mt-3 flex flex-wrap gap-1.5">
@@ -130,23 +137,25 @@ export default function PerformanceChart({ points, areMonths }: { points: Overvi
 
 function PointsTable({ points, shown }: { points: OverviewPoint[]; shown: { key: SeriesKey; label: string }[] }) {
   return (
-    <div className="mt-4 max-h-72 overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Figures by statement date">
-      <table className="w-full text-sm">
+    <div className="mt-4 stack-rows max-h-72 overflow-auto rounded-lg border [&_tr]:@max-xl:px-3" tabIndex={0} role="region" aria-label="Figures by statement date">
+      <table role="table" className="w-full text-sm">
         <caption className="sr-only">Figures by statement date in AED</caption>
-        <thead className="sticky top-0 bg-subtle text-xs">
-          <tr>
-            <th scope="col" className="px-3 py-2 text-left font-medium">Ended</th>
+        <thead role="rowgroup" className="sticky top-0 bg-subtle text-xs">
+          <tr role="row">
+            <th role="columnheader" scope="col" className="px-3 py-2 text-left font-medium">Ended</th>
             {shown.map(({ key, label }) => (
-              <th key={key} scope="col" className="px-3 py-2 text-right font-medium">{label}</th>
+              <th key={key} role="columnheader" scope="col" className="px-3 py-2 text-right font-medium">{label}</th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y">
+        <tbody role="rowgroup" className="divide-y">
           {points.map((point) => (
-            <tr key={point.from} className="hover:bg-subtle">
-              <th scope="row" className="num px-3 py-2 text-left align-top font-normal whitespace-nowrap">{formatPeriod(point)}</th>
-              {shown.map(({ key }) => (
-                <td key={key} className="px-3 py-2 text-right align-top"><Range value={point[key]} currency={false} /></td>
+            <tr key={point.from} role="row" className="hover:bg-subtle">
+              <th role="rowheader" scope="row" className="num px-3 py-2 text-left align-top font-normal whitespace-nowrap">{formatPeriod(point)}</th>
+              {shown.map(({ key, label }) => (
+                <td key={key} role="cell" data-label={label} className="px-3 py-2 text-right align-top">
+                  <span><Range value={point[key]} currency={false} /></span>
+                </td>
               ))}
             </tr>
           ))}

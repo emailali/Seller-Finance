@@ -121,7 +121,7 @@ export function Overview() {
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <KpiCard
               title="Net Sales (Ex-VAT)" caption="After refunds and rebates"
               info="Sales less refunds and your discounts, without VAT, on statements that ended in this range."

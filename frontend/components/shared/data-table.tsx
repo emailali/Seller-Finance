@@ -42,7 +42,7 @@ export const Under = ({ children, from }: { children: React.ReactNode; from?: Wi
 export function DataTable({ label, head, children }: { label: string; head: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="max-h-[34rem] overflow-auto border-t" tabIndex={0} role="region" aria-label={label}>
-      <table className="w-full text-sm">
+      <table className="w-full text-sm @max-[19rem]:[&_th_span]:whitespace-normal">
         <thead className="sticky top-0 z-10 bg-subtle text-xs"><tr>{head}</tr></thead>
         <tbody className="divide-y [&>tr]:align-top [&>tr:hover]:bg-subtle">{children}</tbody>
       </table>

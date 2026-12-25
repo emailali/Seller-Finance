@@ -1,0 +1,42 @@
+{
+  "rows": {
+    "read": 17,
+    "converted": 14,
+    "held_for_review": 2
+  },
+  "gross_sales": "595.00",
+  "vat_on_sales": "16.00",
+  "deductions": {
+    "commission": "75.00",
+    "fulfilment": "54.00",
+    "refunds": "95.00"
+  },
+  "net_payout": "387.00",
+  "fee_drag_percent": "21.7",
+  "held": [
+    {
+      "row_number": 17,
+      "label": "Order / ItemFees / Handling correction",
+      "amount": "-36.50",
+      "detail": "The app does not know this label, so it cannot tell what the amount is."
+    },
+    {
+      "row_number": 18,
+      "label": "amount: not clear",
+      "amount": null,
+      "detail": "An amount is missing or cannot be read for certain."
+    }
+  ],
+  "stated_total": "328.50",
+  "read_total": "350.50",
+  "difference": "22.00",
+  "vat_on_sales_range": [
+    "16.00",
+    "24.57"
+  ],
+  "lines_without_vat_facts": 8,
+  "contribution_range": [
+    "361.75",
+    "377.83"
+  ]
+}

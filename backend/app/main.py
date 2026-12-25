@@ -19,6 +19,7 @@ from app import (
     health,
     identification,
     importing,
+    leads,
     lifecycle,
     marketplace_accounts,
     organizations,
@@ -69,6 +70,8 @@ def create_app(
             await run_in_threadpool(app.state.cleanup.stop)
         if database:
             await run_in_threadpool(database.close)
+        if app.state.lead_mail:
+            await run_in_threadpool(app.state.lead_mail.close)
         if isinstance(provider, SupabaseIdentityProvider):
             await run_in_threadpool(provider.close)
         if isinstance(store, SupabaseRawFiles):
@@ -86,6 +89,8 @@ def create_app(
     app.state.sessions = _build_sessions(settings, database)
     app.state.identity_provider = provider
     app.state.sign_in_limits = SignInLimits()
+    app.state.lead_limits = leads.LeadLimits()
+    app.state.lead_mail = leads.build_lead_mail(settings)
     app.state.raw_files = store
     app.state.cleanup = cleanup.Cleanup(database, store) if database else None
     app.state.upload_slots = uploads.UploadSlots()
@@ -120,6 +125,7 @@ def create_app(
         fees,
         products,
         flags,
+        leads,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

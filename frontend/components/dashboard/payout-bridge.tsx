@@ -1,6 +1,6 @@
-import { Info } from "lucide-react";
 import { Card } from "@/components/shared/card";
 import { Range } from "@/components/shared/figure";
+import { InfoTip } from "@/components/shared/info-tip";
 import { BRIDGE_LABEL } from "@/lib/overview";
 import type { BridgeStep } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -16,9 +16,17 @@ export function PayoutBridge({ steps }: { steps: BridgeStep[] }) {
           <h2 id="bridge-title" className="font-semibold">Profit-to-Payout Bridge</h2>
           <p className="text-xs text-muted-foreground">Why the payout differs from your contribution</p>
         </div>
-        <p className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium">
-          <Info className="size-3.5" aria-hidden /> Explanation only, not proof of profit
-        </p>
+        <div className="flex items-center gap-2">
+          <p className="rounded-md border px-2 py-1 text-xs font-medium">Explanation only, not proof of profit</p>
+          {isOpen && (
+            <InfoTip about="the ranges in this bridge">
+              <p>
+                The reports do not say how much of some amounts is VAT. More VAT means less contribution, so the ranges move
+                together and the payout stays exact.
+              </p>
+            </InfoTip>
+          )}
+        </div>
       </div>
       <dl className="mt-4 text-sm">
         {steps.map((step) => (
@@ -35,12 +43,6 @@ export function PayoutBridge({ steps }: { steps: BridgeStep[] }) {
           </div>
         ))}
       </dl>
-      {isOpen && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          The reports do not say how much of some amounts is VAT. More VAT means less contribution, so the ranges move
-          together and the payout stays exact.
-        </p>
-      )}
     </Card>
   );
 }

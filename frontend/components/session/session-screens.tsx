@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronRight, TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { useId, useState } from "react";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { Card } from "@/components/shared/card";
@@ -116,6 +117,12 @@ export function SignIn({ ended, onSignIn }: SignInProps) {
         </TactileButton>
       </form>
       <Problem text={error} />
+      <p className="mt-5 border-t pt-4 text-sm text-muted-foreground">
+        New here?{" "}
+        <Link href="/welcome" className="font-medium text-primary-ink underline underline-offset-4">
+          See what it does and ask for an invitation
+        </Link>
+      </p>
     </Screen>
   );
 }

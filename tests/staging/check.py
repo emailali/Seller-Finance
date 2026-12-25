@@ -146,6 +146,7 @@ def run() -> None:
         overview(a, b)
         payouts(a, b)
         fees_and_products(a, b)
+        leads()
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -694,6 +695,15 @@ def fees_and_products(a: Person, b: Person) -> None:
     check("B cannot take it back", status == 404, status)
     status, _ = a.call("POST", f"/v1/products/costs/{cost['id']}/take-back")
     check("A can take the cost back", status == 204, status)
+
+
+def leads() -> None:
+    """Saves nothing: a lead on staging is a real person who wrote."""
+    lead = {"name": "Staging check", "email": "check@example.com", "region": "Dubai", "source": "check"}
+    status, _ = Person().call("POST", "/v1/leads", lead | {"website": "https://example.com"})
+    check("a visitor can reach the form of the public page", status == 202, status)
+    status, _ = Person().call("POST", "/v1/leads", lead | {"email": "nobody"})
+    check("and a wrong email is refused", status == 422, status)
 
 
 def signing_out(a: Person, b: Person) -> None:

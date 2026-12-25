@@ -360,3 +360,23 @@ export const FLAG_TARGETS = [
   "payouts",
   "products",
 ] as const;
+
+export const LEAD_REGIONS = [
+  "Dubai",
+  "Abu Dhabi",
+  "Sharjah",
+  "Ajman",
+  "Ras Al Khaimah",
+  "Fujairah",
+  "Umm Al Quwain",
+  "Saudi Arabia",
+  "Elsewhere in the GCC",
+  "Elsewhere",
+] as const;
+
+export const LEAD_MARKETPLACES = [
+  "Amazon.ae",
+  "Noon",
+  "Amazon.ae and Noon",
+  "Not selling yet",
+] as const;

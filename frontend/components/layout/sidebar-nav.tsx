@@ -1,9 +1,10 @@
 "use client";
 
 import { LayoutGroup, motion } from "framer-motion";
-import { Calculator } from "lucide-react";
+import { Calculator, Mail } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { AppContact } from "@/components/contact/app-contact";
 import { useExpenses } from "@/components/expenses/expense-provider";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { BRAND, isActive, NAV_LINKS } from "@/lib/navigation";
@@ -89,6 +90,9 @@ export function SidebarNav({ id, onNavigate }: SidebarNavProps) {
 
       <div className="space-y-1 border-t p-3">
         <ThemeToggle />
+        <AppContact>
+          <button type="button" className={navItemClass}><Mail className="size-4" aria-hidden /> Contact us</button>
+        </AppContact>
         <PrivacyDialog />
         <AccountMenu />
       </div>

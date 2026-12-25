@@ -109,6 +109,13 @@ The sign-in code, its limits and the administrator command are built and tested 
 6. Done on 2026-12-24, 37 of 37 passed: run the workflow **Check staging**. It signs in as all three, saves and deletes an invented expense, and tries to cross from one
    organization to the other. It can run again after every deploy.
 
+## Leads from the public page
+
+- **Read them:** Supabase > Table Editor, schema `outreach`, table `leads`. The API can add a lead and cannot read one.
+- **Get an email for each (optional):** make a Resend account with the address that shall get the notices, make an API key with sending
+  access only, and set `RESEND_API_KEY` and `LEADS_TO` on the API service in Render. `emailed_at` in the table shows which went out.
+- **Show a contact address (optional):** set `NEXT_PUBLIC_CONTACT_EMAIL` on the web service to an alias on the domain, and deploy again.
+
 ## Checked live on 2026-12-23 and 2026-12-24
 
 - Both addresses answer over HTTPS. `/ready` passes, so the API reaches the database as `app_backend` and cannot bypass row-level

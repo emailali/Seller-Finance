@@ -226,6 +226,7 @@ runtime by `frontend/lib/contract.ts`.
 | GET `/v1/products?from&to&marketplace` | Products, their costs and what is missing |
 | POST `/v1/products/costs` | `replaces` is the id of a cost from the same day that is corrected. 409 without it |
 | POST `/v1/products/costs/{id}/take-back` | 204 |
+| POST `/v1/leads` | Public, without a sign-in. 202 `{"received":true}` also for a repeated message. 5 an hour from one address, 500 a day in all |
 | POST `/v1/products/join` | `{"account_id","sku","to"}`. `to` null separates the code again |
 | GET, POST `/v1/expenses` | GET returns every live entry. Optional `from` and `to` narrow the actual totals only |
 | PUT, DELETE `/v1/expenses/{id}` | 409 while a live reversal exists. DELETE is soft and answers 204 |

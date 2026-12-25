@@ -9,6 +9,7 @@ from test_held_rows import FILE, ODD
 from test_identification import NOON_NOTED, NOON_PAYOUTS, NOON_STATEMENT, SETTLEMENT
 from test_importing import saved, transaction
 from test_profit_errors import AMAZON, NOON, NOON_LISTED, amazon, save_month
+from test_side_lists import SCHEDULE
 from test_validation import FACTS, LINES, report
 
 
@@ -217,6 +218,43 @@ def test_nothing_is_due(owner_browser):
     assert one(owner_browser)["state"] == "no_deposit_due"
     assert payouts(owner_browser)["totals"]["waiting"] == 0
     assert "unconfirmed_payout" not in by_kind(owner_browser)
+
+
+def test_a_payout_of_exactly_nothing_is_not_waited_for(owner_browser):
+    rows = [row for row in LINES if row["amount"] == "-15.00"]
+    saved(owner_browser, report(SETTLEMENT, [FACTS | {"total-amount": "0.00"}, *rows, rows[0] | {"amount": "15.00"}]))
+    assert (one(owner_browser)["expected"], one(owner_browser)["state"]) == ("0.00", "no_deposit_due")
+
+
+def test_a_reserve_that_came_back(owner_browser):
+    back = LINES[3] | {"amount-description": "Previous Reserve Amount Balance", "amount": "20.00"}
+    saved(owner_browser, report(SETTLEMENT, [FACTS | {"total-amount": "102.50"}, *LINES, back]))
+    page = payouts(owner_browser)
+    for found in (page["totals"], page["payouts"][0]):
+        assert (found["reserve_held"], found["reserve_released"]) == ("7.50", "20.00")
+
+
+def test_a_schedule_is_shown_apart_and_only_as_it_is_now(owner_browser):
+    def schedule(status):
+        row = dict(zip(SCHEDULE, ("S-9", "2026-02-01", "Payout", status, "500", "AED"), strict=True))
+        saved(owner_browser, report(SCHEDULE, [row], ","))
+
+    saved(owner_browser, BALANCED)
+    schedule("Scheduled")
+    before = payouts(owner_browser)
+    assert [(p["record_ref"], p["state"], p["amount"]) for p in before["planned"]] == [("S-9", "pending", "500.00")]
+    assert (before["totals"]["payouts"], before["totals"]["expected"]) == (1, "82.50"), "a plan is in no total"
+    schedule("Paid")
+    february = payouts(owner_browser, **{"from": "2026-02-01", "to": "2026-02-28"})
+    assert [(p["state"], february["planned_total"]) for p in february["planned"]] == [("done", 1)]
+    assert payouts(owner_browser)["planned"] == []
+
+
+def test_the_day_of_the_deposit_is_today_at_the_latest(owner_browser, owner):
+    saved(owner_browser, BALANCED)
+    today, tomorrow = owner.execute("select app.uae_today()::text, (app.uae_today() + 1)::text").fetchone()
+    confirm(owner_browser, one(owner_browser), day=tomorrow, expected=422)
+    confirm(owner_browser, one(owner_browser), day=today)
 
 
 def test_the_page_agrees_with_analytics(owner_browser):

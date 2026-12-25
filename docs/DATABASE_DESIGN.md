@@ -57,6 +57,9 @@ must stay inside the organization.
 Advisor flags are computed from these tables and not stored. Fee-type rules live in versioned backend code, so a
 calculation run can name the exact rules it used.
 
+`outreach.leads` is apart from these. It holds the messages of the interest form, belongs to no organization, and `app_backend` can only
+add to it, through `outreach.save_lead`. Never put `outreach` on the list of schemas that the Data API serves.
+
 ## `sessions`
 
 | Column | Rule |
