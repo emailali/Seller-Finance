@@ -281,7 +281,9 @@ def overdue_files(a: Person) -> None:
     late = [file for file in waiting if datetime.fromisoformat(file["raw_expires_at"]) < now - timedelta(minutes=15)]
     check("no file waits longer than its limit", not late, late)
     expired = [upload for upload in listed["uploads"] if upload["state"] == "expired" and upload["files"]]
-    print(f"      {len(expired)} abandoned uploads of earlier checks have expired, and their files are deleted")
+    # The list ends after the newest ones, so an expired upload can be missing here. Open ones always come first, and
+    # /health/cleanup looks at every file and fails when one is still stored an hour after its limit.
+    print(f"      {len(expired)} of the listed uploads have expired, and {len(waiting)} files are within their limit")
     if not waiting:
         status, upload = a.call("POST", UPLOADS)
         path = f"{UPLOADS}/{upload['id']}/files?file_type=csv" if status == 201 else UPLOADS
