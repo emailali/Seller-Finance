@@ -39,6 +39,12 @@ def test_alive_but_not_ready(client_for, caplog, url):
     assert "pass-word" not in caplog.text
 
 
+def test_the_api_stays_out_of_search_engines(client_for, database_url):
+    client = client_for(database_url)
+    for path in ("/health", "/ready", "/health/cleanup"):
+        assert client.get(path).headers["x-robots-tag"] == "noindex", path
+
+
 def test_ready(client_for, database_url):
     response = client_for(database_url).get("/ready")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})

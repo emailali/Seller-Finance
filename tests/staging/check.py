@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -713,6 +714,55 @@ def leads() -> None:
     check("which cannot sign anyone in", status == 403, status)
 
 
+class Unmoved(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+def seen_by_google(url: str) -> tuple[int, dict[str, str], str]:
+    agent = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    request = urllib.request.Request(url, headers={"User-Agent": agent})
+    try:
+        response = urllib.request.build_opener(Unmoved).open(request, timeout=30)
+    except urllib.error.HTTPError as error:
+        response = error
+    except OSError as error:
+        return 0, {}, str(error)
+    with response:
+        return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read().decode()
+
+
+def search_engines() -> None:
+    status, headers, robots = seen_by_google(f"{SITE}/robots.txt")
+    # A service on Render's free plan answers "Disallow: /" while it sleeps.
+    check("search engines may read the public pages", status == 200 and "Disallow: /" not in robots, robots)
+    status, headers, sitemap = seen_by_google(f"{SITE}/sitemap.xml")
+    check("the sitemap is XML", (status, headers.get("content-type")) == (200, "application/xml"), (status, headers))
+    pages = re.findall(r"<loc>([^<]+)</loc>", sitemap)
+    check("and lists the public pages", f"{SITE}/" in pages and f"{SITE}/guides" in pages, pages)
+    for page in pages:
+        status, headers, text = seen_by_google(page)
+        stated = re.findall(r'<link rel="canonical" href="([^"]+)"', text.split("</head>")[0])
+        good = status == 200 and stated == [page] and "noindex" not in headers.get("x-robots-tag", "")
+        check(f"{page} can be indexed under this address", good, (status, stated))
+    www = SITE.replace("https://", "https://www.")
+    for old, new in {
+        f"{www}/": f"{SITE}/",
+        f"{www}/guides": f"{SITE}/guides",
+        f"{ORIGIN}/welcome": f"{SITE}/",
+        f"{ORIGIN}/guides": f"{SITE}/guides",
+        f"{ORIGIN}/guides/": f"{SITE}/guides",
+        f"{ORIGIN}/guides/seller-ledger": f"{SITE}/guides/seller-ledger",
+    }.items():
+        status, headers, _ = seen_by_google(old)
+        check(
+            f"{old} moved for good", (status, headers.get("location")) == (301, new), (status, headers.get("location"))
+        )
+    for page in ("/", "/analytics", "/uploads"):
+        _, headers, _ = seen_by_google(ORIGIN + page)
+        check(f"{page} of the app stays out of search", "noindex" in headers.get("x-robots-tag", ""), headers)
+
+
 def signing_out(a: Person, b: Person) -> None:
     status, _ = a.call("POST", "/v1/auth/logout")
     check("signing out works", status == 204, status)
@@ -733,6 +783,8 @@ def main() -> int:
         run()
     except Stop as reason:
         check(f"stopped early: {reason}", False)
+    if ORIGIN.startswith("https://"):  # a local run has no public pages
+        search_engines()
     print(f"\n{failures} failed" if failures else "\nall checks passed")
     return 1 if failures else 0
 

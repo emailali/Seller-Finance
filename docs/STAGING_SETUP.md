@@ -140,12 +140,16 @@ Render. `frontend/lib/addresses.ts` decides which page is found where:
 | Asked for | Answer |
 | --- | --- |
 | `ledgerpulse.org/` | The public page |
-| `ledgerpulse.org/welcome`, `app.ledgerpulse.org/welcome` | Moved for good (308) to `ledgerpulse.org/` |
-| `www.ledgerpulse.org/...` | Moved to the same path on `ledgerpulse.org` |
-| `app.ledgerpulse.org/guides/...` and `/sitemap.xml` | Moved to the same path on `ledgerpulse.org` |
+| `/welcome` on any address | Moved (301) to `ledgerpulse.org/` |
+| `www.ledgerpulse.org/...` | Moved to the same path on `ledgerpulse.org`. Render does this before the app sees it |
+| `/guides/...` and `/sitemap.xml` on `app.`, or on the `onrender.com` address | Moved to the same path on `ledgerpulse.org` |
 | `ledgerpulse.org/analytics` and the other pages of the app | Moved to the same path on `app.ledgerpulse.org` |
 
-Google treats a 308 like a 301. The app, its cookie and the API stay on `app.` and `api.`.
+A slash at the end is dropped in the same step. Every address except `ledgerpulse.org` sends `X-Robots-Tag: noindex` with the pages it keeps.
+The app, its cookie and the API stay on `app.` and `api.`. **Check staging** tests all of this as Googlebot.
+
+**`seller-finance-web` needs a paid instance.** On the free plan it sleeps after 15 minutes without a visitor, and Render then answers
+`robots.txt` [with "disallow all"](https://render.com/docs/free) and pages with a loading screen. Google reads that as a ban.
 
 These addresses are the defaults in the code, so no variable is needed in Render. If `NEXT_PUBLIC_SITE_URL` or `NEXT_PUBLIC_APP_URL` is set
 on the web service, or `PUBLIC_SITE_ORIGIN` on the API service, it wins. For another domain, set all three and deploy the API first.

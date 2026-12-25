@@ -44,6 +44,10 @@ def _build_sessions(settings: Settings, database: Database | None) -> Sessions |
     return Sessions(database, settings.session_secret, settings.csrf_secret, settings.session_hours)
 
 
+def _not_in_search_engines(response: Response) -> None:
+    response.headers["X-Robots-Tag"] = "noindex"
+
+
 def _never_cached(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
@@ -78,6 +82,7 @@ def create_app(
 
     app = FastAPI(
         title="Seller finance API",
+        dependencies=[Depends(_not_in_search_engines)],
         lifespan=lifespan,
         # The API description is for developers. It is off wherever other people can reach it.
         openapi_url="/openapi.json" if settings.is_development else None,

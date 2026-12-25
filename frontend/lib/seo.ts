@@ -14,11 +14,13 @@ export const absolute = (path: string) => `${SITE_URL}${path}`;
 
 /** `title` stands as it is, so it needs the name of the product if it should have it. */
 export function publicMetadata(path: string, title: string, description: string, type: "website" | "article" = "website"): Metadata {
+  // The front page states its own address, see FrontPageAddress.
+  const address = path === HOME ? undefined : path;
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: path },
-    openGraph: { type, url: path, siteName: BRAND, title, description, locale: "en_AE" },
+    alternates: { canonical: address },
+    openGraph: { type, url: address, siteName: BRAND, title, description, locale: "en_AE" },
     twitter: { card: "summary_large_image", title, description },
   };
 }
@@ -29,8 +31,11 @@ export const guideMetadata = ({ slug, title, description }: Guide) =>
 const PUBLISHER = { "@id": absolute("/#organization") };
 
 export const organization = {
-  "@type": "Organization", ...PUBLISHER, name: BRAND, url: absolute(HOME), logo: absolute("/icon.svg"),
+  "@type": "Organization", ...PUBLISHER, name: BRAND, url: absolute(HOME), logo: absolute("/logo.png"),
 };
+
+/** The name that search engines show above the address. They read it on the front page only. */
+export const website = { "@type": "WebSite", "@id": absolute("/#website"), name: BRAND, url: absolute(HOME), publisher: PUBLISHER };
 
 export const breadcrumbs = (trail: { name: string; path: string }[]) => ({
   "@type": "BreadcrumbList",

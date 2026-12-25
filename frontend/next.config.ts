@@ -1,13 +1,15 @@
 import type { NextConfig } from "next";
-import { REDIRECTS, REWRITES } from "./lib/site";
+import { HEADERS, REDIRECTS, REWRITES } from "./lib/site";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   redirects: async () => REDIRECTS,
+  // The redirects do it in one step together with the address. In development there are none.
+  skipTrailingSlashRedirect: REDIRECTS.length > 0,
   // Before the pages, because the Overview of the app is at the same path.
   rewrites: async () => ({ beforeFiles: REWRITES, afterFiles: [], fallback: [] }),
   async headers() {
-    return [{
+    return [...HEADERS, {
       // A download, not a page to find in a search.
       source: "/sample-amazon-settlement.csv",
       headers: [{ key: "X-Robots-Tag", value: "noindex" }],

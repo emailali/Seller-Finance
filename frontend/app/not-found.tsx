@@ -11,7 +11,7 @@ export default function NotFound() {
       <Card className="w-full max-w-md">
         <h1 className="font-semibold">There is no page at this address</h1>
         <Link href="/" className="mt-2 inline-block text-sm font-medium text-primary-ink underline underline-offset-4">
-          Go to Overview
+          Go to the front page
         </Link>
       </Card>
     </main>

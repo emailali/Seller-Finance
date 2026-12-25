@@ -49,11 +49,19 @@ describe.each([...pages.keys()])("%s", (path) => {
 
   test("tells search engines and messengers what it is", () => {
     const { metadata } = page;
-    assert.equal(metadata.alternates?.canonical, path);
+    show();
+    const stated = {
+      canonical: document.head.querySelector<HTMLLinkElement>("link[rel=canonical]")?.getAttribute("href"),
+      og: document.head.querySelector("meta[property='og:url']")?.getAttribute("content"),
+    };
+    // Next.js would drop the slash after the domain, and the sitemap has it.
+    if (path === HOME) assert.deepEqual(stated, { canonical: sitemap()[0].url, og: sitemap()[0].url });
+    else assert.deepEqual(stated, { canonical: undefined, og: undefined });
+    assert.equal(metadata.alternates?.canonical, path === HOME ? undefined : path);
     assert.ok(titleOf(page).includes(BRAND));
     assert.ok(titleOf(page).length <= 65, `${titleOf(page).length} characters`);
     assert.ok(metadata.description!.length >= 70 && metadata.description!.length <= 165, `${metadata.description!.length} characters`);
-    assert.equal(metadata.openGraph?.url, path);
+    assert.equal(metadata.openGraph?.url, path === HOME ? undefined : path);
     assert.equal(metadata.openGraph?.title, titleOf(page));
     assert.equal(metadata.robots, undefined);
     assert.ok(existsSync(join("app/(public)", path === HOME ? "welcome" : path, "opengraph-image.tsx")));

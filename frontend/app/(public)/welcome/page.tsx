@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ContactDrawer } from "@/components/contact/contact-drawer";
 import { LeadForm } from "@/components/contact/lead-form";
 import { GuideList } from "@/components/public/guide-page";
+import { FrontPageAddress } from "@/components/public/front-page-address";
 import { JsonLd } from "@/components/public/json-ld";
 import { Money } from "@/components/shared/money";
 import { TactileButton } from "@/components/shared/tactile-button";
@@ -16,7 +17,7 @@ import { guidePath } from "@/lib/guides";
 import { formatAmount } from "@/lib/money";
 import { BRAND, PAYOUT_CHECK } from "@/lib/navigation";
 import { SAMPLE, SAMPLE_FILE, sampleRows } from "@/lib/sample";
-import { application, organization, publicMetadata } from "@/lib/seo";
+import { application, organization, publicMetadata, website } from "@/lib/seo";
 import { HOME, PLANS } from "@/lib/site";
 
 const DESCRIPTION =
@@ -75,7 +76,8 @@ export default function Page() {
   };
   return (
     <>
-      <JsonLd graph={[organization, application(DESCRIPTION), questions]} />
+      <FrontPageAddress />
+      <JsonLd graph={[website, organization, application(DESCRIPTION), questions]} />
       <section className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div>
           <h1 className="text-lg font-semibold text-primary-ink">Amazon.ae and Noon payout reconciliation for UAE sellers</h1>
