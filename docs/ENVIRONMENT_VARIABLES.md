@@ -23,6 +23,9 @@ Names and rules only. Never put a real value in this file.
 | `NEXT_PUBLIC_CONTACT_EMAIL` | Empty | Optional | Optional |
 | `NEXT_PUBLIC_SITE_URL` | Empty | Empty means the staging app | Address of the app, for links that search engines show |
 
+`NEXT_PUBLIC_SITE_URL` is the only place that holds the address of the public pages. Canonical links, the sitemap, `robots.txt`, preview
+images and structured data all follow it. After a move, set it, deploy, and redirect the old addresses with a 301.
+
 `NEXT_PUBLIC_CONTACT_EMAIL` is shown to everyone who opens the site, so it must be an alias such as `hello@` on the product's own
 domain. Addresses at Gmail, Outlook and other personal providers are ignored. Without it the interest form works, and only the
 "copy address" and "open mail app" buttons are missing.

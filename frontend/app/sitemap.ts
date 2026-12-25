@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
-import { SITE_URL } from "@/lib/site";
+import { absolute, PUBLIC_PAGES } from "@/lib/seo";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [{ url: `${SITE_URL}/welcome`, changeFrequency: "monthly", priority: 1 }];
+  return PUBLIC_PAGES.map(({ path, updated }) => ({ url: absolute(path), lastModified: updated }));
 }

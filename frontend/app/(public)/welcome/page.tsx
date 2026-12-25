@@ -1,33 +1,28 @@
 import { Check, Clock } from "lucide-react";
-import type { Metadata } from "next";
 import Link from "next/link";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ContactDrawer } from "@/components/contact/contact-drawer";
 import { LeadForm } from "@/components/contact/lead-form";
-import { BrandMark } from "@/components/shared/brand-mark";
+import { GuideList } from "@/components/public/guide-page";
+import { JsonLd } from "@/components/public/json-ld";
 import { Money } from "@/components/shared/money";
 import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
 import { FAQ } from "@/components/welcome/faq";
 import { LedgerTape } from "@/components/welcome/ledger-tape";
 import { SampleExplorer } from "@/components/welcome/sample-explorer";
+import { guidePath } from "@/lib/guides";
 import { formatAmount } from "@/lib/money";
 import { BRAND } from "@/lib/navigation";
 import { SAMPLE, SAMPLE_FILE, sampleRows } from "@/lib/sample";
+import { application, organization, publicMetadata } from "@/lib/seo";
 import { PLANS } from "@/lib/site";
 
-const TITLE = "Amazon.ae and Noon payout reconciliation for UAE sellers";
 const DESCRIPTION =
-  "See every fee, refund and VAT dirham between your Amazon.ae and Noon sales and your bank. Unclear rows are held for you, never guessed. No marketplace password needed.";
+  "A seller ledger for UAE sellers: every fee, refund and VAT dirham between your Amazon.ae and Noon sales and your bank. Unclear rows are held, never guessed.";
 
-export const metadata: Metadata = {
-  title: { absolute: `${TITLE} | ${BRAND}` },
-  description: DESCRIPTION,
-  alternates: { canonical: "/welcome" },
-  openGraph: { type: "website", url: "/welcome", siteName: BRAND, title: TITLE, description: DESCRIPTION, locale: "en_AE" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
-};
+export const metadata = publicMetadata("/welcome", `${BRAND}: Amazon.ae and Noon payout reconciliation`, DESCRIPTION);
 
 const TEARDOWNS = [
   {
@@ -64,164 +59,175 @@ const FIRST = [
   "Report formats are checked against live Amazon.ae and Noon exports first.",
 ];
 
-const link = "underline-offset-4 hover:text-foreground hover:underline";
+const VAT_TIERS = [
+  { name: "Reported", text: "The marketplace states the VAT in its report." },
+  { name: "Checked", text: "The amount agrees with a tax invoice you uploaded." },
+  { name: "Range", text: "Nothing states it, so you see the lowest and highest it can be." },
+];
+
+const more = "mt-3 inline-block py-1.5 text-sm font-medium underline underline-offset-4";
 
 export default function Page() {
   const rows = sampleRows(readFileSync(join(process.cwd(), "public", SAMPLE_FILE), "utf8"));
   const questions = {
-    "@context": "https://schema.org", "@type": "FAQPage",
+    "@type": "FAQPage",
     mainEntity: FAQ.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
   };
   return (
-    <div className="overflow-x-clip">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(questions).replace(/</g, "\\u003c") }} />
-      <a href="#main" className="fixed top-2 left-2 z-[60] -translate-y-16 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0">
-        Skip to content
-      </a>
-      <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center gap-5 px-4 text-sm text-muted-foreground md:px-6">
-          <span className="mr-auto flex items-center gap-2.5 font-semibold text-foreground"><BrandMark /> {BRAND}</span>
-          <nav aria-label="On this page" className="flex gap-5 max-md:hidden">
-            <a href="#sample" className={link}>Sample</a>
-            <a href="#safety" className={link}>Safety</a>
-            <a href="#pricing" className={link}>Pricing</a>
-            <a href="#questions" className={link}>Questions</a>
-          </nav>
-          <ContactDrawer source="welcome-navbar"><button type="button" className={link}>Contact</button></ContactDrawer>
-          <Link href="/" className={link}>Sign in</Link>
-        </div>
-      </header>
-
-      <main id="main" tabIndex={-1} className="outline-none">
-        <section className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-          <div>
-            <h1 className="text-[clamp(2.1rem,5.2vw,3.6rem)] leading-[1.06] font-semibold tracking-tight text-balance">
-              <span className="sm:block">You sold <span className="num text-primary-ink">{formatAmount(SAMPLE.gross_sales)}</span>.</span>{" "}
-              <span className="sm:block">The bank got <span className="num">{formatAmount(SAMPLE.stated_total)}</span>.</span>{" "}
-              <span className="sm:block">Where did the rest go?</span>
-            </h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
-              {BRAND} reads your Amazon.ae and Noon reports and accounts for every dirham between the sale and your bank.
-              What it cannot explain, it shows you. It never guesses.
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
-              <TactileButton href="#invitation" size="lg" className="hover:bg-primary-hover">Ask for an invitation</TactileButton>
-              <a href="#sample" className="text-sm font-medium underline underline-offset-4">Try it on a sample file</a>
-            </div>
-            <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
-              {["No marketplace password", "No API access", "Buyer details left out"].map((text) => (
-                <li key={text} className="flex items-center gap-1.5"><Check className="size-4 text-primary-ink" aria-hidden /> {text}</li>
-              ))}
-            </ul>
+    <>
+      <JsonLd graph={[organization, application(DESCRIPTION), questions]} />
+      <section className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div>
+          <h1 className="text-lg font-semibold text-primary-ink">The seller ledger for Amazon.ae and Noon payouts</h1>
+          <p className="mt-3 text-[clamp(2.1rem,5.2vw,3.6rem)] leading-[1.06] font-semibold tracking-tight text-balance">
+            <span className="sm:block">You sold <span className="num">{formatAmount(SAMPLE.gross_sales)}</span>.</span>{" "}
+            <span className="sm:block">The bank got <span className="num">{formatAmount(SAMPLE.stated_total)}</span>.</span>{" "}
+            <span className="sm:block">Where did the rest go?</span>
+          </p>
+          <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground">
+            {BRAND} reads your Amazon.ae and Noon reports and accounts for every dirham between the sale and your bank.
+            What it cannot explain, it shows you. It never guesses.
+          </p>
+          <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+            <TactileButton href="#invitation" size="lg" className="hover:bg-primary-hover">Ask for an invitation</TactileButton>
+            <a href="#sample" className="py-1.5 text-sm font-medium underline underline-offset-4">Try it on a sample file</a>
           </div>
-          <LedgerTape report={SAMPLE} />
-        </section>
-
-        <section id="sample" className="scroll-mt-16 border-t bg-card/40">
-          <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-            <h2 className="mb-6 text-2xl font-semibold tracking-tight md:text-3xl">Take the same statement apart yourself</h2>
-            <SampleExplorer report={SAMPLE} rows={rows} />
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Three quiet ways money goes missing</h2>
-          <div className="mt-6 grid gap-4 md:grid-cols-3">
-            {TEARDOWNS.map(({ title, text, label, amount }) => (
-              <article key={title} className="flex flex-col rounded-xl border bg-card p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="font-semibold">{title}</h3>
-                  <span className="rounded-md border border-dashed px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Example</span>
-                </div>
-                <p className="mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{text}</p>
-                <p className="mt-auto flex items-baseline justify-between gap-3 border-t border-dashed pt-3 text-xs text-muted-foreground">
-                  {label} <Money value={amount.replace(",", "")} className="text-base font-semibold text-foreground" />
-                </p>
-              </article>
+          <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
+            {["No marketplace password", "No API access", "Buyer details left out"].map((text) => (
+              <li key={text} className="flex items-center gap-1.5"><Check className="size-4 text-primary-ink" aria-hidden /> {text}</li>
             ))}
-          </div>
-        </section>
+          </ul>
+        </div>
+        <LedgerTape report={SAMPLE} />
+      </section>
 
-        <section className="border-t">
-          <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-            <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">From download to bank in three steps</h2>
-            <ol className="mt-6 grid gap-6 md:grid-cols-3">
-              {STEPS.map(({ title, text }, index) => (
-                <li key={title} className="border-t-2 border-primary/60 pt-4">
-                  <h3 className="font-semibold"><span className="num mr-2 text-primary-ink">{index + 1}</span>{title}</h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{text}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
+      <section id="sample" className="scroll-mt-16 border-t bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="mb-6 text-2xl font-semibold tracking-tight md:text-3xl">Take the same statement apart yourself</h2>
+          <SampleExplorer report={SAMPLE} rows={rows} />
+        </div>
+      </section>
 
-        <section id="safety" className="scroll-mt-16 border-t bg-card/40">
-          <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-            <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">What happens to your files</h2>
-            <div className="mt-6 grid gap-8 md:grid-cols-2">
-              <Promises title="How it works today" icon={<Check className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />} items={TODAY} />
-              <Promises title="Before your first real file" icon={<Clock className="mt-0.5 size-4 shrink-0 text-status-estimated" aria-hidden />} items={FIRST} />
-            </div>
-          </div>
-        </section>
-
-        <section id="pricing" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-14 md:px-6 md:py-18">
-          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Pricing</h2>
-          <div className="mt-6 grid divide-y rounded-xl border bg-card md:grid-cols-3 md:divide-x md:divide-y-0">
-            {PLANS.map(({ name, line: text }) => (
-              <div key={name} className="flex flex-col p-6">
-                <h3 className="text-sm font-medium text-muted-foreground">{name}</h3>
-                <p className="mt-2 mb-6 text-xl leading-snug font-semibold tracking-tight text-balance">{text}</p>
-                <ContactDrawer source={`pricing-${name.toLowerCase()}`} notes={`I would like to know more about the ${name} package.\n\n`}>
-                  <Button variant="outline" className="mt-auto w-fit">Ask about {name}</Button>
-                </ContactDrawer>
+      <section className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
+        <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Three quiet ways money goes missing</h2>
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          {TEARDOWNS.map(({ title, text, label, amount }) => (
+            <article key={title} className="flex flex-col rounded-xl border bg-card p-5">
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="font-semibold">{title}</h3>
+                <span className="rounded-md border border-dashed px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Example</span>
               </div>
+              <p className="mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{text}</p>
+              <p className="mt-auto flex items-baseline justify-between gap-3 border-t border-dashed pt-3 text-xs text-muted-foreground">
+                {label} <Money value={amount.replace(",", "")} className="text-base font-semibold text-foreground" />
+              </p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="border-t">
+        <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Marketplace payout reconciliation in three steps</h2>
+          <ol className="mt-6 grid gap-6 md:grid-cols-3">
+            {STEPS.map(({ title, text }, index) => (
+              <li key={title} className="border-t-2 border-primary/60 pt-4">
+                <h3 className="font-semibold"><span className="num mr-2 text-primary-ink">{index + 1}</span>{title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{text}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      <section className="border-t">
+        <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Held rows and UAE VAT, without guesses</h2>
+          <div className="mt-6 grid gap-10 md:grid-cols-2">
+            <div>
+              <h3 className="font-semibold">A held row waits for you</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                A charge the app does not know, or an amount it cannot read, goes into a list with the reason. It is in no total
+                until you say what it is, and your decision stays on record.
+              </p>
+              <Link href={guidePath("seller-ledger")} className={more}>What a seller ledger is, and where held rows fit in</Link>
+            </div>
+            <div>
+              <h3 className="font-semibold">VAT comes in three tiers</h3>
+              <dl className="mt-2 space-y-2 text-sm leading-relaxed text-muted-foreground">
+                {VAT_TIERS.map(({ name, text }) => (
+                  <div key={name} className="grid grid-cols-[5.5rem_1fr]"><dt className="font-medium text-foreground">{name}</dt><dd>{text}</dd></div>
+                ))}
+              </dl>
+              <Link href={guidePath("uae-vat-marketplace-sellers")} className={more}>How to read UAE VAT in your marketplace reports</Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="safety" className="scroll-mt-16 border-t bg-card/40">
+        <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">What happens to your files</h2>
+          <div className="mt-6 grid gap-8 md:grid-cols-2">
+            <Promises title="How it works today" icon={<Check className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />} items={TODAY} />
+            <Promises title="Before your first real file" icon={<Clock className="mt-0.5 size-4 shrink-0 text-status-estimated" aria-hidden />} items={FIRST} />
+          </div>
+        </div>
+      </section>
+
+      <section id="pricing" className="mx-auto max-w-6xl scroll-mt-16 px-4 py-14 md:px-6 md:py-18">
+        <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Pricing</h2>
+        <div className="mt-6 grid divide-y rounded-xl border bg-card md:grid-cols-3 md:divide-x md:divide-y-0">
+          {PLANS.map(({ name, line: text }) => (
+            <div key={name} className="flex flex-col p-6">
+              <h3 className="text-sm font-medium text-muted-foreground">{name}</h3>
+              <p className="mt-2 mb-6 text-xl leading-snug font-semibold tracking-tight text-balance">{text}</p>
+              <ContactDrawer source={`pricing-${name.toLowerCase()}`} notes={`I would like to know more about the ${name} package.\n\n`}>
+                <Button variant="outline" className="mt-auto w-fit">Ask about {name}</Button>
+              </ContactDrawer>
+            </div>
+          ))}
+        </div>
+        <p className="mt-3 text-sm text-muted-foreground">Tailored to your store volume — lock in your founding rate before anything is billed.</p>
+      </section>
+
+      <section id="questions" className="scroll-mt-16 border-t">
+        <div className="mx-auto max-w-3xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Questions sellers ask</h2>
+          <div className="mt-6 divide-y border-y">
+            {FAQ.map(({ q, a }) => (
+              <details key={q} className="group py-4">
+                <summary className="flex cursor-pointer list-none items-start justify-between gap-4 font-medium [&::-webkit-details-marker]:hidden">
+                  {q}
+                  <span aria-hidden className="num text-muted-foreground transition-transform group-open:rotate-45">+</span>
+                </summary>
+                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{a}</p>
+              </details>
             ))}
           </div>
-          <p className="mt-3 text-sm text-muted-foreground">Tailored to your store volume — lock in your founding rate before anything is billed.</p>
-        </section>
-
-        <section id="questions" className="scroll-mt-16 border-t">
-          <div className="mx-auto max-w-3xl px-4 py-14 md:px-6 md:py-18">
-            <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Questions sellers ask</h2>
-            <div className="mt-6 divide-y border-y">
-              {FAQ.map(({ q, a }) => (
-                <details key={q} className="group py-4">
-                  <summary className="flex cursor-pointer list-none items-start justify-between gap-4 font-medium [&::-webkit-details-marker]:hidden">
-                    {q}
-                    <span aria-hidden className="num text-muted-foreground transition-transform group-open:rotate-45">+</span>
-                  </summary>
-                  <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{a}</p>
-                </details>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section id="invitation" className="scroll-mt-16 border-t bg-card/40">
-          <div className="mx-auto grid max-w-6xl gap-8 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-            <div>
-              <h2 className="text-2xl font-semibold tracking-tight text-balance md:text-3xl">Find out where yours went</h2>
-              <p className="mt-3 max-w-md leading-relaxed text-muted-foreground">
-                Accounts are by invitation. Tell us where you sell, and we write back when your place is ready.
-              </p>
-            </div>
-            <LeadForm source="welcome" submitLabel="Ask for an invitation" className="relative rounded-xl border bg-card p-5 md:p-6" />
-          </div>
-        </section>
-      </main>
-
-      <footer className="border-t">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-8 text-xs text-muted-foreground md:px-6">
-          <span className="mr-auto max-w-lg">
-            {BRAND} is independent. It is not part of, or endorsed by, Amazon or Noon. Their names belong to them.
-          </span>
-          <ContactDrawer source="welcome-footer"><button type="button" className={link}>Contact us</button></ContactDrawer>
-          <Link href="/" className={link}>Sign in</Link>
         </div>
-      </footer>
-    </div>
+      </section>
+
+      <section className="border-t">
+        <div className="mx-auto max-w-3xl px-4 py-14 md:px-6 md:py-18">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Do it by hand first, if you like</h2>
+          <p className="mt-3 leading-relaxed text-muted-foreground">These guides show every step on example figures. They are free, and you need no account.</p>
+          <GuideList className="mt-6" />
+        </div>
+      </section>
+
+      <section id="invitation" className="scroll-mt-16 border-t bg-card/40">
+        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <div>
+            <h2 className="text-2xl font-semibold tracking-tight text-balance md:text-3xl">Find out where yours went</h2>
+            <p className="mt-3 max-w-md leading-relaxed text-muted-foreground">
+              Accounts are by invitation. Tell us where you sell, and we write back when your place is ready.
+            </p>
+          </div>
+          <LeadForm source="welcome" submitLabel="Ask for an invitation" className="relative rounded-xl border bg-card p-5 md:p-6" />
+        </div>
+      </section>
+    </>
   );
 }
 

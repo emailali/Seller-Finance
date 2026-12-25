@@ -7,7 +7,17 @@ import uuid
 import httpx2
 import pytest
 from app.errors import AppError
-from app.leads import PER_ADDRESS, WINDOW_SECONDS, LeadLimits, LeadMail
+from app.lead_filter import refusal, suspicion
+from app.leads import (
+    DAY_SECONDS,
+    PER_ADDRESS,
+    PER_DAY,
+    PER_EMAIL,
+    SUSPECTED_PER_DAY,
+    WINDOW_SECONDS,
+    LeadLimits,
+    LeadMail,
+)
 from app.settings import SettingsError, load_settings
 from psycopg import errors
 from pydantic import SecretStr
@@ -167,12 +177,89 @@ def test_the_limit_ends_after_an_hour_and_counts_each_address():
     now = [0.0]
     limits = LeadLimits(lambda: now[0])
     for _ in range(PER_ADDRESS):
-        limits.count("2001:db8::1")
+        limits.count("2001:db8::1", uuid.uuid4().hex)
     with pytest.raises(AppError):
-        limits.count("2001:db8::2")  # one home has all of these addresses
-    limits.count("192.0.2.1")
+        limits.count("2001:db8::2", "a")  # one home has all of these addresses
+    limits.count("192.0.2.1", "a")
     now[0] = WINDOW_SECONDS + 1.0
-    limits.count("2001:db8::1")
+    limits.count("2001:db8::1", "a")
+
+
+def test_one_email_address_can_send_only_a_few_from_anywhere():
+    limits = LeadLimits(lambda: 0.0)
+    for number in range(PER_EMAIL):
+        limits.count(f"192.0.2.{number}", "a@example.com")
+    with pytest.raises(AppError):
+        limits.count("198.51.100.1", "a@example.com")
+    limits.count("198.51.100.1", "b@example.com")
+
+
+def test_a_wave_of_junk_leaves_room_for_real_messages():
+    now = [0.0]
+    limits = LeadLimits(lambda: now[0])
+    for _ in range(SUSPECTED_PER_DAY):
+        limits.count_for_today(suspected=True)
+    with pytest.raises(AppError, match="Too many messages today") as problem:
+        limits.count_for_today(suspected=True)
+    assert problem.value.headers == {"Retry-After": str(DAY_SECONDS)}
+    for _ in range(PER_DAY - SUSPECTED_PER_DAY):
+        limits.count_for_today(suspected=False)
+    with pytest.raises(AppError):
+        limits.count_for_today(suspected=False)
+    now[0] = DAY_SECONDS + 1.0
+    limits.count_for_today(suspected=True)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"name": "Win money https://spam.example"}, "only your name"),
+        ({"name": "<b>Mona</b>"}, "only your name"),
+        ({"notes": "See <a href=x>this</a>"}, "plain text"),
+        ({"notes": "[url=x]cheap[/url]"}, "plain text"),
+        ({"notes": "http://a.example www.b.example https://c.example"}, "2 links or fewer"),
+    ],
+)
+def test_an_advert_is_refused_with_what_to_change(mailbox, browser, owner, change, reason):
+    body = lead(**change)
+    answer = browser().post("/v1/leads", json=body)
+    assert (answer.status_code, reason in answer.json()["detail"]) == (422, True)
+    assert (saved(owner, body["email"]), mailbox.sent) == ([], [])
+
+
+def test_suspected_junk_still_arrives_and_says_so(mailbox, browser, owner):
+    """It may be a real person, so it is never thrown away in silence."""
+    body = lead(name="Mona", notes="this is SHIT")
+    assert browser().post("/v1/leads", json=body).status_code == 202
+    ((message, _),) = mailbox.sent
+    assert message["subject"] == "Possible junk from the website"
+    assert message["text"].startswith("This looks like junk, because it has a rude word.")
+    assert body["email"] in message["text"]
+    assert [row[-1] for row in saved(owner, body["email"])] == [True]
+
+
+@pytest.mark.parametrize(
+    ("name", "email", "notes"),
+    [
+        ("12345", "a@example.com", ""), ("Mona", "a@mailinator.com", ""), ("Mona", "a@example.com", "aaaaaaaaaaaa"),
+        ("Dick", "a@example.com", ""), ("Mona", "a@example.com", "Fucking hell"),
+    ],
+)  # fmt: skip
+def test_what_looks_like_junk(name, email, notes):
+    assert suspicion(name, email, notes)
+    assert refusal(name, notes) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "notes"),
+    [
+        ("منى الهاشمي", "أبيع على نون وأمازون"), ("Li", ""), ("Zoë O'Neil-Smith", "Scunthorpe & Dickson Trading LLC"),
+        ("Mona", "My shops: https://www.noon.com/shop and https://amazon.ae/shops/x. 3 < 5, 100% of AED 12,000.00"),
+        ("Mona", "Order 404-0000000-0000001 is missing.\n----\nThanks!!!"), ("Mr. Cockburn", "Sales up 5% :-)"),
+    ],
+)  # fmt: skip
+def test_real_sellers_are_left_alone(name, notes):
+    assert (refusal(name, notes), suspicion(name, "a@example.com", notes)) == (None, None)
 
 
 def test_a_flood_from_many_addresses_stops_for_the_day(api, browser, owner):

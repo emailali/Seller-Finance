@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, test, vi } from "vitest";
+import Layout from "@/app/(public)/layout";
 import Page from "@/app/(public)/welcome/page";
 import { sumAmounts } from "@/lib/money";
 import { SAMPLE, sampleRows } from "@/lib/sample";
@@ -14,7 +15,7 @@ vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect()
 afterEach(cleanup);
 
 test("the ledger at the top adds up to what the bank got", () => {
-  render(<Page />);
+  render(<Layout><Page /></Layout>);
   const tape = within(screen.getByText("One statement, two weeks").closest("figure")!);
   const values = [...tape.getByText("Products sold").closest("dl")!.querySelectorAll("data")].map((one) => one.value);
   const [sold, vat, commission, fulfilment, refunds, explained, held, missing, paid] = values;
@@ -24,7 +25,7 @@ test("the ledger at the top adds up to what the bank got", () => {
 });
 
 test("each view points at the rows it is about", async () => {
-  const { container } = render(<Page />);
+  const { container } = render(<Layout><Page /></Layout>);
   const lit = () => [...container.querySelectorAll("tr[data-lit]")].map((row) => row.querySelector("td")!.textContent);
   assert.deepEqual(lit(), ["5", "6", "8", "9", "12", "13", "16"], "with the commission that came back");
   await userEvent.click(screen.getByRole("radio", { name: "Held rows" }));
@@ -41,7 +42,7 @@ test("the rows on the page are the ones of the file", () => {
 
 /** The owner chose what the page leaves out (D25). What it says about files stays a plan until the security gate. */
 test("the page promises nothing that is not true yet", () => {
-  const { container } = render(<Page />);
+  const { container } = render(<Layout><Page /></Layout>);
   container.querySelector("script")!.remove();
   const text = container.textContent ?? "";
   assert.match(text, /Before your first real file/);
@@ -58,9 +59,10 @@ test("the page promises nothing that is not true yet", () => {
 });
 
 test("search engines read the same answers as people", () => {
-  const { container } = render(<Page />);
+  const { container } = render(<Layout><Page /></Layout>);
   const data = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent!);
-  assert.deepEqual(data.mainEntity.map((one: { name: string }) => one.name), FAQ.map(({ q }) => q));
+  const questions = data["@graph"].find((one: { "@type": string }) => one["@type"] === "FAQPage");
+  assert.deepEqual(questions.mainEntity.map((one: { name: string }) => one.name), FAQ.map(({ q }) => q));
   for (const { a } of FAQ) screen.getByText(a);
 });
 

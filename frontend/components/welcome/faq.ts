@@ -1,6 +1,10 @@
 /** On the page and, word for word, in what search engines read. */
 export const FAQ = [
   {
+    q: "What is a seller ledger?",
+    a: "A list of everything that moves money on your marketplace accounts, one line for each sale, refund, fee and payout. Its lines add up to what arrived in your bank, or show you what is missing.",
+  },
+  {
     q: "Do you connect to my Amazon.ae or Noon seller account?",
     a: "No. You download reports from the marketplace and upload them. We never ask for your marketplace password or an API key.",
   },

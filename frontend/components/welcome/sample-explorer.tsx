@@ -3,7 +3,6 @@
 import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Money } from "@/components/shared/money";
-import { Segmented } from "@/components/shared/segmented";
 import { negate, sumAmounts, toPlotFils } from "@/lib/money";
 import { SAMPLE_FILE, type SampleReport, type SampleRow } from "@/lib/sample";
 import { cn } from "@/lib/utils";
@@ -33,10 +32,19 @@ export function SampleExplorer({ report, rows }: { report: SampleReport; rows: S
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-3 border-b p-4">
-        <Segmented label="What to look at" value={view} onValueChange={setView} options={VIEWS} className="max-sm:w-full" />
+        {/* Plain radio buttons, so this page needs no library for them */}
+        <fieldset className="flex rounded-lg border bg-subtle p-0.5 max-sm:w-full">
+          <legend className="sr-only">What to look at</legend>
+          {VIEWS.map(({ value, label }) => (
+            <label key={value} className="flex h-8 flex-1 cursor-pointer items-center justify-center rounded-md border border-transparent px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground has-checked:border-border has-checked:bg-card has-checked:text-foreground has-checked:shadow-xs has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
+              <input type="radio" name="sample-view" value={value} checked={view === value} onChange={() => setView(value)} className="sr-only" />
+              {label}
+            </label>
+          ))}
+        </fieldset>
         <a
           href={SAMPLE_FILE} download
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground sm:ml-auto"
+          className="inline-flex items-center gap-1.5 py-1.5 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground sm:ml-auto"
         >
           <Download className="size-3.5" aria-hidden /> Download the invented file (CSV)
         </a>
@@ -107,14 +115,12 @@ function FeesView({ report }: { report: SampleReport }) {
     <Finding title={`${report.fee_drag_percent}% of sales went to fees before a single refund`}>
       <dl className="space-y-3">
         {parts.map(({ label, value, color }) => (
-          <div key={label}>
-            <div className="flex justify-between gap-3">
-              <dt>{label}</dt>
-              <dd><Money value={value} className="text-foreground" /></dd>
-            </div>
-            <div aria-hidden className="mt-1 h-1.5 rounded-full bg-subtle">
+          <div key={label} className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+            <dt>{label}</dt>
+            <dd><Money value={value} className="text-foreground" /></dd>
+            <dd aria-hidden className="col-span-2 h-1.5 rounded-full bg-subtle">
               <div className={cn("h-full rounded-full", color)} style={{ width: `${(toPlotFils(value) / whole) * 100}%` }} />
-            </div>
+            </dd>
           </div>
         ))}
       </dl>

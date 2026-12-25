@@ -142,6 +142,7 @@ All approved by the product owner on 2026-12-23.
 | D24 | Contact is a form that saves a lead. A personal mailbox is never published |
 | D25 | On 2026-12-25 the product owner removed the "invented data" notes and the record-keeping note from the public page, and the three example cards got an "Example" tag. Both stay inside the app, and what the page says about real files stays a plan until Gate S |
 | D26 | The form thanks a visitor only when the email service took the message. Before, it did so once the message was saved, and the first test message of the owner was saved and never emailed |
+| D27 | Junk on the interest form is delivered under its own subject and not thrown away, unless it is an advert that the visitor can correct. The public pages keep the address of the staging app until the product owner names another |
 
 ## Days 1 to 30
 
@@ -202,6 +203,10 @@ All approved by the product owner on 2026-12-23.
   2026-12-25. The sample on the page is a real reading of `public/sample-amazon-settlement.csv` by the app, which
   `tests/backend/test_public_sample.py` compares. 42 errors planted in the code of Days 24 to 26 and the form are all caught, eight of them
   by tests that were added for them
+- [x] Search visibility, asked for on 2026-12-25: `/guides` with four guides, one list of public pages (`lib/seo.ts`) for the sitemap and
+  the tests, structured data without invented prices or ratings, and no animation library on the public pages (309 KB instead of 471 KB).
+  Facts about Noon, Amazon and VAT in the guides were checked against the linked pages on that day. Check them again when a guide changes,
+  and set its `updated` date in `lib/guides.ts`
 - [ ] Day 27: exports with formula escaping
 
 **Release**

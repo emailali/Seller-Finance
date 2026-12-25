@@ -1,5 +1,6 @@
 "use client";
 
+import { MotionConfig } from "framer-motion";
 import { Suspense } from "react";
 import { ExpenseProvider } from "@/components/expenses/expense-provider";
 import { FiltersProvider } from "@/components/layout/filters-provider";
@@ -9,13 +10,15 @@ import { SessionProvider } from "@/components/session/session-provider";
 export function Providers({ children }: { children: React.ReactNode }) {
   // The date range depends on today, so it renders per visit, not at build time.
   return (
-    <Suspense fallback={<ShellFallback />}>
-      <SessionProvider fallback={<ShellFallback />}>
-        <FiltersProvider>
-          <ExpenseProvider>{children}</ExpenseProvider>
-        </FiltersProvider>
-      </SessionProvider>
-    </Suspense>
+    <MotionConfig reducedMotion="user">
+      <Suspense fallback={<ShellFallback />}>
+        <SessionProvider fallback={<ShellFallback />}>
+          <FiltersProvider>
+            <ExpenseProvider>{children}</ExpenseProvider>
+          </FiltersProvider>
+        </SessionProvider>
+      </Suspense>
+    </MotionConfig>
   );
 }
 

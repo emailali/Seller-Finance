@@ -151,7 +151,12 @@ Applies to every export, including one of quarantined lines.
 The only endpoint that writes without a sign-in. A stolen `app_backend` connection can add leads and read none of them.
 
 - Needs the app's own origin, and a JSON body within the usual limit.
-- 5 messages an hour from one address, and 500 a day in the database for all. A hidden field drops simple bots.
+- 5 messages an hour from one address, and 5 an hour that give one email address. 80 a day for all, because Resend's free plan takes 100
+  emails a day. The database stops at 500 a day whatever the API does. A hidden field drops simple bots.
+- Refused, with what to change: a link or HTML in the name, HTML or link codes in the message, more than 2 links.
+- Only suspected (`lead_filter.py`): throwaway mailboxes, rude words, names without letters, one character repeated. These are still saved
+  and emailed, as "Possible junk from the website", because losing a real seller is worse. 10 a day, so they leave room for real ones.
+- The counts are in memory, like the sign-in limits, and start again with each deploy.
 - The answer is the same for a new, repeated or dropped message that was emailed. An error names the status code of the email service,
   and never an address.
 - The notice by email is plain text, and warns that a stranger typed it.

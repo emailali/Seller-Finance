@@ -24,6 +24,7 @@ from pydantic import AfterValidator, BaseModel, Field, SecretStr
 from app.auth import Email
 from app.database import Database
 from app.errors import AppError
+from app.lead_filter import refusal, suspicion
 from app.requests import RequestBody, not_blank, storable
 from app.settings import Settings
 from app.sign_in_limits import client_address, network_of
@@ -31,8 +32,13 @@ from app.sign_in_limits import client_address, network_of
 logger = logging.getLogger(__name__)
 
 PER_ADDRESS = 5
+PER_EMAIL = 5
 WINDOW_SECONDS = 60 * 60
-_ADDRESSES_KEPT = 10_000
+DAY_SECONDS = 24 * 60 * 60
+# Resend's free plan takes 100 emails a day. Past that it would refuse the leads that matter too.
+PER_DAY = 80
+SUSPECTED_PER_DAY = 10
+_KEYS_KEPT = 10_000
 
 Region = Literal[
     "Dubai",
@@ -79,23 +85,35 @@ class LeadLimits:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
-        self._sent: dict[str, list[float]] = {}
+        self._sent: dict[tuple[str, str], list[float]] = {}
 
-    def count(self, address: str) -> None:
-        network = network_of(address)
+    def count(self, address: str, email: str) -> None:
+        """Every try counts, also one that is refused later on."""
+        self._take(
+            {("address", network_of(address)): PER_ADDRESS, ("email", email): PER_EMAIL},
+            WINDOW_SECONDS,
+            "Too many messages from this connection or email address. Please try again in an hour.",
+        )
+
+    def count_for_today(self, suspected: bool) -> None:
+        """Suspected junk has a small share of its own, so a wave of it leaves room for real messages."""
+        limits = {("day", "all"): PER_DAY}
+        if suspected:
+            limits["day", "suspected"] = SUSPECTED_PER_DAY
+        self._take(limits, DAY_SECONDS, "Too many messages today. Please copy yours and try again tomorrow.")
+
+    def _take(self, limits: dict[tuple[str, str], int], window: int, problem: str) -> None:
+        """One from each, or none and a 429."""
         with self._lock:
             now = self._clock()
-            if len(self._sent) >= _ADDRESSES_KEPT:
-                self._sent = {key: times for key, times in self._sent.items() if times[-1] > now - WINDOW_SECONDS}
-            recent = [moment for moment in self._sent.get(network, []) if moment > now - WINDOW_SECONDS]
-            if len(recent) >= PER_ADDRESS:
-                wait = math.ceil(recent[0] + WINDOW_SECONDS - now)
-                raise AppError(
-                    "Too many messages from this connection. Please try again in an hour.",
-                    429,
-                    {"Retry-After": str(max(1, wait))},
-                )
-            self._sent[network] = [*recent, now]
+            if len(self._sent) >= _KEYS_KEPT:
+                self._sent = {key: times for key, times in self._sent.items() if times[-1] > now - DAY_SECONDS}
+            recent = {key: [moment for moment in self._sent.get(key, []) if moment > now - window] for key in limits}
+            waits = [recent[key][0] + window - now for key, limit in limits.items() if len(recent[key]) >= limit]
+            if waits:
+                raise AppError(problem, 429, {"Retry-After": str(max(1, math.ceil(max(waits))))})
+            for key, times in recent.items():
+                self._sent[key] = [*times, now]
 
 
 class NotEmailed(Exception):
@@ -122,8 +140,9 @@ class LeadMail:
     def close(self) -> None:
         self._client.close()
 
-    def send(self, lead_id: UUID, lead: NewLead) -> None:
+    def send(self, lead_id: UUID, lead: NewLead, suspected: str | None = None) -> None:
         lines = [
+            *([f"This looks like junk, because {suspected}. It may still be a real person.", ""] if suspected else []),
             f"Name: {lead.name}",
             f"Email: {lead.email}",
             f"Region: {lead.region}",
@@ -138,7 +157,7 @@ class LeadMail:
             "from": self._sender,
             "to": [self._to],
             "reply_to": lead.email,
-            "subject": f"Interested lead: {lead.name}",
+            "subject": "Possible junk from the website" if suspected else f"Interested lead: {lead.name}",
             "text": "\n".join(lines),
         }
         # Resend keeps a key for 24 hours and refuses it for another text. So a new sender needs a new key.
@@ -182,10 +201,14 @@ def add_lead(body: NewLead, request: Request) -> LeadReceived:
     if database is None:
         raise AppError("Messages cannot be saved right now. Please copy your message and try again later.", 503)
     limits: LeadLimits = request.app.state.lead_limits
-    limits.count(client_address(request, request.app.state.settings.client_ip_header))
+    limits.count(client_address(request, request.app.state.settings.client_ip_header), body.email)
     if body.website:
         logger.warning("A message with the hidden field filled in was dropped")
         return LeadReceived()
+    if problem := refusal(body.name, body.notes):
+        raise AppError(problem, 422)
+    suspected = suspicion(body.name, body.email, body.notes)
+    limits.count_for_today(suspected is not None)
     try:
         with database.lead_transaction() as connection:
             row = connection.execute(
@@ -203,10 +226,10 @@ def add_lead(body: NewLead, request: Request) -> LeadReceived:
         if mail is None:
             logger.error("Lead %s was not emailed: RESEND_API_KEY and LEADS_TO are not set", lead_id)
             raise NotEmailed("email is not set up on the server")
-        mail.send(lead_id, body)
-    except NotEmailed as problem:
+        mail.send(lead_id, body, suspected)
+    except NotEmailed as failure:
         raise AppError(
-            f"We saved your message, but it did not reach our inbox: {problem.reason}. Please try again later.", 503
+            f"We saved your message, but it did not reach our inbox: {failure.reason}. Please try again later.", 503
         ) from None
     _mark_as_emailed(database, lead_id)
     return LeadReceived()

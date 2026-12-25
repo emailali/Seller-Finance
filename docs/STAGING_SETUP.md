@@ -119,7 +119,22 @@ The sign-in code, its limits and the administrator command are built and tested 
   For any other `LEADS_TO`, verify the domain in Resend first and set `LEADS_FROM`, such as `Seller Ledger <leads@ledgerpulse.org>`.
 - **See what happened:** run the workflow **Check lead delivery**. It lists when messages were saved and emailed, and prints no names or
   addresses. The API log in Render has one line for each: accepted by Resend with its id, or not emailed with the reason.
+- **Junk:** a message that looks like junk arrives as "Possible junk from the website", so a mail filter can sort it.
 - **Show a contact address (optional):** set `NEXT_PUBLIC_CONTACT_EMAIL` on the web service to an alias on the domain, and deploy again.
+
+## Search engines
+
+The public pages are `/welcome`, `/guides` and the guides. All others say `noindex`, and `robots.txt` lets crawlers in so that they can read
+that.
+
+1. In [Search Console](https://search.google.com/search-console), add a **Domain** property for `ledgerpulse.org`, and add the TXT record it
+   shows at the DNS provider. This covers every subdomain and needs no deploy.
+2. Under **Sitemaps**, submit `https://app.ledgerpulse.org/sitemap.xml`.
+3. With **URL inspection**, request indexing for `/welcome` and `/guides`.
+
+Google no longer shows questions and answers from `FAQPage` data in its results
+([since May 2026](https://developers.google.com/search/docs/appearance/structured-data/faqpage)), and shows software only with a price and a
+real rating. The data helps machines understand the page and changes nothing about how a result looks.
 
 ## Checked live on 2026-12-23 and 2026-12-24
 
