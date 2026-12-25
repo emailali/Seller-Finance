@@ -14,13 +14,13 @@ import { LedgerTape } from "@/components/welcome/ledger-tape";
 import { SampleExplorer } from "@/components/welcome/sample-explorer";
 import { guidePath } from "@/lib/guides";
 import { formatAmount } from "@/lib/money";
-import { BRAND } from "@/lib/navigation";
+import { BRAND, PAYOUT_CHECK } from "@/lib/navigation";
 import { SAMPLE, SAMPLE_FILE, sampleRows } from "@/lib/sample";
 import { application, organization, publicMetadata } from "@/lib/seo";
 import { PLANS } from "@/lib/site";
 
 const DESCRIPTION =
-  "A seller ledger for UAE sellers: every fee, refund and VAT dirham between your Amazon.ae and Noon sales and your bank. Unclear rows are held, never guessed.";
+  `See every fee, refund and VAT dirham between your Amazon.ae and Noon sales and your bank. ${BRAND} holds unclear rows for you and never guesses.`;
 
 export const metadata = publicMetadata("/welcome", `${BRAND}: Amazon.ae and Noon payout reconciliation`, DESCRIPTION);
 
@@ -78,7 +78,7 @@ export default function Page() {
       <JsonLd graph={[organization, application(DESCRIPTION), questions]} />
       <section className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 px-4 py-14 md:px-6 md:py-20 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div>
-          <h1 className="text-lg font-semibold text-primary-ink">The seller ledger for Amazon.ae and Noon payouts</h1>
+          <h1 className="text-lg font-semibold text-primary-ink">Amazon.ae and Noon payout reconciliation for UAE sellers</h1>
           <p className="mt-3 text-[clamp(2.1rem,5.2vw,3.6rem)] leading-[1.06] font-semibold tracking-tight text-balance">
             <span className="sm:block">You sold <span className="num">{formatAmount(SAMPLE.gross_sales)}</span>.</span>{" "}
             <span className="sm:block">The bank got <span className="num">{formatAmount(SAMPLE.stated_total)}</span>.</span>{" "}
@@ -142,8 +142,17 @@ export default function Page() {
 
       <section className="border-t">
         <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Held rows and UAE VAT, without guesses</h2>
-          <div className="mt-6 grid gap-10 md:grid-cols-2">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">{PAYOUT_CHECK}, held rows and UAE VAT, without guesses</h2>
+          <div className="mt-6 grid gap-10 lg:grid-cols-3">
+            <div>
+              <h3 className="font-semibold">{PAYOUT_CHECK} checks the file against the payout</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                It adds up every row of your CSV, held ones included, and compares the result with the payout the report states and
+                the amount you enter from your bank. In the sample above, it finds <Money value={SAMPLE.difference} className="text-foreground" />{" "}
+                that no row explains.
+              </p>
+              <Link href={guidePath("amazon-ae-settlement-reconciliation")} className={more}>How to do this check by hand</Link>
+            </div>
             <div>
               <h3 className="font-semibold">A held row waits for you</h3>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">

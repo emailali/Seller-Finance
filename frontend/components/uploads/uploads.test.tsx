@@ -192,7 +192,7 @@ test("the preview shows both sides, and what will not be saved", async () => {
   within(held).getByText("Eid Surprise");
   within(held).getByText("The app does not know this label.");
 
-  const balance = screen.getAllByRole("region", { name: "Balance of each statement" })[0];
+  const balance = screen.getAllByRole("region", { name: "FeeDiff: the file against the payout" })[0];
   within(balance).getByText("Cannot be checked");
   assert.match(balance.textContent!, /2 rows have no date, so only the statement period is known/);
   within(balance).getByText(/that is not a pass/);

@@ -14,6 +14,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { BALANCE, formatCount, isZero, rowsText } from "@/lib/analytics";
 import { api } from "@/lib/api";
+import { PAYOUT_CHECK } from "@/lib/navigation";
 import { formatDate, formatPeriod } from "@/lib/period";
 import { MARKETPLACE_LABEL, type DataStatus, type Payout, type PayoutPage, type PayoutState } from "@/lib/types";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -139,7 +140,7 @@ function Page({ data, reload }: { data: PayoutPage; reload: () => void }) {
                   <Head from="wide">Paid on</Head>
                   <Head isNumber>Expected</Head>
                   <Head isNumber from="small">At the bank</Head>
-                  <Head from="medium">Report check</Head>
+                  <Head from="medium">{PAYOUT_CHECK}</Head>
                   <Head from="small">Bank</Head>
                   <Head><span className="sr-only">Actions</span></Head>
                 </>
@@ -192,7 +193,7 @@ function PayoutRow({ row, canEdit, busy, onConfirm, onTakeBack }: {
         {row.paid_on && <Under from="wide">Paid on <span className="num">{formatDate(row.paid_on)}</span></Under>}
         <Under from="small"><span className="mt-1 block">{state}</span></Under>
         {row.origin === "statement" && row.report_check !== "passed" && (
-          <Under from="medium"><span className="mt-1 block">Report: {BALANCE[row.report_check].label.toLowerCase()}</span></Under>
+          <Under from="medium"><span className="mt-1 block">{PAYOUT_CHECK}: {BALANCE[row.report_check].label.toLowerCase()}</span></Under>
         )}
         {row.origin === "list" && <Under from="medium">No statement saved</Under>}
         {row.taken_back.length > 0 && (

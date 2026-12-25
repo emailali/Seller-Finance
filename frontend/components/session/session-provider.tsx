@@ -62,7 +62,7 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
     void lookUp();
     const stop = client.onSessionEnded(() => setState({ status: "signed-out", ended: true }));
     // Every tab shares one session. Without this, a tab could show one organization and save into another.
-    const channel = new BroadcastChannel("seller-ledger.session");
+    const channel = new BroadcastChannel("ledgerpulse.session");
     channel.onmessage = () => {
       setState({ status: "loading" });
       void lookUp();

@@ -116,7 +116,7 @@ The sign-in code, its limits and the administrator command are built and tested 
   In Render, open the API service > Environment, add `RESEND_API_KEY` and `LEADS_TO`, and choose **Save and deploy**. Until then the
   form tells visitors that their message is saved and was not emailed.
 - **The sender:** without `LEADS_FROM`, Resend's test sender is used, and it only delivers to the address of the Resend account itself.
-  For any other `LEADS_TO`, verify the domain in Resend first and set `LEADS_FROM`, such as `Seller Ledger <leads@ledgerpulse.org>`.
+  For any other `LEADS_TO`, verify the domain in Resend first and set `LEADS_FROM`, such as `LedgerPulse <leads@ledgerpulse.org>`.
 - **See what happened:** run the workflow **Check lead delivery**. It lists when messages were saved and emailed, and prints no names or
   addresses. The API log in Render has one line for each: accepted by Resend with its id, or not emailed with the reason.
 - **Junk:** a message that looks like junk arrives as "Possible junk from the website", so a mail filter can sort it.
@@ -131,6 +131,19 @@ that.
    shows at the DNS provider. This covers every subdomain and needs no deploy.
 2. Under **Sitemaps**, submit `https://app.ledgerpulse.org/sitemap.xml`.
 3. With **URL inspection**, request indexing for `/welcome` and `/guides`.
+
+### If the public pages move to `ledgerpulse.org`
+
+Do this before step 1 if it is going to happen, because a move after indexing makes Google learn every address again.
+
+1. In Render, add `ledgerpulse.org` and `www.ledgerpulse.org` as custom domains of `seller-finance-web`, and set the DNS records it names.
+2. On the API service, add `https://ledgerpulse.org` to `ALLOWED_ORIGINS`. Without it, the interest form is refused there.
+3. On the web service, set `NEXT_PUBLIC_SITE_URL` to `https://ledgerpulse.org` and deploy. Canonical links, sitemap, `robots.txt`, preview
+   images and structured data follow.
+4. In the code (not built yet): send `/welcome` and `/guides/*` on `app.` to the same path on `ledgerpulse.org` with a 301, send `www.` to
+   the bare domain, show the public page at `/` there, and point "Sign in" to `app.`. The app itself stays on `app.`, so its cookies and
+   the API do not change.
+5. Submit `https://ledgerpulse.org/sitemap.xml`. The Domain property covers both addresses, so no change of address is filed.
 
 Google no longer shows questions and answers from `FAQPage` data in its results
 ([since May 2026](https://developers.google.com/search/docs/appearance/structured-data/faqpage)), and shows software only with a price and a

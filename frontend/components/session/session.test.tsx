@@ -196,7 +196,7 @@ test("another tab that switches the organization moves this one too", async () =
   open();
   await workspace("Alpha Trading");
   server.session!.active = B.id;
-  const otherTab = new BroadcastChannel("seller-ledger.session");
+  const otherTab = new BroadcastChannel("ledgerpulse.session");
   otherTab.postMessage("changed");
   await workspace("Beta Stores");
   otherTab.close();

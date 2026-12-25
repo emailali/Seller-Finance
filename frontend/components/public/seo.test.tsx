@@ -82,6 +82,9 @@ describe.each([...pages.keys()])("%s", (path) => {
       if (one["@type"] === "BreadcrumbList" && path !== "/guides")
         for (const { name } of one.itemListElement as { name: string }[]) assert.ok(text.includes(name), name);
     }
+    // "Seller Ledger" is another company's product. A seller ledger is a thing, and a guide explains it.
+    assert.doesNotMatch(text + JSON.stringify(graph) + titleOf(page), /Seller Ledger/);
+    assert.doesNotMatch(titleOf(page), /FeeDiff/, "it names one check, not the product");
     assert.doesNotMatch(JSON.stringify(graph), /"(offers|price|review|aggregateRating)":|@gmail/i, "none exists, so none is claimed");
   });
 });

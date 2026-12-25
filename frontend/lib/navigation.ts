@@ -2,8 +2,10 @@ import {
   ChartLine, LayoutDashboard, Lightbulb, Package, Receipt, Scale, UploadCloud, type LucideIcon,
 } from "lucide-react";
 
-/** Working name. Change it here and it updates everywhere. */
-export const BRAND = "Seller Ledger";
+/** The name of the product. Change it here and it updates everywhere. */
+export const BRAND = "LedgerPulse";
+/** The name of one check, not of the product: what the rows of a report add up to, against the payout. */
+export const PAYOUT_CHECK = "FeeDiff";
 
 export interface NavLink {
   href: string;

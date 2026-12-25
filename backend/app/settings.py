@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # Leads are always saved. With these two they are also emailed.
     resend_api_key: SecretStr | None = None
     leads_to: str | None = Field(default=None, pattern=r"^[^\s@<>]{1,64}@[^\s@<>]+\.[^\s@<>]+$")
-    leads_from: str = Field(default="Seller Ledger <onboarding@resend.dev>", pattern=r"^[^\r\n]{3,200}$")
+    leads_from: str = Field(default="LedgerPulse <onboarding@resend.dev>", pattern=r"^[^\r\n]{3,200}$")
     raw_file_max_age_hours: int = Field(default=24, ge=1, le=24)
 
     @property

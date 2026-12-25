@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import {
   BALANCE, DEDUCTION_LABEL, formatCount, isZero, NOT_COUNTED_LABEL, overallBalance, rowsText, statementKey, statementName,
 } from "@/lib/analytics";
+import { PAYOUT_CHECK } from "@/lib/navigation";
 import { formatDate } from "@/lib/period";
 import { MARKETPLACE_LABEL, type Analytics, type AnalyticsStatement, type DeductionKey } from "@/lib/types";
 import { REPORT } from "@/lib/uploads";
@@ -42,7 +43,9 @@ export function StatementsTable({ data, deduction, picked, onClear, onOrders }: 
       <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-5 pb-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Statements and Reconciliation</h2>
-          <p className="text-xs text-muted-foreground">AED. Held rows are in none of the payouts.</p>
+          <p className="text-xs text-muted-foreground">
+            AED. Held rows are in none of the payouts. {PAYOUT_CHECK} compares the rows of a report with the payout.
+          </p>
         </div>
         {(chosen.length > 0 || deduction) && (
           <Button variant="outline" size="sm" onClick={onClear}>
@@ -62,7 +65,7 @@ export function StatementsTable({ data, deduction, picked, onClear, onOrders }: 
               <th scope="col" className={cn(head, "text-right")}>Net payout</th>
               <th scope="col" className={cn(head, "text-right", FROM_MEDIUM)}>Report states</th>
               <th scope="col" className={cn(head, "text-right", FROM_WIDE)}>Bank</th>
-              <th scope="col" className={cn(head, "text-left", FROM_SMALL)}>Check</th>
+              <th scope="col" className={cn(head, "text-left", FROM_SMALL)}>{PAYOUT_CHECK}</th>
               <th scope="col" className={cn(head, "text-left", FROM_MEDIUM)}>Rows</th>
               <th scope="col" className="w-9"><span className="sr-only">Details</span></th>
             </tr>

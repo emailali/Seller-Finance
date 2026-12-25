@@ -143,6 +143,7 @@ All approved by the product owner on 2026-12-23.
 | D25 | On 2026-12-25 the product owner removed the "invented data" notes and the record-keeping note from the public page, and the three example cards got an "Example" tag. Both stay inside the app, and what the page says about real files stays a plan until Gate S |
 | D26 | The form thanks a visitor only when the email service took the message. Before, it did so once the message was saved, and the first test message of the owner was saved and never emailed |
 | D27 | Junk on the interest form is delivered under its own subject and not thrown away, unless it is an advert that the visitor can correct. The public pages keep the address of the staging app until the product owner names another |
+| D28 | Since 2026-12-25 the product is called LedgerPulse. The old working name belongs to a US company, so it is used nowhere, and "seller ledger" only means the thing that the guides explain. FeeDiff names the check of a report's rows against the payout, and is never part of the product's name. The repository and the services keep `seller-finance` in their names |
 
 ## Days 1 to 30
 

@@ -1,4 +1,4 @@
-# Seller Ledger: frontend
+# LedgerPulse: frontend
 
 Next.js App Router frontend for reconciling Amazon.ae and Noon sales, fees and payouts in AED.
 It runs on sample data in development until a backend URL is set. A production build without that URL

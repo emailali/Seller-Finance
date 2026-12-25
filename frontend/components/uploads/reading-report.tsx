@@ -6,6 +6,7 @@ import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
+import { PAYOUT_CHECK } from "@/lib/navigation";
 import { formatDate, formatPeriod } from "@/lib/period";
 import type { Balance, DataStatus, LineTotal, Reading, Replaces, UploadFile } from "@/lib/types";
 import { formatCount, ignoredLabel, LINE_LABEL, refusalText, rowsText, SIDE_LABEL, SIDE_STATE_LABEL } from "@/lib/uploads";
@@ -247,13 +248,13 @@ function Statements({ statements }: { statements: Statement[] }) {
   const uncheckable = statements.some(({ balance }) => balance === "not_possible");
   return (
     <Card aria-labelledby="balance-title" className="min-w-0">
-      <h3 id="balance-title" className="font-semibold">Balance of each statement</h3>
+      <h3 id="balance-title" className="font-semibold">{PAYOUT_CHECK}: the file against the payout</h3>
       <p className="mt-1 mb-3 text-sm text-muted-foreground">
         All rows, held ones included, against the total that the report states. A gap is shown and never evened out.
         {uncheckable && " Without a clear stated total there is nothing to compare, so that is not a pass."}
       </p>
       <Table
-        caption="Balance of each statement" rows={statements}
+        caption={`${PAYOUT_CHECK} for each statement`} rows={statements}
         columns={[
           {
             header: "Statement",
@@ -279,7 +280,7 @@ function Statements({ statements }: { statements: Statement[] }) {
           { header: "Of that, held", cell: (statement) => <Money value={statement.held_amount} currency={false} />, isNumber: true },
           { header: "Report states", cell: (statement) => amountOrNone(statement.stated_total), isNumber: true },
           { header: "Difference", cell: (statement) => amountOrNone(statement.difference), isNumber: true },
-          { header: "Check", cell: (statement) => <StatusBadge {...BALANCE[statement.balance]} /> },
+          { header: PAYOUT_CHECK, cell: (statement) => <StatusBadge {...BALANCE[statement.balance]} /> },
         ]}
       />
     </Card>
