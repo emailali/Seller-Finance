@@ -44,6 +44,7 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `SESSION_SECRET` | Protects the session. At least 32 characters | Yes | **Yes** |
 | `CSRF_SECRET` | Signs CSRF tokens. At least 32 characters, and different from the session secret | Yes | **Yes** |
 | `ALLOWED_ORIGINS` | Exact frontend origins, separated by commas. `https` only outside development | Yes | No |
+| `PUBLIC_SITE_ORIGIN` | Origin of the public pages. It may send the interest form, without a cookie, and nothing else. Default `https://ledgerpulse.org` | No | No |
 | `SESSION_HOURS` | How long a sign-in lasts, 1 to 168. Default 12 | No | No |
 | `DEV_LOGIN_PASSWORD` | Lets any email sign in with this password. Refused outside development and together with `SUPABASE_URL` | No | **Yes** |
 | `RAW_FILE_MAX_AGE_HOURS` | How long an uploaded file may wait, 1 to 24. Default 24. A change is for new files only | No | No |

@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.middleware.cors import CORSMiddleware
 
 from app import (
     analytics,
@@ -33,7 +32,7 @@ from app.database import Database
 from app.errors import ErrorBody, install_error_handlers
 from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
 from app.raw_files import RawFileStore, SupabaseRawFiles, build_raw_file_store
-from app.request_guard import RequestGuardMiddleware
+from app.request_guard import CorsMiddleware, RequestGuardMiddleware
 from app.sessions import CSRF_HEADER, Sessions
 from app.settings import Settings, load_settings
 from app.sign_in_limits import SignInLimits
@@ -96,15 +95,16 @@ def create_app(
     app.state.upload_slots = uploads.UploadSlots()
     app.state.inspection_places = threading.BoundedSemaphore(uploads.INSPECTIONS_AT_ONCE)
 
-    app.add_middleware(RequestGuardMiddleware, allowed_origins=settings.allowed_origins)
+    app.add_middleware(
+        RequestGuardMiddleware, app_origins=settings.allowed_origins, site_origin=settings.public_site_origin
+    )
     install_error_handlers(app)
     # Added last, so it wraps everything above and every error keeps its CORS headers.
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(settings.allowed_origins),
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
+        CorsMiddleware,
+        app_origins=settings.allowed_origins,
+        site_origin=settings.public_site_origin,
+        app_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
     )
     app.include_router(health.router)
     app.include_router(cleanup.router)

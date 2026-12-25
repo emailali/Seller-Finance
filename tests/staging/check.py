@@ -21,6 +21,7 @@ from decimal import Decimal
 
 API = os.environ.get("CHECK_API_URL", "https://api.ledgerpulse.org")
 ORIGIN = os.environ.get("CHECK_ORIGIN", "https://app.ledgerpulse.org")
+SITE = os.environ.get("CHECK_SITE_ORIGIN", "https://ledgerpulse.org")
 DOMAIN = os.environ.get("CHECK_EMAIL_DOMAIN", "ledgerpulse.org")
 PASSWORD = os.environ.get("CHECK_PASSWORD", "")
 OWNER_A, OWNER_B, VIEWER = (f"{name}@{DOMAIN}" for name in ("check-owner-a", "check-owner-b", "check-viewer"))
@@ -706,6 +707,10 @@ def leads() -> None:
     check("a visitor can reach the form of the public page", status == 202, status)
     status, _ = Person().call("POST", "/v1/leads", lead | {"email": "nobody"})
     check("and a wrong email is refused", status == 422, status)
+    status, _ = Person().call("POST", "/v1/leads", lead | {"website": "https://example.com"}, Origin=SITE)
+    check("so can one on the public pages' own address", status == 202, status)
+    status, _ = Person().call("POST", "/v1/auth/login", {"email": "check@example.com", "password": "x"}, Origin=SITE)
+    check("which cannot sign anyone in", status == 403, status)
 
 
 def signing_out(a: Person, b: Person) -> None:

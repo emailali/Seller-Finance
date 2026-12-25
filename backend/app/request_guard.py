@@ -1,4 +1,4 @@
-"""Checks on every request that can change something, before any endpoint runs.
+"""Which websites may call the API, and checks on every request that can change something, before any endpoint runs.
 
 The CSRF token itself is checked in sessions.py, where the session is known. Together they cover login too, which has
 no session yet.
@@ -7,6 +7,7 @@ no session yet.
 import re
 
 from starlette.datastructures import Headers
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.errors import answer
@@ -17,17 +18,42 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # permission from CORS that it does not get.
 _FILE_ADDRESS = re.compile(r"/v1/uploads/[^/]+/files")
 
+# The one address that the public pages use. They have their own origin and need no sign-in, so they get nothing else.
+LEADS_ADDRESS = "/v1/leads"
+
+
+class CorsMiddleware:
+    """The app may read answers with its cookie. The public pages may only send the interest form, without a cookie."""
+
+    def __init__(self, app: ASGIApp, app_origins: tuple[str, ...], site_origin: str, app_headers: list[str]) -> None:
+        self.for_the_app = CORSMiddleware(
+            app,
+            allow_origins=list(app_origins),
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=app_headers,
+        )
+        self.for_leads = CORSMiddleware(
+            app, allow_origins=[*app_origins, site_origin], allow_methods=["POST"], allow_headers=["Content-Type"]
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        is_lead = scope["type"] == "http" and scope["path"] == LEADS_ADDRESS
+        await (self.for_leads if is_lead else self.for_the_app)(scope, receive, send)
+
 
 class RequestGuardMiddleware:
-    def __init__(self, app: ASGIApp, allowed_origins: tuple[str, ...]) -> None:
+    def __init__(self, app: ASGIApp, app_origins: tuple[str, ...], site_origin: str) -> None:
         self.app = app
-        self.allowed_origins = frozenset(allowed_origins)
+        self.app_origins = frozenset(app_origins)
+        self.lead_origins = self.app_origins | {site_origin}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope["method"] not in SAFE_METHODS:
             headers = Headers(scope=scope)
             origins = headers.getlist("origin")
-            if len(origins) != 1 or origins[0] not in self.allowed_origins:
+            allowed = self.lead_origins if scope["path"] == LEADS_ADDRESS else self.app_origins
+            if len(origins) != 1 or origins[0] not in allowed:
                 await answer(403, "This request did not come from the app.")(scope, receive, send)
                 return
             if scope["method"] == "POST" and _FILE_ADDRESS.fullmatch(scope["path"]):

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     session_secret: SecretStr | None = Field(default=None, min_length=MIN_SECRET_LENGTH)
     csrf_secret: SecretStr | None = Field(default=None, min_length=MIN_SECRET_LENGTH)
     allowed_origins: Annotated[tuple[str, ...], NoDecode] = ()
+    # The public pages. They may send the interest form and nothing else.
+    public_site_origin: str = "https://ledgerpulse.org"
     supabase_url: str | None = None
     supabase_secret_key: SecretStr | None = None
     client_ip_header: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,60}$")
@@ -90,6 +92,8 @@ class Settings(BaseSettings):
             for position, origin in enumerate(self.allowed_origins, start=1)
             if not _is_exact_origin(origin, allow_local_http=self.is_development)
         ]
+        if not _is_exact_origin(self.public_site_origin, allow_local_http=self.is_development):
+            problems.append("PUBLIC_SITE_ORIGIN must be one exact origin such as https://example.com")
         if (
             self.session_secret
             and self.csrf_secret

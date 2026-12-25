@@ -99,6 +99,27 @@ def test_another_website_cannot_send_it(browser, owner):
     assert saved(owner, body["email"]) == []
 
 
+SITE = {"Origin": "https://ledgerpulse.org"}
+ASKS_FIRST = SITE | {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+
+
+def test_the_public_pages_can_send_it_from_their_own_address(mailbox, browser, owner):
+    asked = browser().options("/v1/leads", headers=ASKS_FIRST)
+    assert (asked.status_code, asked.headers["access-control-allow-origin"]) == (200, SITE["Origin"])
+    body = lead()
+    answer = browser().post("/v1/leads", json=body, headers=SITE)
+    assert (answer.status_code, answer.headers["access-control-allow-origin"]) == (202, SITE["Origin"])
+    assert "access-control-allow-credentials" not in answer.headers
+    assert len(saved(owner, body["email"])) == 1
+
+
+def test_the_public_pages_can_do_nothing_else(browser):
+    for path in ("/v1/auth/login", "/v1/expenses", "/v1/leads/", "/v1/leads/x"):
+        assert browser().options(path, headers=ASKS_FIRST).status_code == 400, path
+        assert browser().post(path, json={}, headers=SITE).status_code == 403, path
+    assert "access-control-allow-origin" not in browser().get("/v1/auth/me", headers=SITE).headers
+
+
 def test_it_is_emailed_once_and_can_be_answered(mailbox, browser, owner):
     body = lead()
     for _ in range(3):
