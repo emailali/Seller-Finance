@@ -13,19 +13,23 @@ import { GUIDES, guidePath } from "@/lib/guides";
 import { sumAmounts } from "@/lib/money";
 import { BRAND } from "@/lib/navigation";
 import { PUBLIC_PAGES } from "@/lib/seo";
-import { SITE_URL } from "@/lib/site";
+import { HOME, SIGN_IN, SITE_URL } from "@/lib/site";
 
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 afterEach(cleanup);
 
 type Page = { default: () => React.ReactNode; metadata: Metadata };
 const files = import.meta.glob<Page>("../../app/*public*/**/page.tsx", { eager: true });
-const pages = new Map(Object.entries(files).map(([file, page]) => [file.replace(/^.*\(public\)|\/page\.tsx$/g, ""), page]));
+const pages = new Map(Object.entries(files).map(([file, page]) => {
+  const folder = file.replace(/^.*\(public\)|\/page\.tsx$/g, "");
+  return [folder === "/welcome" ? HOME : folder, page];
+}));
 const titleOf = ({ metadata }: Page) => (metadata.title as { absolute: string }).absolute;
 
 test("every public page is in the sitemap, and nothing else is", () => {
   assert.deepEqual([...pages.keys()].sort(), PUBLIC_PAGES.map(({ path }) => path).sort());
   assert.deepEqual(sitemap().map(({ url }) => url), PUBLIC_PAGES.map(({ path }) => SITE_URL + path));
+  assert.equal(sitemap()[0].url, "https://ledgerpulse.org/");
 });
 
 test("pages behind the sign-in stay out of search engines, which may read that they do", () => {
@@ -52,7 +56,7 @@ describe.each([...pages.keys()])("%s", (path) => {
     assert.equal(metadata.openGraph?.url, path);
     assert.equal(metadata.openGraph?.title, titleOf(page));
     assert.equal(metadata.robots, undefined);
-    assert.ok(existsSync(join("app/(public)", path, "opengraph-image.tsx")));
+    assert.ok(existsSync(join("app/(public)", path === HOME ? "welcome" : path, "opengraph-image.tsx")));
   });
 
   test("has one main heading, and no level is skipped", () => {
@@ -63,9 +67,11 @@ describe.each([...pages.keys()])("%s", (path) => {
   });
 
   test("links only to pages and places that exist", () => {
-    for (const anchor of show().querySelectorAll<HTMLAnchorElement>("a[href^='/'], a[href^='#']")) {
+    const links = [...show().querySelectorAll<HTMLAnchorElement>("a[href]")];
+    assert.ok(links.filter((one) => one.textContent === "Sign in").every((one) => one.getAttribute("href") === SIGN_IN));
+    for (const anchor of links.filter((one) => /^[/#]/.test(one.getAttribute("href")!))) {
       const [target, place] = anchor.getAttribute("href")!.split("#");
-      if (target && target !== "/" && !target.endsWith(".csv")) assert.ok(pages.has(target), target);
+      if (target && !target.endsWith(".csv")) assert.ok(pages.has(target), target);
       if (!place) continue;
       const Target = pages.get(target || path)!.default;
       assert.ok(render(<Layout><Target /></Layout>).container.querySelector(`#${place}`), `${target}#${place}`);

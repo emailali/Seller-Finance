@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
+import { REDIRECTS, REWRITES } from "./lib/site";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  redirects: async () => REDIRECTS,
+  // Before the pages, because the Overview of the app is at the same path.
+  rewrites: async () => ({ beforeFiles: REWRITES, afterFiles: [], fallback: [] }),
   async headers() {
     return [{
       // A download, not a page to find in a search.

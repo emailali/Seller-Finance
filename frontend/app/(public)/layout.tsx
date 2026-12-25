@@ -3,6 +3,7 @@ import { ContactDrawer } from "@/components/contact/contact-drawer";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { GUIDES, guidePath } from "@/lib/guides";
 import { BRAND } from "@/lib/navigation";
+import { HOME, SIGN_IN } from "@/lib/site";
 
 const link = "py-2 underline-offset-4 hover:text-foreground hover:underline";
 
@@ -14,16 +15,16 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
       </a>
       <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-5 px-4 text-sm text-muted-foreground md:px-6">
-          <Link href="/welcome" className="mr-auto flex items-center gap-2.5 font-semibold text-foreground"><BrandMark /> {BRAND}</Link>
+          <Link href={HOME} className="mr-auto flex items-center gap-2.5 font-semibold text-foreground"><BrandMark /> {BRAND}</Link>
           <nav aria-label="Main" className="flex gap-5 max-md:hidden">
-            <Link href="/welcome#sample" className={link}>Sample</Link>
-            <Link href="/welcome#safety" className={link}>Safety</Link>
-            <Link href="/welcome#pricing" className={link}>Pricing</Link>
+            <Link href={`${HOME}#sample`} className={link}>Sample</Link>
+            <Link href={`${HOME}#safety`} className={link}>Safety</Link>
+            <Link href={`${HOME}#pricing`} className={link}>Pricing</Link>
             <Link href="/guides" className={link}>Guides</Link>
           </nav>
           <ContactDrawer source="public-navbar"><button type="button" className={link}>Contact</button></ContactDrawer>
           {/* No prefetch: visitors who only read should not load the app */}
-          <Link href="/" prefetch={false} className={link}>Sign in</Link>
+          <Link href={SIGN_IN} prefetch={false} className={link}>Sign in</Link>
         </div>
       </header>
 
@@ -41,7 +42,7 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
           </nav>
           <div className="flex gap-5 md:justify-end">
             <ContactDrawer source="public-footer"><button type="button" className={`h-fit ${link}`}>Contact us</button></ContactDrawer>
-            <Link href="/" prefetch={false} className={`h-fit ${link}`}>Sign in</Link>
+            <Link href={SIGN_IN} prefetch={false} className={`h-fit ${link}`}>Sign in</Link>
           </div>
           <p className="max-w-lg text-xs md:col-span-2">
             {BRAND} is independent. It is not part of, or endorsed by, Amazon or Noon. Their names belong to them.

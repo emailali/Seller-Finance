@@ -101,7 +101,7 @@ None block Day 27. These were chosen on Days 11 to 26 and in the hardening, and 
 - The screen also takes .txt files, because Amazon gives settlements out that way. They are read as CSV
 - The bank statement sheet of the demo workbook is not read, because a member confirms a payout by hand (Day 24). Its columns hold an
   IBAN and free bank text
-- The public page is at `/welcome` on the app address. A front page on the bare domain needs that domain added at Render first
+- The public page is the front page of ledgerpulse.org, and the app is at app.ledgerpulse.org. One web service answers for both (D30)
 - Leads are kept until the product owner deletes them in Supabase
 - A date such as 01/02/2026 is read only if other dates in the same file prove the order. Otherwise the row is held
 - When the oldest file of an upload is 24 hours old, the whole upload ends, also if other files are newer
@@ -145,6 +145,7 @@ All approved by the product owner on 2026-12-23.
 | D27 | Junk on the interest form is delivered under its own subject and not thrown away, unless it is an advert that the visitor can correct. The public pages keep the address of the staging app until the product owner names another |
 | D28 | Since 2026-12-25 the product is called LedgerPulse. The old working name belongs to a US company, so it is used nowhere, and "seller ledger" only means the thing that the guides explain. FeeDiff names the check of a report's rows against the payout, and is never part of the product's name. The repository and the services keep `seller-finance` in their names |
 | D29 | On 2026-12-25 the product owner replaced the three lines under the main button of the public page. They say that other sellers cannot see a report, and not that nobody can: whoever runs the database can read what is saved in it |
+| D30 | Since 2026-12-25 the public pages are at ledgerpulse.org and the app stays at app.ledgerpulse.org. The public address may send the interest form to the API and nothing else, so it is not in `ALLOWED_ORIGINS` |
 
 ## Days 1 to 30
 

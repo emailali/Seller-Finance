@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { GUIDES, guidePath, type Guide } from "./guides";
 import { BRAND } from "./navigation";
-import { SITE_URL } from "./site";
+import { HOME, SITE_URL } from "./site";
 
 /** The pages that search engines may show. Everything else says `noindex`. */
 export const PUBLIC_PAGES = [
-  { path: "/welcome", updated: "2026-12-25" },
+  { path: HOME, updated: "2026-12-25" },
   { path: "/guides", updated: "2026-12-25" },
   ...GUIDES.map(({ slug, updated }) => ({ path: guidePath(slug), updated })),
 ];
@@ -29,7 +29,7 @@ export const guideMetadata = ({ slug, title, description }: Guide) =>
 const PUBLISHER = { "@id": absolute("/#organization") };
 
 export const organization = {
-  "@type": "Organization", ...PUBLISHER, name: BRAND, url: absolute("/welcome"), logo: absolute("/icon.svg"),
+  "@type": "Organization", ...PUBLISHER, name: BRAND, url: absolute(HOME), logo: absolute("/icon.svg"),
 };
 
 export const breadcrumbs = (trail: { name: string; path: string }[]) => ({
@@ -47,6 +47,6 @@ export const article = ({ slug, heading, description, updated }: Guide) => ({
 
 /** No price, rating or review: none exists, and search engines treat made-up ones as spam. */
 export const application = (description: string) => ({
-  "@type": "SoftwareApplication", name: BRAND, url: absolute("/welcome"), description,
+  "@type": "SoftwareApplication", name: BRAND, url: absolute(HOME), description,
   applicationCategory: "BusinessApplication", operatingSystem: "Web browser", inLanguage: "en", publisher: PUBLISHER,
 });

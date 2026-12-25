@@ -3,6 +3,7 @@ import { TactileButton } from "@/components/shared/tactile-button";
 import { guide, GUIDES, guidePath, type GuideSlug } from "@/lib/guides";
 import { BRAND } from "@/lib/navigation";
 import { article, breadcrumbs, organization } from "@/lib/seo";
+import { HOME } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { JsonLd } from "./json-ld";
 
@@ -11,7 +12,7 @@ const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ye
 /** The frame of every guide. Its text is plain HTML, styled by `.guide` in globals.css. */
 export function GuidePage({ slug, intro, children }: { slug: GuideSlug; intro: React.ReactNode; children: React.ReactNode }) {
   const it = guide(slug);
-  const trail = [{ name: "Home", path: "/welcome" }, { name: "Guides", path: "/guides" }, { name: it.title, path: guidePath(slug) }];
+  const trail = [{ name: "Home", path: HOME }, { name: "Guides", path: "/guides" }, { name: it.title, path: guidePath(slug) }];
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 md:px-6 md:py-14">
       <JsonLd graph={[organization, breadcrumbs(trail), article(it)]} />
@@ -39,8 +40,8 @@ export function GuidePage({ slug, intro, children }: { slug: GuideSlug; intro: R
           It reads the reports, matches them to your bank and shows every row it cannot explain. Accounts are by invitation.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
-          <TactileButton href="/welcome#invitation" className="hover:bg-primary-hover">Ask for an invitation</TactileButton>
-          <Link href="/welcome#sample" className="py-1.5 text-sm font-medium underline underline-offset-4">Try it on a sample file</Link>
+          <TactileButton href={`${HOME}#invitation`} className="hover:bg-primary-hover">Ask for an invitation</TactileButton>
+          <Link href={`${HOME}#sample`} className="py-1.5 text-sm font-medium underline underline-offset-4">Try it on a sample file</Link>
         </div>
       </aside>
       <section className="mt-12">

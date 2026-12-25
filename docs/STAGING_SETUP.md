@@ -124,26 +124,33 @@ The sign-in code, its limits and the administrator command are built and tested 
 
 ## Search engines
 
-The public pages are `/welcome`, `/guides` and the guides. All others say `noindex`, and `robots.txt` lets crawlers in so that they can read
-that.
+The public pages are the front page of `https://ledgerpulse.org`, `/guides` and the guides. All others say `noindex`, and `robots.txt` lets
+crawlers in so that they can read that.
 
 1. In [Search Console](https://search.google.com/search-console), add a **Domain** property for `ledgerpulse.org`, and add the TXT record it
    shows at the DNS provider. This covers every subdomain and needs no deploy.
-2. Under **Sitemaps**, submit `https://app.ledgerpulse.org/sitemap.xml`.
-3. With **URL inspection**, request indexing for `/welcome` and `/guides`.
+2. Under **Sitemaps**, submit `https://ledgerpulse.org/sitemap.xml`.
+3. With **URL inspection**, request indexing for `https://ledgerpulse.org/` and `https://ledgerpulse.org/guides`.
 
-### If the public pages move to `ledgerpulse.org`
+### Two addresses, one web service
 
-Do this before step 1 if it is going to happen, because a move after indexing makes Google learn every address again.
+`seller-finance-web` answers for `ledgerpulse.org`, `www.ledgerpulse.org` and `app.ledgerpulse.org`. All three are custom domains of it in
+Render. `frontend/lib/addresses.ts` decides which page is found where:
 
-1. In Render, add `ledgerpulse.org` and `www.ledgerpulse.org` as custom domains of `seller-finance-web`, and set the DNS records it names.
-2. On the API service, add `https://ledgerpulse.org` to `ALLOWED_ORIGINS`. Without it, the interest form is refused there.
-3. On the web service, set `NEXT_PUBLIC_SITE_URL` to `https://ledgerpulse.org` and deploy. Canonical links, sitemap, `robots.txt`, preview
-   images and structured data follow.
-4. In the code (not built yet): send `/welcome` and `/guides/*` on `app.` to the same path on `ledgerpulse.org` with a 301, send `www.` to
-   the bare domain, show the public page at `/` there, and point "Sign in" to `app.`. The app itself stays on `app.`, so its cookies and
-   the API do not change.
-5. Submit `https://ledgerpulse.org/sitemap.xml`. The Domain property covers both addresses, so no change of address is filed.
+| Asked for | Answer |
+| --- | --- |
+| `ledgerpulse.org/` | The public page |
+| `ledgerpulse.org/welcome`, `app.ledgerpulse.org/welcome` | Moved for good (308) to `ledgerpulse.org/` |
+| `www.ledgerpulse.org/...` | Moved to the same path on `ledgerpulse.org` |
+| `app.ledgerpulse.org/guides/...` and `/sitemap.xml` | Moved to the same path on `ledgerpulse.org` |
+| `ledgerpulse.org/analytics` and the other pages of the app | Moved to the same path on `app.ledgerpulse.org` |
+
+Google treats a 308 like a 301. The app, its cookie and the API stay on `app.` and `api.`.
+
+These addresses are the defaults in the code, so no variable is needed in Render. If `NEXT_PUBLIC_SITE_URL` or `NEXT_PUBLIC_APP_URL` is set
+on the web service, or `PUBLIC_SITE_ORIGIN` on the API service, it wins. For another domain, set all three and deploy the API first.
+**`ledgerpulse.org` does not belong in `ALLOWED_ORIGINS`:** the API already takes the interest form from there, and an origin in that list may
+also use a visitor's sign-in.
 
 Google no longer shows questions and answers from `FAQPage` data in its results
 ([since May 2026](https://developers.google.com/search/docs/appearance/structured-data/faqpage)), and shows software only with a price and a

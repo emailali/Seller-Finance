@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BRAND } from "@/lib/navigation";
+import { HOME, SITE_URL } from "@/lib/site";
 import type { Organization } from "@/lib/types";
 
 export const ROLE_LABEL: Record<Organization["role"], string> = {
@@ -119,7 +120,7 @@ export function SignIn({ ended, onSignIn }: SignInProps) {
       <Problem text={error} />
       <p className="mt-5 border-t pt-4 text-sm text-muted-foreground">
         New here?{" "}
-        <Link href="/welcome" className="font-medium text-primary-ink underline underline-offset-4">
+        <Link href={`${SITE_URL}${HOME}`} className="font-medium text-primary-ink underline underline-offset-4">
           See what it does and ask for an invitation
         </Link>
       </p>

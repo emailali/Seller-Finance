@@ -21,10 +21,12 @@ Names and rules only. Never put a real value in this file.
 | `NEXT_PUBLIC_API_BASE_URL` | Empty for sample data | Staging API | Production API |
 | `NEXT_PUBLIC_USE_SAMPLE_DATA` | Not needed | `true` only for a demo without a backend | **Never set** |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | Empty | Optional | Optional |
-| `NEXT_PUBLIC_SITE_URL` | Empty | Empty means the staging app | Address of the app, for links that search engines show |
+| `NEXT_PUBLIC_SITE_URL` | `http://localhost:3000` | Empty means `https://ledgerpulse.org` | Address of the public pages |
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Empty means `https://app.ledgerpulse.org` | Address of the app |
 
-`NEXT_PUBLIC_SITE_URL` is the only place that holds the address of the public pages. Canonical links, the sitemap, `robots.txt`, preview
-images and structured data all follow it. After a move, set it, deploy, and redirect the old addresses with a 301.
+`NEXT_PUBLIC_SITE_URL` moves canonical links, the sitemap, `robots.txt`, preview images and structured data. Together with
+`NEXT_PUBLIC_APP_URL` it also sets the redirects between the two, at build time. With the same address in both, nothing is redirected and
+the public page is at `/welcome`. The API needs the same public address in `PUBLIC_SITE_ORIGIN`.
 
 `NEXT_PUBLIC_CONTACT_EMAIL` is shown to everyone who opens the site, so it must be an alias such as `hello@` on the product's own
 domain. Addresses at Gmail, Outlook and other personal providers are ignored. Without it the interest form works, and only the

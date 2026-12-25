@@ -1,5 +1,13 @@
-/** The address in links that search engines and messengers show. */
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://app.ledgerpulse.org").replace(/\/+$/, "");
+import { addresses } from "./addresses";
+
+const address = (value: string | undefined, standard: string) => (value || standard).replace(/\/+$/, "");
+
+/** The public pages, as search engines and messengers show them. */
+export const SITE_URL = address(process.env.NEXT_PUBLIC_SITE_URL, "https://ledgerpulse.org");
+/** The app behind the sign-in. The same address as above in development. */
+export const APP_URL = address(process.env.NEXT_PUBLIC_APP_URL, "https://app.ledgerpulse.org");
+
+export const { home: HOME, signIn: SIGN_IN, redirects: REDIRECTS, rewrites: REWRITES } = addresses(SITE_URL, APP_URL);
 
 const PERSONAL = /@(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|aol|proton|protonmail|gmx)\.[a-z.]+$/i;
 

@@ -17,12 +17,12 @@ import { formatAmount } from "@/lib/money";
 import { BRAND, PAYOUT_CHECK } from "@/lib/navigation";
 import { SAMPLE, SAMPLE_FILE, sampleRows } from "@/lib/sample";
 import { application, organization, publicMetadata } from "@/lib/seo";
-import { PLANS } from "@/lib/site";
+import { HOME, PLANS } from "@/lib/site";
 
 const DESCRIPTION =
   `See every fee, refund and VAT dirham between your Amazon.ae and Noon sales and your bank. ${BRAND} holds unclear rows for you and never guesses.`;
 
-export const metadata = publicMetadata("/welcome", `${BRAND}: Amazon.ae and Noon payout reconciliation`, DESCRIPTION);
+export const metadata = publicMetadata(HOME, `${BRAND}: Amazon.ae and Noon payout reconciliation`, DESCRIPTION);
 
 const TEARDOWNS = [
   {
