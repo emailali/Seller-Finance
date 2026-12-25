@@ -253,7 +253,8 @@ def test_development_provider_is_deterministic():
 
 def test_every_endpoint_needs_a_session(api):
     """A new endpoint that forgets its session fails here."""
-    public = {("GET", "/health"), ("GET", "/ready"), ("GET", "/health/cleanup"), ("POST", "/v1/auth/login")}
+    public = {("GET", "/health"), ("GET", "/ready"), ("GET", "/health/cleanup")}
+    public |= {("POST", "/v1/auth/login"), ("POST", "/v1/leads")}
     description = TestClient(api).get("/openapi.json").json()
     client = TestClient(api, base_url="https://testserver", headers={"Origin": ORIGIN})
     checked = 0

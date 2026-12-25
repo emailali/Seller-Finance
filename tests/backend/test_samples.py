@@ -310,7 +310,8 @@ def test_the_frontend_has_the_codes_of_the_api():
     """Run `python -m app.codes ../frontend/lib/codes.ts` in backend/ if this fails."""
     written = Path(__file__).parents[2] / "frontend" / "lib" / "codes.ts"
     assert written.read_text(encoding="utf-8") == codes.typescript()
-    assert all(re.fullmatch(r"[a-z0-9_]{1,60}", code) for code in re.findall(r'"([^"]+)"', codes.typescript()))
+    no_choices = re.sub(r"export const LEAD_\w+ = \[.*?\]", "", codes.typescript(), flags=re.S)  # words for people
+    assert all(re.fullmatch(r"[a-z0-9_]{1,60}", code) for code in re.findall(r'"([^"]+)"', no_choices))
 
 
 # The figures
