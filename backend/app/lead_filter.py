@@ -33,8 +33,8 @@ _THROWAWAY = frozenset(
         "yopmail.com",
     }
 )
-# Whole words only, so no name or place that contains one is touched. A match is never refused. English, and the Hindi, Urdu
-# and Arabic that people in the UAE type in Latin letters.
+# Whole words only, so no name or place that contains one is touched. A match is never refused.
+# English, and what people in the UAE type in Hindi, Urdu and Arabic.
 _RUDE = frozenset(
     {
         "bhenchod", "behenchod", "bhosdike", "bhosdiwale", "bsdk", "chut", "chutiya", "chutiye", "gaandu", "gandu",

@@ -141,7 +141,7 @@ class LeadMail:
         self._client.close()
 
     def send(self, lead_id: UUID, lead: NewLead, suspected: str | None = None) -> None:
-        """`suspected` says why it may be junk. The email does not use that word, because Gmail then files it as spam."""
+        """`suspected` says why it may be junk. The email avoids that word, because Gmail then files it as spam."""
         lines = [
             *(
                 [f"Please look at this one first, because {suspected}. It may still be a real seller.", ""]
