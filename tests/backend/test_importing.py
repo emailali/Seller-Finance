@@ -222,8 +222,9 @@ def test_a_newer_download_of_a_statement_replaces_the_old_one(owner_browser, own
 
 
 def test_the_same_file_in_two_uploads_is_saved_once(owner_browser):
-    first, one = previewed(owner_browser)
-    second, two = previewed(owner_browser)
+    whole = report(SETTLEMENT, [FACTS, *LINES])
+    first, one = previewed(owner_browser, whole)
+    second, two = previewed(owner_browser, whole)
     assert confirm(owner_browser, first, one["preview_fingerprint"]).status_code == 200
     refused(confirm(owner_browser, second, two["preview_fingerprint"]), 409, "saved by another upload")
 

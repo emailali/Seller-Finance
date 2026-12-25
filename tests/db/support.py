@@ -26,6 +26,7 @@ TENANT_TABLES = [
     "payouts",
     "payout_confirmations",
     "quarantined_lines",
+    "held_row_decisions",
     "products",
     "product_listings",
     "product_costs",
@@ -194,7 +195,22 @@ def seed_tenant(owner, name: str) -> Tenant:
             received_on="2026-12-01",
             confirmed_by=user,
         )
-        add("quarantined_lines", upload_file_id=file, row_number=2, reason="unknown_line_type")
+        held = add(
+            "quarantined_lines",
+            upload_file_id=file,
+            statement_id=statement,
+            row_number=2,
+            reason="unknown_line_type",
+            amount="7",
+        )
+        add(
+            "held_row_decisions",
+            quarantined_line_id=held,
+            kind="classification",
+            classification="other_fees",
+            amount="7",
+            decided_by=user,
+        )
         expense = add(
             "expenses",
             amount="500.00",

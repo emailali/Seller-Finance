@@ -1,12 +1,13 @@
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, PencilLine, RefreshCw, X } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { Tag } from "@/components/shared/tag";
 import { Button } from "@/components/ui/button";
 import {
-  BALANCE, DEDUCTION_LABEL, formatCount, NOT_COUNTED_LABEL, overallBalance, rowsText, statementKey, statementName,
+  BALANCE, DEDUCTION_LABEL, formatCount, isZero, NOT_COUNTED_LABEL, overallBalance, rowsText, statementKey, statementName,
 } from "@/lib/analytics";
 import { formatDate } from "@/lib/period";
 import { MARKETPLACE_LABEL, type Analytics, type AnalyticsStatement, type DeductionKey } from "@/lib/types";
@@ -100,6 +101,7 @@ function Row({ row, deduction }: { row: AnalyticsStatement; deduction: Deduction
         {row.not_counted && <span className="block text-xs text-muted-foreground">{NOT_COUNTED_LABEL[row.not_counted]}</span>}
         <span className={cn("mt-1.5 block", UNDER_SMALL)}><Check row={row} /></span>
         {row.held_rows > 0 && <span className={cn("mt-1.5 block", UNDER_MEDIUM)}><Held row={row} /></span>}
+        <ByHand row={row} />
       </th>
       <td className={cn(cell, "num whitespace-nowrap", FROM_WIDE)}>{formatDate(row.ended_on)}</td>
       <td className={cn(cell, "text-right", FROM_SMALL)}>{amount(row.gross_sales)}</td>
@@ -144,6 +146,20 @@ function Check({ row }: { row: AnalyticsStatement }) {
         <span className="mt-1 block text-xs text-muted-foreground">Difference <Money value={row.difference} /></span>
       )}
     </>
+  );
+}
+
+/** Always in sight, because these are not what the first reading of the report said. */
+function ByHand({ row }: { row: AnalyticsStatement }) {
+  if (row.manual_rows === 0 && !row.is_rebuilt) return null;
+  return (
+    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      {row.manual_rows > 0 && <Tag icon={PencilLine}>{rowsText(row.manual_rows)} by hand</Tag>}
+      {row.is_rebuilt && <Tag icon={RefreshCw}>Rebuilt</Tag>}
+      {!isZero(row.typed_amount) && (
+        <span className="text-xs text-muted-foreground"><Money value={row.typed_amount} /> typed in, not checked</span>
+      )}
+    </span>
   );
 }
 

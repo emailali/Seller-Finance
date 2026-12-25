@@ -360,12 +360,14 @@ def report(a: Person, b: Person) -> None:
             )
             check("and is in no total", [total["amount"] for total in statement["totals"]] == ["100.00"], statement)
             check("no buyer is in the answer", "Invented Buyer" not in str(read), read)
-        save(a, b, path)
+        if save(a, b, path):
+            held_rows(a, b, path)
+            same_file_again(a, content.encode(), upload["id"], own)
     finally:
         a.call("POST", f"{path}/cancel")
 
 
-def save(a: Person, b: Person, path: str) -> None:
+def save(a: Person, b: Person, path: str) -> bool:
     status, shown = a.call("POST", f"{path}/preview")
     counts = shown.get("rows", {})
     both = (counts.get("converted"), counts.get("held_for_review"))
@@ -384,6 +386,58 @@ def save(a: Person, b: Person, path: str) -> None:
     status, _ = b.call("GET", f"{path}/result")
     check("B cannot see the result", status == 404, status)
     check("the raw file is deleted", done and all(f["raw_deleted_at"] for f in saved["upload"]["files"]), saved)
+    return bool(done)
+
+
+def held_rows(a: Person, b: Person, path: str) -> None:
+    """Says what the held row is, and takes it back, because the next checks need a row that waits."""
+
+    def payout() -> tuple[str, int]:
+        _, seen = a.call("GET", "/v1/analytics?from=2020-01-01&to=2100-12-31")
+        (statement,) = [row for row in seen["statements"] if row["upload_id"] == path[-36:]]
+        return statement["net_payout"], statement["manual_rows"]
+
+    status, listed = a.call("GET", f"{path}/held-rows")
+    done = status == 200 and listed["waiting"] == 1
+    check("the held row waits for a decision", done, (status, listed))
+    if not done:
+        return
+    body = {"row_ids": [listed["rows"][0]["id"]], "classification": "other_fees"}
+    status, _ = b.call("GET", f"{path}/held-rows")
+    check("B cannot see A's held rows", status == 404, status)
+    status, _ = b.call("POST", f"{path}/held-rows/decide", body)
+    check("B cannot decide about them", status == 404, status)
+    status, _ = a.call("POST", f"{path}/held-rows/decide", body | {"amount": "-1.00"})
+    check("an amount that was read cannot be typed over", status == 409, status)
+    status, listed = a.call("POST", f"{path}/held-rows/decide", body)
+    check("the held row can be classified by hand", status == 200 and listed["waiting"] == 0, (status, listed))
+    check("it then counts, and is marked as decided by hand", payout() == ("87.50", 1), payout())
+    status, listed = a.call("POST", f"{path}/held-rows/reopen", {"row_ids": body["row_ids"]})
+    check("the decision can be taken back", status == 200 and listed["waiting"] == 1, (status, listed))
+    check("the row then counts nowhere", payout() == ("100.00", 0), payout())
+
+
+def same_file_again(a: Person, content: bytes, saved_id: str, account_id: str) -> None:
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("the same file can be uploaded again", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    try:
+        a.call("POST", f"{path}/files?file_type=csv", content)
+        a.call("POST", f"{path}/inspect")
+        a.call("POST", f"{path}/identify", {"marketplace_account_id": account_id})
+        for step in ("map", "validate"):
+            a.call("POST", f"{path}/{step}")
+        status, shown = a.call("POST", f"{path}/preview")
+        rebuild = shown.get("rebuild") or {}
+        same = rebuild.get("replaced_uploads") == [saved_id] and rebuild.get("changes_nothing") is True
+        check("the same file is compared with what was saved from it", status == 200 and same, (status, shown))
+        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        status, _ = a.call("POST", f"{path}/confirm", body, **{"Idempotency-Key": f"check-{path[-36:]}"})
+        check("and is not saved twice", status == 409, status)
+    finally:
+        a.call("POST", f"{path}/cancel")
 
 
 def noon_payouts(a: Person) -> None:

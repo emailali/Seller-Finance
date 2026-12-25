@@ -1,10 +1,11 @@
 import { sumAmounts, toFils } from "./money.ts";
 import {
-  BALANCES, DATA_STATUSES as STATUSES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS,
+  BALANCES, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES,
+  HELD_REASONS, HELD_ROW_ACTIONS, LINE_TYPES, LIVE_CHECKS,
   NOT_COUNTED, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes.ts";
 import {
-  EXPENSE_CATEGORIES, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type Identification,
+  EXPENSE_CATEGORIES, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
   type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OverviewResponse, type Preview, type Upload,
   type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
@@ -353,6 +354,69 @@ function checkReplaces(value: unknown) {
   }
 }
 
+const DECISION_KINDS = ["classification", "adjustment"] as const;
+
+/** Of a preview and of a saved result. */
+function checkRebuild(body: Json) {
+  if (body.rebuild !== null) {
+    const rebuild = object(body.rebuild, "rebuild");
+    for (const id of list(rebuild.replaced_uploads, "rebuild.replaced_uploads")) text(id, "rebuild.replaced_uploads");
+    flag(rebuild.changes_nothing, "rebuild.changes_nothing");
+    for (const name of ["prior", "rebuilt"]) {
+      const side = object(rebuild[name], `rebuild.${name}`);
+      for (const part of ["converted", "waiting", "manual"]) {
+        count(side[`${part}_rows`], `rebuild.${part}_rows`, 0);
+        amount(side[`${part}_amount`], `rebuild.${part}_amount`);
+      }
+    }
+  }
+  for (const item of list(body.decisions, "decisions")) {
+    const decision = object(item, "decisions");
+    for (const key of ["decision_id", "statement_ref"]) text(decision[key], `decisions.${key}`);
+    for (const key of ["label", "order_ref"]) orNull(decision[key], text, `decisions.${key}`);
+    known(decision, "fate", DECISION_FATES, "unknown", "decisions.fate");
+    flag(decision.follows_report, "decisions.follows_report");
+    count(decision.row_number, "decisions.row_number");
+    oneOf(decision.kind, DECISION_KINDS, "decisions.kind");
+    known(decision, "classification", CLASSIFICATIONS, "unknown", "decisions.classification");
+    amount(decision.amount, "decisions.amount");
+    for (const part of list(decision.report, "decisions.report")) {
+      const line = object(part, "decisions.report");
+      if (line.classification !== null)
+        known(line, "classification", CLASSIFICATIONS, "unknown", "decisions.report.classification");
+      amount(line.amount, "decisions.report.amount");
+    }
+  }
+}
+
+export function checkHeldRows(value: unknown): HeldRows {
+  const body = object(value, "held_rows");
+  flag(body.can_change, "held_rows.can_change");
+  for (const key of ["waiting", "decided"]) count(body[key], `held_rows.${key}`, 0);
+  for (const item of list(body.rows, "held_rows.rows")) {
+    const row = object(item, "held_rows.rows");
+    for (const key of ["id", "file_id", "detail"]) text(row[key], `held_rows.${key}`);
+    for (const key of ["statement_ref", "label", "order_ref"]) orNull(row[key], text, `held_rows.${key}`);
+    for (const key of ["sheet_number", "row_number"]) count(row[key], `held_rows.${key}`);
+    orNull(row.posted_on, day, "held_rows.posted_on");
+    orNull(row.amount, amount, "held_rows.amount");
+    known(row, "reason", HELD_REASONS, "unknown", "held_rows.reason");
+    known(row, "action", HELD_ROW_ACTIONS, "unknown", "held_rows.action");
+    // A choice that this page cannot name is not offered.
+    row.choices = list(row.choices, "held_rows.choices")
+      .filter((name) => (CLASSIFICATIONS as readonly unknown[]).includes(name));
+    if (row.decision !== null) {
+      const decision = object(row.decision, "held_rows.decision");
+      oneOf(decision.kind, DECISION_KINDS, "held_rows.decision.kind");
+      known(decision, "classification", CLASSIFICATIONS, "unknown", "held_rows.decision.classification");
+      amount(decision.amount, "held_rows.decision.amount");
+      text(decision.decided_at, "held_rows.decision.decided_at");
+      flag(decision.is_carried, "held_rows.decision.is_carried");
+    }
+  }
+  return value as HeldRows;
+}
+
 export function checkValidation(value: unknown): Validation {
   const body = object(value, "validation");
   checkReading(body);
@@ -369,6 +433,7 @@ export function checkPreview(value: unknown): Preview {
   const body = object(value, "preview");
   orNull(body.preview_fingerprint, text, "preview_fingerprint");
   checkReplaces(body.replaces);
+  checkRebuild(body);
   for (const key of ["dropped_columns", "missing_columns"]) {
     for (const item of list(body[key], key)) {
       const sheet = object(item, key);
@@ -391,6 +456,7 @@ export function checkImportResult(value: unknown): ImportResult {
   checkReading(body);
   text(body.confirmed_at, "confirmed_at");
   checkReplaces(body.replaced);
+  checkRebuild(body);
   return value as ImportResult;
 }
 
@@ -453,6 +519,9 @@ export function checkAnalytics(value: unknown): Analytics {
     "on_sales", "on_fees", "sales_without_vat_facts", "fees_without_vat_facts", "on_sales_lowest", "on_sales_highest",
     "on_fees_lowest", "on_fees_highest", "withheld",
   ], "vat");
+  const byHand = object(figures.by_hand, "by_hand");
+  counts(byHand, ["rows", "typed_rows", "rebuilt_statements"], "by_hand");
+  amounts(byHand, ["amount", "typed_amount"], "by_hand");
   const bank = object(figures.bank, "bank");
   counts(bank, ["confirmed_statements", "statements"], "bank");
   for (const name of ["amount", "difference"]) orNull(bank[name], amount, `bank.${name}`);
@@ -491,11 +560,12 @@ export function checkAnalytics(value: unknown): Analytics {
     day(row.ended_on, "statements.ended_on");
     flag(row.is_counted, "statements.is_counted");
     if (row.not_counted !== null) known(row, "not_counted", NOT_COUNTED, "unknown", "statements.not_counted");
-    amounts(row, ["gross_sales", "net_payout", "held_amount"], "statements");
+    amounts(row, ["gross_sales", "net_payout", "held_amount", "manual_amount", "typed_amount"], "statements");
+    flag(row.is_rebuilt, "statements.is_rebuilt");
     orNull(row.stated_payout, amount, "statements.stated_payout");
     orNull(row.difference, amount, "statements.difference");
     orNull(row.bank_amount, amount, "statements.bank_amount");
-    counts(row, ["held_rows", "converted_rows"], "statements");
+    counts(row, ["held_rows", "converted_rows", "manual_rows"], "statements");
     for (const name of ["balance", "payout_list", "bank"]) known(row, name, BALANCES, "not_possible", `statements.${name}`);
     const deductions = object(row.deductions, "statements.deductions");
     const others: string[] = [];

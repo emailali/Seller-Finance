@@ -70,7 +70,9 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 21. These were chosen on Days 11 to 20 and in the hardening, and can still change:
+None block Day 23. These were chosen on Days 11 to 22 and in the hardening, and can still change:
+
+- The same file is accepted again only while rows of it wait. If a member decided about all of them, they first take one decision back
 
 - A row that names Noon inside an Amazon settlement is held, although the note in the owner's stress test calls it OK
 - AED is asked for when a report states no currency, and never assumed
@@ -117,6 +119,8 @@ All approved by the product owner on 2026-12-23.
 | D17 | Supabase Auth checks the email and password, and the backend issues its own session cookie |
 | D18 | A 20th table, `sessions`, so that a session can be ended at once |
 | D19 | Reimbursements and penalties stay out of the contribution. They are a step of their own before the payout |
+| D20 | Held rows are cleared by hand or by uploading the same file again. Decisions by hand are protected in a rebuild, and conflicts are shown first |
+| D21 | A row without a readable amount is only cleared by a separate manual adjustment |
 
 ## Days 1 to 30
 
@@ -163,9 +167,8 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 19: Decimal core and VAT fields
 - [x] Day 20: Family 1 balance tests, and the Analytics page
 - [x] Day 21: Family 2 injection tests (`tests/backend/test_profit_errors.py`). 19 errors planted in the code itself were all caught too
-- [ ] Day 22: Rebuild and calculation runs. Decide too how held rows are cleared up after the app learns a new label: the raw file is gone,
-  and Identify refuses a file whose report was saved before
-- [ ] Day 23: Overview and flags from real calculations, with the Family 2 test of the missing COGS flag
+- [x] Day 22: Rebuild from the same file, decisions about held rows by hand, manual adjustments, and the trail of both. See D20 and D21
+- [ ] Day 23: Overview and flags from real calculations, which must read decisions by hand, with the Family 2 test of the missing COGS flag
 
 **Screens and enrichment**
 - [ ] Day 24: Payouts and bank confirmation

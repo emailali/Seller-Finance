@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import type { UploadsApi } from "@/lib/api";
-import type { Identification, Inspection, MarketplaceAccount, Preview, Reading, Upload, UploadState } from "@/lib/types";
+import type { DecisionReview, HeldRows, HeldRowState, Identification, Inspection, MarketplaceAccount, Preview, Reading, Upload, UploadState } from "@/lib/types";
 import { checkPreview } from "@/lib/contract";
 
 const mocks = vi.hoisted(() => ({ api: null as unknown, role: "owner" }));
@@ -47,6 +47,12 @@ const reading: Reading = {
   to_check_on_a_live_export: [{ code: "date_format", detail: "How real exports write dates." }],
 };
 
+const heldRow = (number: number, more: Partial<HeldRowState> = {}): HeldRowState => ({
+  id: `row-${number}`, file_id: "file-1", sheet_number: 1, row_number: number, statement_ref: "S-1",
+  reason: "unknown_line_type", detail: "The app does not know this label.", label: "Eid Surprise", order_ref: "404-1",
+  posted_on: null, amount: "3.25", action: "classify", choices: ["commission", "sale"], decision: null, ...more,
+});
+
 /** One upload that moves through the steps, as the server does. */
 class Server {
   state: UploadState = "uploaded";
@@ -56,6 +62,10 @@ class Server {
   /** Replaces the answer of a call, once. */
   next: Partial<Record<keyof UploadsApi, () => Promise<unknown>>> = {};
   accounts = [SHOP];
+  held: HeldRows = {
+    can_change: true, waiting: 4, decided: 0, rows: [heldRow(7), heldRow(8), heldRow(9, { amount: null, action: "adjust", label: "Principal" }),
+      heldRow(10, { action: "upload_again", choices: [], label: "Nowhere" })],
+  };
 
   upload = (): Upload => ({
     id: "u1", state: this.state, failure_code: null, report_type: null, created_at: "2026-12-24T12:00:00Z",
@@ -67,7 +77,7 @@ class Server {
 
   preview = (): Preview => ({
     ...reading, upload: this.upload(), problems: {}, preview_fingerprint: "print",
-    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00" }], order_lines: 0 },
+    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00" }], order_lines: 0 }, rebuild: null, decisions: [],
     dropped_columns: [{ file_id: "file-1", sheet: null, headers: ["ship-city"] }],
     missing_columns: [{ file_id: "file-1", sheet: null, headers: ["sku"] }],
     unused_sheets: [{ file_id: "file-1", sheet: "Orders", report_type: "amazon_ae_all_orders" }],
@@ -111,15 +121,29 @@ class Server {
       ...reading, upload: this.upload(), problems: {},
     }))),
     previewUpload: (id) => this.answer("previewUpload", [id], this.to("previewed", this.preview)),
-    confirmUpload: (id, print, key) => this.answer("confirmUpload", [id, print, key], this.to("processed", this.result)),
+    confirmUpload: (id, print, key, useReport) => this.answer("confirmUpload", [id, print, key, ...useReport], this.to("processed", this.result)),
     uploadResult: (id) => this.answer("uploadResult", [id], this.result),
+    heldRows: (id) => this.answer("heldRows", [id], () => this.held),
+    decideHeldRows: (id, ids, what, amount) => this.answer("decideHeldRows", [id, ids.join("+"), what, amount], () => {
+      const rows = this.held.rows.map((row) => !ids.includes(row.id) ? row : {
+        ...row, decision: {
+          kind: amount === null ? "classification" as const : "adjustment" as const, classification: what,
+          amount: amount ?? row.amount!, decided_at: "2026-12-25T08:00:00Z", is_carried: false,
+        },
+      });
+      return (this.held = { ...this.held, rows, waiting: rows.filter((row) => !row.decision).length });
+    }),
+    reopenHeldRows: (id, ids) => this.answer("reopenHeldRows", [id, ids.join("+")], () => {
+      const rows = this.held.rows.map((row) => (ids.includes(row.id) ? { ...row, decision: null } : row));
+      return (this.held = { ...this.held, rows, waiting: rows.filter((row) => !row.decision).length });
+    }),
     cancelUpload: (id) => this.answer("cancelUpload", [id], this.to("cancelled", this.upload)),
   };
   identification = (): Identification => ({
     upload: this.upload(), marketplace_account_id: "shop", report_type: "amazon_ae_settlement_v2", needs_currency: false, files: [],
   });
   result = () => ({
-    ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0 },
+    ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0 }, rebuild: null, decisions: [],
   });
 
   count = (name: keyof UploadsApi) => this.calls.filter((call) => call.startsWith(`${name} `) || call === name).length;
@@ -444,4 +468,111 @@ test("codes of a newer server never stop the preview", async () => {
   assert.ok(logged.some(({ field, code, used }) =>
     field === "to_check_on_a_live_export.code" && code === "brand_new_check" && used === "unknown"));
   warn.mockRestore();
+});
+
+async function toResult() {
+  server.files = ["sha"];
+  server.state = "processed";
+  render(<Uploads openId="u1" />);
+  return screen.findByRole("list", { name: "Held rows" });
+}
+async function pick(label: string, option: string) {
+  await userEvent.click(screen.getByRole("combobox", { name: label }));
+  await userEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+test("a member says what a held row is, for all rows with that label at once", async () => {
+  await toResult();
+  await press("Say what row 7 is");
+  await press("Save the decision");
+  assert.equal(screen.getByRole("alert").textContent, "Choose what this row is.");
+  await pick("What this row is", "Commission");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Also the other row with this label" }));
+  await press("Save the decision");
+  await screen.findByText("2 rows decided. They now count in Analytics.");
+  assert.ok(server.calls.includes("decideHeldRows u1 row-7+row-8 commission "));
+  assert.equal(screen.getAllByText("Decided by hand").length, 2);
+  screen.getByText("2 rows waiting");
+  await press("Take back the decision about row 7");
+  await screen.findByText("Row 7 waits again.");
+});
+
+test("a row without an amount needs a manual adjustment, with its direction", async () => {
+  await toResult();
+  await press("Say what row 9 is");
+  screen.getByText(/cannot simply be marked as resolved/);
+  await pick("What this row is", "Sale");
+  await press("Save the decision");
+  assert.equal(screen.getByRole("alert").textContent, "Enter an amount.");
+  assert.equal(server.count("decideHeldRows"), 0);
+  await userEvent.type(screen.getByRole("textbox", { name: "Amount (AED)" }), "1,250.5");
+  await userEvent.click(screen.getByRole("radio", { name: "Lowers the payout" }));
+  await press("Save the decision");
+  await screen.findByText("Manual adjustment");
+  assert.ok(server.calls.includes("decideHeldRows u1 row-9 sale -1250.50"));
+});
+
+test("a refusal of the server stays with its row", async () => {
+  await toResult();
+  await press("Say what row 7 is");
+  await pick("What this row is", "Sale");
+  server.next.decideHeldRows = () => Promise.reject(new ApiError("A newer import replaced this statement.", 409));
+  await press("Save the decision");
+  assert.equal((await screen.findByRole("alert")).textContent, "A newer import replaced this statement.");
+  screen.getByRole("form", { name: "Decide about row 7" });
+});
+
+test("rows that nobody may change have no buttons", async () => {
+  const list = await toResult();
+  within(list).getByText(/Upload the same file again to have it read/);
+  assert.ok(!screen.queryByRole("button", { name: "Say what row 10 is" }));
+  cleanup();
+  mocks.role = "viewer";
+  await toResult();
+  assert.ok(!screen.queryByRole("button", { name: /Say what row/ }));
+  cleanup();
+  mocks.role = "owner";
+  server.held = { ...server.held, can_change: false };
+  await toResult();
+  assert.ok(!screen.queryByRole("button", { name: /Say what row/ }));
+  screen.getByText(/A newer import replaced this one/);
+});
+
+const SIDE = { converted_rows: 4, converted_amount: "82.50", waiting_rows: 3, waiting_amount: "1.25", manual_rows: 1, manual_amount: "3.25" };
+const CONFLICT: DecisionReview = {
+  decision_id: "d-1", fate: "conflict", follows_report: false, statement_ref: "S-1", row_number: 7, label: "Eid Surprise",
+  order_ref: null, kind: "classification", classification: "reimbursements", amount: "3.25",
+  report: [{ classification: "sale", amount: "3.25" }],
+};
+async function toRebuild(changes_nothing: boolean, decisions: DecisionReview[]) {
+  server.next.previewUpload = async () => {
+    server.state = "previewed";
+    const rebuild = { replaced_uploads: ["u0"], prior: SIDE, rebuilt: { ...SIDE, converted_rows: 5 }, changes_nothing };
+    return { ...server.preview(), rebuild, decisions };
+  };
+  await toPreview();
+}
+
+test("a rebuild shows both readings, and a conflict is the person's choice", async () => {
+  await toRebuild(false, [CONFLICT, { ...CONFLICT, decision_id: "d-2", fate: "kept", row_number: 8, report: [] }]);
+  const table = screen.getByRole("table", { name: "Before and after the rebuild" });
+  assert.match(within(table).getAllByRole("row")[1].textContent!, /Converted4.*82\.505.*82\.50/);
+  const region = screen.getByRole("region", { name: "Earlier decisions by hand" });
+  within(region).getByText("Conflict");
+  within(region).getByText("Kept");
+  const mine = within(region).getByRole("radio", { name: "Keep the decision" });
+  assert.equal(mine.getAttribute("aria-checked"), "true", "the member's decision goes first");
+  await userEvent.click(within(region).getByRole("radio", { name: "Use the report" }));
+  screen.getByText(/For 1 row the report takes the place of the earlier decision/);
+  await press("Confirm and save");
+  await screen.findByRole("heading", { name: /^Saved:/ });
+  assert.match(server.calls.find((call) => call.startsWith("confirmUpload"))!, / d-1$/);
+});
+
+test("a rebuild that changes nothing cannot be saved, unless a conflict is settled", async () => {
+  await toRebuild(true, [CONFLICT]);
+  screen.getByRole("heading", { name: "There is nothing to save" });
+  assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Use the report" }));
+  screen.getByRole("button", { name: "Confirm and save" });
 });

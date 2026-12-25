@@ -95,6 +95,7 @@ export const HELD_REASONS = [
   "period_already_imported",
   "other_marketplace",
   "duplicate_row",
+  "member_decision",
 ] as const;
 
 export const IGNORED_REASONS = [
@@ -153,4 +154,38 @@ export const NOT_COUNTED = [
   "payout_list",
   "orders",
   "no_statement",
+] as const;
+
+export const CLASSIFICATIONS = [
+  "commission",
+  "fulfilment",
+  "storage",
+  "advertising",
+  "other_fees",
+  "vat_on_fees",
+  "vat_withheld",
+  "refunds",
+  "rebates",
+  "penalties",
+  "adjustments",
+  "shipping_credits",
+  "reimbursements",
+  "reserve_held",
+  "reserve_released",
+  "sale",
+  "vat_on_sales",
+  "left_out",
+] as const;
+
+export const HELD_ROW_ACTIONS = [
+  "classify",
+  "adjust",
+  "upload_again",
+] as const;
+
+export const DECISION_FATES = [
+  "kept",
+  "no_longer_needed",
+  "conflict",
+  "cannot_be_kept",
 ] as const;

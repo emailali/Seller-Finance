@@ -54,6 +54,7 @@ Reason = Literal[
     "period_already_imported",
     "other_marketplace",
     "duplicate_row",
+    "member_decision",
 ]
 Ignored = Literal["statement_header", "cancelled", "not_shipped", "already_imported", "total_row", "repeated_header"]
 ZERO = Decimal(0)

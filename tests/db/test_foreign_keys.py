@@ -17,6 +17,10 @@ COMPOSITE_KEYS = [
     ("expenses", "deleted_by", "organization_members"),
     ("expenses", "reversal_of", "expenses"),
     ("expenses", "updated_by", "organization_members"),
+    ("held_row_decisions", "carried_from", "held_row_decisions"),
+    ("held_row_decisions", "decided_by", "organization_members"),
+    ("held_row_decisions", "quarantined_line_id", "quarantined_lines"),
+    ("held_row_decisions", "voided_by", "organization_members"),
     ("order_lines", "marketplace_account_id", "marketplace_accounts"),
     ("order_lines", "product_listing_id", "product_listings"),
     ("order_lines", "upload_file_id", "upload_files"),
@@ -48,6 +52,7 @@ COMPOSITE_KEYS = [
 ALSO_SET = {
     ("expenses", "deleted_by"): "deleted_at = now()",
     ("expenses", "reversal_of"): "amount = -amount",
+    ("held_row_decisions", "voided_by"): "voided_at = now()",
     ("payout_confirmations", "voided_by"): "voided_at = now()",
     ("product_costs", "voided_by"): "voided_at = now()",
     ("quarantined_lines", "resolved_by"): "resolution = 'member', resolved_at = now()",

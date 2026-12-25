@@ -3,6 +3,7 @@ import type { Period } from "./period";
 import type {
   BALANCES, DATA_STATUSES, DEDUCTIONS, FILE_PROBLEMS, HEALTH_STATES, HELD_REASONS, LINE_TYPES, LIVE_CHECKS, NOT_COUNTED,
   REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+  CLASSIFICATIONS, DECISION_FATES, HELD_ROW_ACTIONS,
 } from "./codes";
 
 /** A code of a newer server than this page. contract.ts puts it in place of the code, and logs it. */
@@ -292,6 +293,79 @@ export interface Replaces {
   order_lines: number;
 }
 
+export type Classification = (typeof CLASSIFICATIONS)[number] | Unknown;
+
+/** What one reading of a file came to. */
+export interface RebuildSide {
+  converted_rows: number;
+  converted_amount: DecimalString;
+  /** Held, without a decision. */
+  waiting_rows: number;
+  waiting_amount: DecimalString;
+  manual_rows: number;
+  manual_amount: DecimalString;
+}
+
+/** The same file was saved before, and this reading takes its place. */
+export interface Rebuild {
+  replaced_uploads: string[];
+  prior: RebuildSide;
+  rebuilt: RebuildSide;
+  /** Then the server does not save it. */
+  changes_nothing: boolean;
+}
+
+/** An earlier decision of a member, next to what the app now reads. */
+export interface DecisionReview {
+  decision_id: string;
+  fate: (typeof DECISION_FATES)[number] | Unknown;
+  /** True if the new reading counts instead of the decision. */
+  follows_report: boolean;
+  statement_ref: string;
+  row_number: number;
+  label: string | null;
+  order_ref: string | null;
+  kind: "classification" | "adjustment";
+  classification: Classification;
+  amount: DecimalString;
+  /** No classification means that the row is still held, but its amount can be read now. */
+  report: { classification: Classification | null; amount: DecimalString }[];
+}
+
+export interface HeldRowState {
+  id: string;
+  file_id: string;
+  sheet_number: number;
+  row_number: number;
+  statement_ref: string | null;
+  reason: (typeof HELD_REASONS)[number] | Unknown;
+  detail: string;
+  label: string | null;
+  order_ref: string | null;
+  posted_on: string | null;
+  amount: DecimalString | null;
+  action: (typeof HELD_ROW_ACTIONS)[number] | Unknown;
+  choices: Classification[];
+  /** Null while the row waits. */
+  decision: {
+    kind: "classification" | "adjustment";
+    classification: Classification;
+    amount: DecimalString;
+    decided_at: string;
+    is_carried: boolean;
+  } | null;
+}
+
+/** The held rows of a saved upload as they are now. */
+export interface HeldRows {
+  /** False once a newer import replaced this one. */
+  can_change: boolean;
+  waiting: number;
+  decided: number;
+  /** Those that wait come first. */
+  rows: HeldRowState[];
+}
+
 export interface SheetColumns {
   file_id: string;
   sheet: string | null;
@@ -302,6 +376,9 @@ export interface Preview extends Validation {
   /** Send it with Confirm. Null if the upload has ended. */
   preview_fingerprint: string | null;
   replaces: Replaces;
+  /** Null unless one of the files was saved before. */
+  rebuild: Rebuild | null;
+  decisions: DecisionReview[];
   dropped_columns: SheetColumns[];
   /** Only sheets that lack a column. Rows that need it are held for review. */
   missing_columns: SheetColumns[];
@@ -314,6 +391,8 @@ export interface ImportResult extends Reading {
   upload: Upload;
   confirmed_at: string;
   replaced: Replaces;
+  rebuild: Rebuild | null;
+  decisions: DecisionReview[];
 }
 
 export type DeductionKey = (typeof DEDUCTIONS)[number] | Unknown;
@@ -364,7 +443,13 @@ export interface AnalyticsStatement {
   difference: DecimalString | null;
   held_amount: DecimalString;
   held_rows: number;
+  /** With the rows that a member decided. */
   converted_rows: number;
+  manual_rows: number;
+  manual_amount: DecimalString;
+  /** Typed by a member, so it is in the payout and in no check. */
+  typed_amount: DecimalString;
+  is_rebuilt: boolean;
   /** Against the total in the report itself, Noon's list of payouts, and the bank. */
   balance: Balance;
   payout_list: Balance;
@@ -413,6 +498,14 @@ export interface Analytics {
       amount: DecimalString;
       rows_without_amount: number;
       status: DataStatus;
+    };
+    /** What members decided about held rows. It is part of the figures above. */
+    by_hand: {
+      rows: number;
+      amount: DecimalString;
+      typed_rows: number;
+      typed_amount: DecimalString;
+      rebuilt_statements: number;
     };
     /** Only what a member confirmed. Nothing is read from a bank. */
     bank: {

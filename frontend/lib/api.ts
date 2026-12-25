@@ -1,13 +1,14 @@
 import {
   checkAnalytics, checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
-  checkImportResult, checkPreview,
+  checkHeldRows, checkImportResult, checkPreview,
 } from "./contract";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
+  Classification, HeldRows,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -74,8 +75,14 @@ export interface UploadsApi {
   validateUpload(id: string): Promise<Validation>;
   previewUpload(id: string): Promise<Preview>;
   /** Saves exactly what this preview showed. Use one key for each confirmation, and send it again on a retry. */
-  confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string): Promise<ImportResult>;
+  /** `useReport` has the decisions in conflict that the member gives up for the new reading. */
+  confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string, useReport: string[]): Promise<ImportResult>;
   uploadResult(id: string): Promise<ImportResult>;
+  /** As they are now, with what members decided since the upload was saved. */
+  heldRows(id: string): Promise<HeldRows>;
+  /** All of the rows or none. An amount is only for one row whose own amount could not be read. */
+  decideHeldRows(id: string, rowIds: string[], classification: Classification, amount: string | null): Promise<HeldRows>;
+  reopenHeldRows(id: string, rowIds: string[]): Promise<HeldRows>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -184,10 +191,16 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
     validateUpload: (id) => request(`${upload(id)}/validate`, checkValidation, { method: "POST" }),
     previewUpload: (id) => request(`${upload(id)}/preview`, checkPreview, { method: "POST" }),
-    confirmUpload: (id, previewFingerprint, key) => request(`${upload(id)}/confirm`, checkImportResult, {
-      method: "POST", body: { preview_fingerprint: previewFingerprint }, key,
+    confirmUpload: (id, previewFingerprint, key, useReport) => request(`${upload(id)}/confirm`, checkImportResult, {
+      method: "POST", body: { preview_fingerprint: previewFingerprint, use_report: useReport }, key,
     }),
     uploadResult: (id) => request(`${upload(id)}/result`, checkImportResult),
+    heldRows: (id) => request(`${upload(id)}/held-rows`, checkHeldRows),
+    decideHeldRows: (id, rowIds, classification, amount) => request(`${upload(id)}/held-rows/decide`, checkHeldRows, {
+      method: "POST", body: { row_ids: rowIds, classification, amount },
+    }),
+    reopenHeldRows: (id, rowIds) =>
+      request(`${upload(id)}/held-rows/reopen`, checkHeldRows, { method: "POST", body: { row_ids: rowIds } }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),

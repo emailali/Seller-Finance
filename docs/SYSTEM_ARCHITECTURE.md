@@ -113,7 +113,7 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
   | Settlement overview | The product owner's own table. It fits an account of either marketplace |
 - **A report that was saved before** ends the upload (`already_processed`). That is judged by file and report type together, so the other
-  reports of the same workbook can still be saved.
+  reports of the same workbook can still be saved. The one exception is a file with rows that still wait: see Rebuild below.
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
 - **What still ends an upload:** a file that cannot be opened safely (Inspect), an unknown report, a file that was saved before, no
@@ -148,6 +148,37 @@ Approved: the two are kept apart. The definitions below were approved as D5.
 
 **Consequence of temporary raw files:** Rebuild cannot re-read a file that has been deleted. A parser fix
 reaches old data only through quarantined lines or a new upload. The upload screen must say so.
+
+### How held rows are cleared (Day 22, chosen by the product owner)
+
+Two ways, side by side (`backend/app/decisions.py`, `backend/app/rebuilding.py`):
+
+| | By hand | The same file again |
+| --- | --- | --- |
+| Needs the file | No | Yes. It is deleted after 24 hours like any other |
+| Result | A decision beside the held row | A new import with the rules of today, which replaces the earlier one |
+
+- **The same file is accepted again** only while rows of its newest import wait for a decision, for the same account, with all files of
+  that upload together. Otherwise Identify ends the upload with `already_processed` and says why.
+- **Preview shows `rebuild`:** what was converted, waiting and decided before and now. If both readings are the same, Confirm answers 409.
+- **Decisions by hand are protected.** Preview lists each one with its fate:
+
+  | Fate | Meaning |
+  | --- | --- |
+  | `kept` | The row is still held, so the decision goes with it |
+  | `no_longer_needed` | The app now reads the row exactly as the member did |
+  | `conflict` | The app now reads it differently. The decision stays, unless the member sends its id in `use_report` with Confirm |
+  | `cannot_be_kept` | The row is gone, or its amount changed. It ends, and the preview says so first |
+
+- **In another file for the same statement** a decided row is found by reference, order, SKU, day and amount, and only if one row fits.
+- **Audit trail:** the calculation run of the import keeps both sides and every decision. `audit_events` has who decided, took back, carried
+  over or rebuilt, with ids and codes only. The replaced import stays in the database.
+
+| Method and path | Notes |
+| --- | --- |
+| GET `/v1/uploads/{id}/held-rows` | As they are now. The result of an upload shows them as they were when it was saved |
+| POST `/v1/uploads/{id}/held-rows/decide` | `{"row_ids", "classification", "amount"}`. All rows or none. `amount` only for one row without a readable amount |
+| POST `/v1/uploads/{id}/held-rows/reopen` | `{"row_ids"}`. The rows wait again and count nowhere |
 
 ## Time
 

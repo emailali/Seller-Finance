@@ -27,7 +27,8 @@ const row = (ref: string, more: Partial<AnalyticsStatement> = {}): AnalyticsStat
   id: `id-${ref}`, upload_id: `upload-${ref}`, statement_ref: ref, marketplace: "amazon_ae", account: "Main shop",
   report_type: "amazon_ae_settlement_v2", period_start: "2026-12-01", ended_on: "2026-12-14", is_counted: true,
   not_counted: null, gross_sales: "100.00", net_payout: "82.50", stated_payout: "82.50", difference: "0.00",
-  held_amount: "0.00", held_rows: 0, converted_rows: 4, balance: "passed", payout_list: "not_possible",
+  held_amount: "0.00", held_rows: 0, converted_rows: 4, manual_rows: 0, manual_amount: "0.00", typed_amount: "0.00", is_rebuilt: false,
+  balance: "passed", payout_list: "not_possible",
   bank: "not_possible", bank_amount: null, deductions: { commission: "15.00", reserve_held: "7.50" }, ...more,
 });
 
@@ -49,6 +50,7 @@ function report({ from, to, marketplace }: ReportQuery, more: Partial<Data> = {}
         on_fees_highest: "1.46", withheld: "0.00", status: "incomplete",
       },
       held: { rows: 1, rows_read: 9, percent: "11.1", previous: null, amount: "3.25", rows_without_amount: 0, status: "incomplete" },
+      by_hand: { rows: 0, amount: "0.00", typed_rows: 0, typed_amount: "0.00", rebuilt_statements: 0 },
       bank: { confirmed_statements: 0, statements: 2, amount: null, difference: null },
     },
     points: [point("2026-12-07"), point("2026-12-14", { ...HELD, balance: "not_possible" })], points_are_months: false,
@@ -162,6 +164,28 @@ test("held rows are named even if every statement matches", async () => {
   show();
   const warning = await screen.findByRole("region", { name: "Before you rely on these figures" });
   within(warning).getByText("Held rows are in none of the figures.");
+});
+
+test("rows decided by hand, typed amounts and rebuilds are badged", async () => {
+  answer = (query) => {
+    const body = report(query, { statements: [
+      row("S-2", { manual_rows: 2, manual_amount: "18.00", typed_amount: "20.00" }), row("S-1", { is_rebuilt: true }),
+    ] });
+    body.figures.by_hand = { rows: 2, amount: "18.00", typed_rows: 1, typed_amount: "20.00", rebuilt_statements: 1 };
+    return body;
+  };
+  show();
+  await screen.findByRole("region", { name: "Net Payout" });
+  const [, byHand, rebuilt] = table().getAllByRole("row");
+  within(byHand).getByText("2 rows by hand");
+  assert.match(byHand.textContent!, /AED20\.00 typed in, not checked/);
+  assert.ok(!within(byHand).queryByText("Rebuilt"));
+  within(rebuilt).getByText("Rebuilt");
+  assert.ok(!within(rebuilt).queryByText(/by hand|typed in/));
+  const before = screen.getByRole("region", { name: "Before you rely on these figures" });
+  within(before).getByText("2 rows decided by hand");
+  within(before).getByText("1 rebuilt");
+  assert.match(before.textContent!, /AED20\.00 was typed in .* No check counts it\./);
 });
 
 test("the table badges every statement and links to its details", async () => {

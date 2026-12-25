@@ -12,6 +12,7 @@ from app import (
     analytics,
     auth,
     cleanup,
+    decisions,
     expenses,
     health,
     identification,
@@ -105,6 +106,7 @@ def create_app(
         identification,
         validation,
         importing,
+        decisions,
         analytics,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])

@@ -4,6 +4,7 @@ Both open the files again and look at the headers only. No value of a cell leave
 does not know is shown once and never stored.
 """
 
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
@@ -99,7 +100,8 @@ Problems = dict[UUID, ReportFileProblem]
 def identify_upload(
     upload_id: UUID, body: IdentifyUpload, member: CurrentMember, store: RawFiles, request: Request
 ) -> Identification:
-    """Step 3. A file without a known report, or one that was processed before, ends the upload."""
+    """Step 3. A file without a known report ends the upload, and so does one that was saved before and has no row
+    that waits for review."""
     steps: tuple[State, ...] = ("inspected", "identified")
     with member.transaction() as connection:
         marketplace = _marketplace(connection, member.organization_id, body.marketplace_account_id)
@@ -113,10 +115,11 @@ def identify_upload(
     kind = None if problems else _choose(findings, body.report_type)
     if kind:
         with member.transaction() as connection:
-            for file_id in processed_before(connection, member.organization_id, upload_id, files, kind):
-                problems[file_id] = ReportFileProblem(
-                    code="already_processed", detail=f"The {REPORTS[kind].title} in this file was already saved."
-                )
+            earlier = earlier_uploads(
+                connection, member.organization_id, upload_id, files, body.marketplace_account_id, kind
+            )
+            for file_id, detail in earlier.refused.items():
+                problems[file_id] = ReportFileProblem(code="already_processed", detail=detail)
     if kind is None or problems:
         refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         return _answer(member, upload_id, body.marketplace_account_id, None, findings, problems)
@@ -201,32 +204,77 @@ def _unknown_report() -> str:
     return f"No known report was found in this file. The app can read these: {known}."
 
 
-def processed_before(
-    connection: Connection, organization_id: UUID, upload_id: UUID, files: list[WaitingFile], kind: ReportType
-) -> list[UUID]:
-    """The files from which something of this report was saved before. One of which every row was held does not count,
-    because the person must be able to try it again. A workbook can hold others, each for an upload of its own."""
+@dataclass(frozen=True)
+class EarlierUploads:
+    """What was saved before from the files of this upload."""
+
+    refused: dict[UUID, str]  # by file of this upload, with the reason
+    rebuilds: list[UUID]  # saved uploads that this one reads again, and replaces as a whole
+
+
+def earlier_uploads(
+    connection: Connection,
+    organization_id: UUID,
+    upload_id: UUID,
+    files: list[WaitingFile],
+    account_id: UUID,
+    kind: ReportType,
+) -> EarlierUploads:
+    """A saved file is taken again only while rows of it wait for review, and only to replace all that was saved with
+    it. An upload that saved nothing does not count. A workbook can hold other reports, each for an upload of its own.
+    """
     rows = connection.execute(
-        """select here.id from app.upload_files here
-           where here.organization_id = %s and here.upload_batch_id = %s and here.sha256 = any(%s) and exists (
-             select from app.upload_files earlier
+        """with earlier as (
+             select distinct on (file.sha256) file.sha256, batch.id, batch.marketplace_account_id
+             from app.upload_files file
              join app.upload_batches batch
-               on batch.organization_id = earlier.organization_id and batch.id = earlier.upload_batch_id
-             where earlier.organization_id = here.organization_id and earlier.sha256 = here.sha256
-               and batch.state = 'processed' and batch.report_type = %s
-               and (exists (select from app.statement_lines line where line.organization_id = earlier.organization_id
-                              and line.upload_file_id = earlier.id)
-                 or exists (select from app.order_lines line where line.organization_id = earlier.organization_id
-                              and line.upload_file_id = earlier.id)
+               on batch.organization_id = file.organization_id and batch.id = file.upload_batch_id
+             where file.organization_id = %(organization)s and file.sha256 = any(%(files)s)
+               and batch.state = 'processed' and batch.report_type = %(kind)s
+               and (exists (select from app.statement_lines line where line.organization_id = file.organization_id
+                              and line.upload_file_id = file.id)
+                 or exists (select from app.order_lines line where line.organization_id = file.organization_id
+                              and line.upload_file_id = file.id)
                  or exists (select from app.statements statement
                             join app.payouts payout on payout.organization_id = statement.organization_id
                               and payout.statement_id = statement.id
                             where statement.organization_id = batch.organization_id
                               and statement.upload_batch_id = batch.id))
-           ) order by here.created_at, here.id""",
-        [organization_id, upload_id, [file[2] for file in files], kind],
+             order by file.sha256, batch.confirmed_at desc, batch.id
+           )
+           select here.id, earlier.id, earlier.marketplace_account_id,
+             (select count(*) from app.quarantined_lines held join app.upload_files file
+                on file.organization_id = held.organization_id and file.id = held.upload_file_id
+              where held.organization_id = here.organization_id and file.upload_batch_id = earlier.id
+                and held.resolution is null) as waiting,
+             exists (select from app.statements statement where statement.organization_id = here.organization_id
+                       and statement.upload_batch_id = earlier.id and statement.superseded_at is not null)
+               or exists (select from app.order_lines line join app.upload_files file
+                            on file.organization_id = line.organization_id and file.id = line.upload_file_id
+                          where line.organization_id = here.organization_id and file.upload_batch_id = earlier.id
+                            and line.superseded_at is not null) as replaced,
+             (select count(*) from app.upload_files file where file.organization_id = here.organization_id
+                and file.upload_batch_id = earlier.id and file.sha256 <> all(%(files)s)) as other_files
+           from app.upload_files here join earlier on earlier.sha256 = here.sha256
+           where here.organization_id = %(organization)s and here.upload_batch_id = %(upload)s
+           order by here.created_at, here.id""",
+        {"organization": organization_id, "upload": upload_id, "files": [file[2] for file in files], "kind": kind},
     ).fetchall()
-    return [row[0] for row in rows]
+    saved = f"The {REPORTS[kind].title} in this file was already saved"
+    refused: dict[UUID, str] = {}
+    rebuilds: list[UUID] = []
+    for file_id, earlier, account, waiting, replaced, other_files in rows:
+        if account != account_id:
+            refused[file_id] = f"{saved} for another marketplace account."
+        elif replaced:
+            refused[file_id] = f"{saved}, and a newer file has replaced some of it since."
+        elif not waiting:
+            refused[file_id] = f"{saved}, and none of its rows waits for review."
+        elif other_files:
+            refused[file_id] = f"{saved} together with other files. To read it again, upload all of them at once."
+        elif earlier not in rebuilds:
+            rebuilds.append(earlier)
+    return EarlierUploads(refused, sorted(rebuilds))
 
 
 def _choose(findings: dict[UUID, Findings], wanted: ReportType | None) -> ReportType:

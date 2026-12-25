@@ -1,5 +1,5 @@
 import { toFils } from "./money";
-import type { Analytics, AnalyticsPoint, AnalyticsStatement, Balance, DataStatus, DeductionKey } from "./types";
+import type { Analytics, AnalyticsPoint, AnalyticsStatement, Balance, Classification, DataStatus, DeductionKey } from "./types";
 
 export const DEDUCTION_LABEL: Record<DeductionKey, string> = {
   commission: "Commission", fulfilment: "Fulfilment", storage: "Storage", advertising: "Advertising",
@@ -7,6 +7,12 @@ export const DEDUCTION_LABEL: Record<DeductionKey, string> = {
   refunds: "Refunds", rebates: "Promotional rebates", penalties: "Penalties", adjustments: "Other adjustments",
   shipping_credits: "Shipping credits", reimbursements: "Reimbursements", reserve_held: "Reserve held",
   reserve_released: "Reserve released", unknown: "Not known to this page",
+};
+/** What a member can say that a held row is. */
+export const CLASSIFICATION_LABEL: Record<Classification, string> = {
+  ...DEDUCTION_LABEL, sale: "Sale", vat_on_sales: "VAT on sales", refunds: "Refund", rebates: "Promotional rebate",
+  penalties: "Penalty", adjustments: "Other adjustment", shipping_credits: "Shipping credit",
+  reimbursements: "Reimbursement", other_fees: "Other fee", left_out: "Leave it out: it does not belong here",
 };
 /** Only these are in the fee drag. */
 export const IS_FEE: ReadonlySet<DeductionKey> = new Set([

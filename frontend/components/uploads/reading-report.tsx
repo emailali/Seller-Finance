@@ -16,13 +16,13 @@ export type FileName = (id: string) => string;
 
 const FIRST = 10;
 
-interface Column<T> {
+export interface Column<T> {
   header: string;
   cell: (row: T) => React.ReactNode;
   isNumber?: boolean;
 }
 
-function Table<T>({ caption, columns, rows, first = FIRST }: {
+export function Table<T>({ caption, columns, rows, first = FIRST }: {
   caption: string; columns: Column<T>[]; rows: T[]; first?: number;
 }) {
   const [all, setAll] = useState(false);
@@ -320,7 +320,11 @@ export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boo
 }
 
 /** Both sides of a reading, next to each other. The same for a preview and for what was saved. */
-export function ReadingReport({ reading, fileName }: { reading: Reading; fileName: FileName }) {
+export function ReadingReport({ reading, fileName, heldRows }: {
+  reading: Reading; fileName: FileName;
+  /** Takes the place of the list of held rows. */
+  heldRows?: React.ReactNode;
+}) {
   const held = reading.held_for_review;
   const id = useId();
   return (
@@ -333,7 +337,7 @@ export function ReadingReport({ reading, fileName }: { reading: Reading; fileNam
         <Held held={held} />
       </div>
       {reading.converted.statements.length > 0 && <Statements statements={reading.converted.statements} />}
-      {held.items.length > 0 && <HeldRows held={held} fileName={fileName} />}
+      {held.items.length > 0 && (heldRows ?? <HeldRows held={held} fileName={fileName} />)}
       {reading.to_check_on_a_live_export.length > 0 && (
         <Card aria-labelledby={id}>
           <h3 id={id} className="font-semibold">Still to check with a real export</h3>

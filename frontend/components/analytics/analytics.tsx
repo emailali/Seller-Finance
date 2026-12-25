@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ChevronDown, X } from "lucide-react";
+import { ArrowRight, ChevronDown, PencilLine, RefreshCw, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useState } from "react";
@@ -8,6 +8,7 @@ import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { Tag } from "@/components/shared/tag";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
 import { formatCount, HEALTH, isZero, rowsText, statementKey } from "@/lib/analytics";
@@ -125,7 +126,7 @@ export function Analytics() {
 
       {health.state === "empty" ? <Empty data={data} onShow={showLatest} /> : (
         <>
-          <Warning health={health} held={figures.held} />
+          <Warning health={health} held={figures.held} byHand={figures.by_hand} />
           <KpiStrip data={data} points={whole.data.points} compare={!isNarrow} />
           <div className="grid gap-4 xl:grid-cols-3">
             <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
@@ -157,10 +158,12 @@ export function Analytics() {
 }
 
 /** Says what the net payout does not include or could not be checked against. The reasons are one click away. */
-function Warning({ health, held }: { health: Data["health"]; held: Data["figures"]["held"] }) {
+function Warning({ health, held, byHand }: {
+  health: Data["health"]; held: Data["figures"]["held"]; byHand: Data["figures"]["by_hand"];
+}) {
   const { failed, not_possible: unchecked } = health.balances;
   const statements = (count: number) => `${formatCount(count)} ${count === 1 ? "statement" : "statements"}`;
-  if (!held.rows && !failed && !unchecked) return null;
+  if (!held.rows && !failed && !unchecked && !byHand.rows && !byHand.rebuilt_statements) return null;
   return (
     <Card aria-label="Before you rely on these figures" className="border-status-estimated/40 px-4 py-2.5 text-xs">
       <details className="group">
@@ -168,6 +171,8 @@ function Warning({ health, held }: { health: Data["health"]; held: Data["figures
           {failed > 0 && <StatusBadge status="discrepancy" label={`${formatCount(failed)} ${failed === 1 ? "does" : "do"} not match`} />}
           {held.rows > 0 && <StatusBadge status="estimated" label={`${rowsText(held.rows)} held`} />}
           {unchecked > 0 && <StatusBadge status="incomplete" label={`${formatCount(unchecked)} cannot be checked`} />}
+          {byHand.rows > 0 && <Tag icon={PencilLine}>{rowsText(byHand.rows)} decided by hand</Tag>}
+          {byHand.rebuilt_statements > 0 && <Tag icon={RefreshCw}>{formatCount(byHand.rebuilt_statements)} rebuilt</Tag>}
           {held.rows > 0 && (
             <span className="text-muted-foreground">
               {isZero(held.amount)
@@ -192,6 +197,21 @@ function Warning({ health, held }: { health: Data["health"]; held: Data["figures
           )}
           {unchecked > 0 && (
             <li>{statements(unchecked)} {unchecked === 1 ? "has" : "have"} no total to compare with, so nothing confirms the payout.</li>
+          )}
+          {byHand.rows > 0 && (
+            <li>
+              A member said what {rowsText(byHand.rows)} {byHand.rows === 1 ? "is" : "are"}. Together they change the net payout
+              by <Money value={byHand.amount} />.
+              {byHand.typed_rows > 0 && (
+                <> Of that, <Money value={byHand.typed_amount} /> was typed in because the report&apos;s amount could not be read. No check counts it.</>
+              )}
+            </li>
+          )}
+          {byHand.rebuilt_statements > 0 && (
+            <li>
+              {statements(byHand.rebuilt_statements)} {byHand.rebuilt_statements === 1 ? "was" : "were"} read again from the same
+              file, and took the place of the earlier import.
+            </li>
           )}
         </ul>
       </details>

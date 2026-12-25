@@ -8,8 +8,9 @@ import sys
 from pathlib import Path
 from typing import Any, get_args
 
-from app.analytics import DeductionKey, Health, NotCounted
+from app.analytics import Classification, DeductionKey, Health, NotCounted
 from app.balance import Balance
+from app.decisions import Action, Fate
 from app.engine import Status
 from app.identification import ReportProblem
 from app.inspection import Problem
@@ -35,6 +36,9 @@ CODES: dict[str, Any] = {
     "DEDUCTIONS": DeductionKey,
     "HEALTH_STATES": Health.model_fields["state"].annotation,
     "NOT_COUNTED": NotCounted,
+    "CLASSIFICATIONS": Classification,
+    "HELD_ROW_ACTIONS": Action,
+    "DECISION_FATES": Fate,
 }
 
 

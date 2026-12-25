@@ -1,0 +1,147 @@
+"""A rebuild reads a saved file again with the rules of today, and replaces what was saved from it.
+
+This compares the two readings: for the member to see before saving, for the audit trail afterwards, and to refuse a
+rebuild that would save exactly the same again. Nothing of the earlier import is changed or deleted.
+"""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from psycopg import Connection
+from pydantic import BaseModel
+
+from app.money import Money, money_context
+from app.validation import Book, StatementCheck
+
+ZERO = Decimal(0)
+
+
+class Side(BaseModel):
+    converted_rows: int
+    converted_amount: Money
+    waiting_rows: int  # held, without a decision
+    waiting_amount: Money
+    manual_rows: int
+    manual_amount: Money
+
+
+class Rebuild(BaseModel):
+    replaced_uploads: list[UUID]
+    prior: Side
+    rebuilt: Side
+    changes_nothing: bool  # true if both readings are the same. It is then not saved
+
+
+@dataclass(frozen=True)
+class ReadingBefore:
+    side: Side
+    content: "Content"
+
+
+@dataclass(frozen=True)
+class Content:
+    """What a reading says, apart from where it is saved."""
+
+    statements: frozenset[tuple[Any, ...]]  # reference, period, and stated total
+    payouts: tuple[tuple[str, Decimal], ...]
+    lines: dict[tuple[str, str | None], tuple[int, Decimal]]  # by type and name: how many, and their sum
+    held: dict[tuple[str, str | None], tuple[int, Decimal]]  # by reason and label
+    orders: tuple[int, int, Decimal]
+
+
+def prior_reading(connection: Connection, organization_id: UUID, uploads: list[UUID]) -> ReadingBefore:
+    asked = {"organization": organization_id, "uploads": uploads}
+
+    def rows(query: str) -> list[Any]:
+        return connection.execute(query, asked).fetchall()
+
+    source = """join app.upload_files f on f.organization_id = t.organization_id and f.id = t.upload_file_id
+                where t.organization_id = %(organization)s and f.upload_batch_id = any(%(uploads)s)"""
+    of_statements = "where s.organization_id = %(organization)s and s.upload_batch_id = any(%(uploads)s)"
+    lines = rows(
+        f"select line_type, fee_name, count(*), sum(amount_inc_vat) from app.statement_lines t {source} group by 1, 2"
+    )
+    held = rows(
+        f"""select reason, fee_name, count(*), coalesce(sum(amount), 0)
+            from app.quarantined_lines t {source} group by 1, 2"""
+    )
+    ((orders, quantity, price),) = rows(
+        f"""select count(*), coalesce(sum(quantity), 0), coalesce(sum(amount_inc_vat), 0)
+            from app.order_lines t {source}"""
+    )
+    ((waiting, waiting_amount),) = rows(
+        f"select count(*), coalesce(sum(amount), 0) from app.quarantined_lines t {source} and t.resolution is null"
+    )
+    ((decided, decided_amount),) = rows(
+        f"""select count(*), coalesce(sum(d.amount) filter (where d.classification <> 'left_out'), 0)
+            from app.held_row_decisions d
+            join app.quarantined_lines t on t.organization_id = d.organization_id and t.id = d.quarantined_line_id
+            {source} and d.voided_at is null"""
+    )
+    ((converted, amount),) = rows(
+        f"""select count(distinct (t.upload_file_id, t.sheet_number, t.row_number)), coalesce(sum(t.amount_inc_vat), 0)
+            from app.statement_lines t {source}"""
+    )
+    payouts = rows(
+        f"""select p.payout_ref, p.amount from app.payouts p
+            join app.statements s on s.organization_id = p.organization_id and s.id = p.statement_id
+            {of_statements}"""
+    )
+    paid_rows = rows(
+        f"""select count(*) from app.payouts p
+            join app.statements s on s.organization_id = p.organization_id and s.id = p.statement_id
+            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
+            {of_statements} and b.report_type in ('noon_payout_summary', 'noon_transactions')"""
+    )
+    statements = rows(
+        f"select statement_ref, period_start, period_end, stated_total from app.statements s {of_statements}"
+    )
+    return ReadingBefore(
+        side=Side(
+            converted_rows=converted + orders + paid_rows[0][0],
+            converted_amount=amount,
+            waiting_rows=waiting,
+            waiting_amount=waiting_amount,
+            manual_rows=decided,
+            manual_amount=decided_amount,
+        ),
+        content=Content(
+            statements=frozenset(tuple(row) for row in statements),
+            payouts=tuple(sorted((ref, total) for ref, total in payouts)),
+            lines={(kind, name): (count, total) for kind, name, count, total in lines},
+            held={(reason, name): (count, total) for reason, name, count, total in held},
+            orders=(orders, quantity, price),
+        ),
+    )
+
+
+def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | None]]) -> Content:
+    """`statements` has the reference to save, the facts, and the stated total in AED."""
+    lines: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+    held: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
+    payouts = [(found.statement_ref or "", stated) for _, found, stated in statements if stated is not None]
+    orders, quantity, price = 0, 0, ZERO
+    with money_context():
+        for row in book.kept_rows():
+            for kind, text, name, _ in row["lines"]:
+                lines[kind, name][0] += 1
+                lines[kind, name][1] += Decimal(text)
+            if row["reason"]:
+                held[row["reason"], row["name"]][0] += 1
+                held[row["reason"], row["name"]][1] += Decimal(row["amount"] or 0)
+            if row["payout"]:
+                payouts.append((row["payout"][0], Decimal(row["payout"][2])))
+            if row["order"]:
+                orders += 1
+                quantity += row["order"][0]
+                price += Decimal(row["order"][1])
+    return Content(
+        statements=frozenset((ref, found.period_start, found.period_end, stated) for ref, found, stated in statements),
+        payouts=tuple(sorted(payouts)),
+        lines={what: (int(count), total) for what, (count, total) in lines.items()},
+        held={what: (int(count), total) for what, (count, total) in held.items()},
+        orders=(orders, quantity, price),
+    )

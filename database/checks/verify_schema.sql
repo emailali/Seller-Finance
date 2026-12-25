@@ -16,8 +16,8 @@ create temp view app_tables as
   select c.oid, c.relname::text as name, c.relowner, c.relrowsecurity, c.relforcerowsecurity
   from pg_class c where c.relnamespace = 'app'::regnamespace and c.relkind in ('r', 'p');
 
-select pg_temp.expect_none('there are 20 tables',
-  case when count(*) = 20 then '{}' else array[count(*)::text] end) from app_tables;
+select pg_temp.expect_none('there are 21 tables',
+  case when count(*) = 21 then '{}' else array[count(*)::text] end) from app_tables;
 select pg_temp.expect_none('row-level security is enabled and forced',
   array(select name from app_tables where not (relrowsecurity and relforcerowsecurity)));
 select pg_temp.expect_none('every table has a policy',

@@ -20,7 +20,15 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from app.identification import Problems, ReportFileProblem, file_problems, first_code, identified_as, used_sheets
+from app.identification import (
+    Problems,
+    ReportFileProblem,
+    earlier_uploads,
+    file_problems,
+    first_code,
+    identified_as,
+    used_sheets,
+)
 from app.inspection import PROBLEMS, Findings, Pick, Rows, Sheet, read_rows
 from app.lines import RULES_VERSION, ZERO, Layout, LineType, Outcome, Reader, Reason, Record
 from app.money import Money, money_context
@@ -59,6 +67,7 @@ REASONS: dict[Reason, str] = {
     "period_already_imported": "An earlier import ends on this day, so this row may already be saved.",
     "other_marketplace": "This row is from another marketplace, so it must not count for this account.",
     "duplicate_row": "Another file or sheet of this upload has exactly the same row.",
+    "member_decision": "The app can read this row now, but an earlier decision of a member took its place.",
 }
 
 ToCheck = Literal[
@@ -200,6 +209,7 @@ class TooManyStatements(Exception):
     pass
 
 
+Place = tuple[str, int, int]  # file id, sheet and row
 Totals = dict[LineType, list[Decimal]]  # number of lines, and amount
 
 
@@ -246,6 +256,7 @@ class Book:
         self.statements: dict[str | None, Statement] = {}
         self.payouts: list[PayoutFound] = []
         self._rows = rows
+        self._kept_apart: dict[Place, str | None] = {}
         self._digest = hashlib.sha256(json.dumps([RULES_VERSION, kind, str(account_id), member_currency]).encode())
         self.rows_read = self._converted = 0
         self._ignored: Counter[str] = Counter()
@@ -306,7 +317,42 @@ class Book:
             raise RuntimeError("The rows were not kept")
         self._rows.seek(0)
         for line in self._rows:
-            yield json.loads(line)
+            row = json.loads(line)
+            place = place_of(row)
+            if place in self._kept_apart:
+                row |= {"lines": [], "reason": "member_decision", "name": self._kept_apart[place]}
+            yield row
+
+    def keep_apart(self, row: dict[str, Any], label: str | None) -> None:
+        """Holds a row that was converted, because a member's decision about it goes first. Call it once for a row."""
+        self._kept_apart[place_of(row)] = label
+        amount = Decimal(row["amount"])
+        statement = self.statements[row["statement"]]
+        with money_context():
+            for line_type, text, _, _ in row["lines"]:
+                for total in (statement.totals, self._totals):
+                    total[line_type][0] -= 1
+                    total[line_type][1] -= Decimal(text)
+                    if not total[line_type][0]:
+                        del total[line_type]
+            self._converted -= 1
+            statement.without_date -= row["posted_on"] is None
+            statement.held += amount
+            self._reasons["member_decision"][0] += 1
+            self._reasons["member_decision"][1] += amount
+        if len(self._held) < SHOWN:
+            self._held.append(
+                HeldRow(
+                    file_id=UUID(row["file"]),
+                    sheet=None,
+                    row_number=row["row"],
+                    reason="member_decision",
+                    detail=REASONS["member_decision"],
+                    label=label,
+                    order_ref=row["order_ref"],
+                    amount=amount,
+                )
+            )
 
     def _add(self, row: Outcome) -> None:
         self.rows_read += 1
@@ -444,6 +490,11 @@ class Book:
         )
 
 
+def place_of(row: dict[str, Any]) -> Place:
+    """Of a row from `Book.kept_rows`."""
+    return row["file"], row["sheet"], row["row"]
+
+
 def _text(value: object) -> str | None:
     return None if value is None else str(value)
 
@@ -507,7 +558,8 @@ def validate_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, req
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
         account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
-        imported = imported_periods(connection, member.organization_id, account_id, kind)
+        again = earlier_uploads(connection, member.organization_id, upload_id, files, account_id, kind).rebuilds
+        imported = imported_periods(connection, member.organization_id, account_id, kind, again)
     with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, _):
         if problems:
             refuse_upload(member, upload_id, files, steps, first_code(problems), store)
@@ -518,15 +570,18 @@ def validate_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, req
         return Validation(upload=get_upload(upload_id, member), problems=problems, **book.result())
 
 
-def imported_periods(connection: Any, organization_id: UUID, account_id: UUID, kind: ReportType) -> list[Any]:
-    """Of the saved exports of this report that name no statement."""
+def imported_periods(
+    connection: Any, organization_id: UUID, account_id: UUID, kind: ReportType, rebuilds: list[UUID]
+) -> list[Any]:
+    """Of the saved exports of this report that name no statement. One that is read again does not stand in its way."""
     rows = connection.execute(
         """select s.period_start, s.period_end from app.statements s
            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
            where s.organization_id = %s and s.marketplace_account_id = %s and s.superseded_at is null
              and b.report_type = %s and s.statement_ref like 'export-%%'
+             and s.upload_batch_id <> all(%s)
            order by 1, 2, s.id""",
-        [organization_id, account_id, kind],
+        [organization_id, account_id, kind, rebuilds],
     ).fetchall()
     return [(row[0], row[1]) for row in rows]
 

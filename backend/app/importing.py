@@ -4,26 +4,30 @@ Process runs inside Confirm, in one transaction. Either everything is saved and 
 changed and the person can try again. Rows held for review are saved apart from the lines, and are in no total.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from itertools import batched
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 from psycopg import Connection, sql
-from psycopg.errors import LockNotAvailable, UniqueViolation
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
+from app.audit import record
 from app.balance import check_saved
+from app.decisions import DecisionReview, Earlier, apply, carry_over, compare, earlier_decisions, lock_account
 from app.errors import AppError
 from app.expenses import IdempotencyKey, hash_of
-from app.identification import first_code, identified_as, processed_before, used_sheets
+from app.identification import earlier_uploads, first_code, identified_as, used_sheets
 from app.lines import RULES_VERSION
-from app.money import Money
+from app.money import Money, money_context
+from app.rebuilding import ReadingBefore, Rebuild, Side, prior_reading, read_now
 from app.reports import ReportType, field_of, missing, recognise
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
@@ -31,6 +35,7 @@ from app.uploads import (
     RawFiles,
     State,
     Upload,
+    WaitingFile,
     delete_raw_files,
     files_to_open,
     get_upload,
@@ -74,12 +79,16 @@ class UnusedSheet(BaseModel):
 class Preview(Validation):
     preview_fingerprint: str | None  # null if the upload has ended
     replaces: Replaces
+    rebuild: Rebuild | None  # null unless one of the files was saved before
+    decisions: list[DecisionReview]  # of members, on what this import replaces
     dropped_columns: list[SheetColumns]
     missing_columns: list[SheetColumns]  # only sheets that lack one
     unused_sheets: list[UnusedSheet]
 
 
 class ImportResult(Reading):
+    rebuild: Rebuild | None = None
+    decisions: list[DecisionReview] = []
     upload: Upload
     confirmed_at: datetime
     replaced: Replaces
@@ -87,6 +96,8 @@ class ImportResult(Reading):
 
 class ConfirmUpload(RequestBody):
     preview_fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    # Of the decisions in conflict, those that the member gives up for what the app now reads
+    use_report: Annotated[list[UUID], Field(max_length=10_000)] = []
 
 
 @dataclass
@@ -96,6 +107,8 @@ class _Plan:
     statement_ids: list[UUID]
     replaces: Replaces
     fingerprint: str
+    decisions: list[Earlier]
+    rebuild: Rebuild | None
 
 
 router = APIRouter(prefix="/v1/uploads", tags=["uploads"])
@@ -110,16 +123,17 @@ def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
     files = files_to_open(member, upload_id, steps)
     with member.transaction() as connection:
         account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
-        imported = imported_periods(connection, member.organization_id, account_id, kind)
+        again = earlier_uploads(connection, member.organization_id, upload_id, files, account_id, kind).rebuilds
+        imported = imported_periods(connection, member.organization_id, account_id, kind, again)
     with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, findings):
         used = [(file_id, sheet) for file_id, found in findings.items() for sheet in used_sheets(found, kind)]
-        plan = _Plan([], Replaces(statements=[], order_lines=0), "")
+        plan = _Plan([], Replaces(statements=[], order_lines=0), "", [], None)
         if problems:
             refuse_upload(member, upload_id, files, steps, first_code(problems), store)
         else:
             with member.transaction() as connection:
                 state = lock_step(connection, member.organization_id, upload_id, files, steps)
-                plan = _plan(connection, member, book)
+                plan = _plan(connection, member, book, upload_id, files)
                 if state == "validated":
                     connection.execute(
                         "update app.upload_batches set preview_fingerprint = %s where organization_id = %s and id = %s",
@@ -133,6 +147,8 @@ def preview_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, requ
             problems=problems,
             preview_fingerprint=plan.fingerprint or None,
             replaces=plan.replaces,
+            rebuild=plan.rebuild,
+            decisions=[item.review() for item in plan.decisions],
             dropped_columns=[
                 SheetColumns(
                     file_id=file_id,
@@ -167,9 +183,14 @@ def confirm_upload(
 ) -> ImportResult:
     """Steps 7 and 8. Send the same key again on a retry: it saves once and gives the same answer."""
     steps: tuple[State, ...] = ("previewed", "confirmed")
-    request_hash = hash_of(
-        {"operation": "upload.confirm", "upload": str(upload_id), "preview": body.preview_fingerprint}
-    )
+    wanted: dict[str, Any] = {
+        "operation": "upload.confirm",
+        "upload": str(upload_id),
+        "preview": body.preview_fingerprint,
+    }
+    if body.use_report:
+        wanted["use_report"] = sorted(map(str, body.use_report))
+    request_hash = hash_of(wanted)
     with member.transaction() as connection:
         if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
             return _saved_result(connection, member, upload_id)
@@ -178,7 +199,8 @@ def confirm_upload(
         if _stored_fingerprint(connection, member, upload_id) != body.preview_fingerprint:
             raise AppError("This is not the preview of this upload. Open the preview again.", 409)
         account_id, kind, currency = identified_as(connection, member.organization_id, upload_id)
-        imported = imported_periods(connection, member.organization_id, account_id, kind)
+        again = earlier_uploads(connection, member.organization_id, upload_id, files, account_id, kind).rebuilds
+        imported = imported_periods(connection, member.organization_id, account_id, kind, again)
 
     with read_everything(files, store, request, account_id, kind, imported, currency) as (book, problems, _):
         if problems:  # it was fine a moment ago, so this is a busy server and not the file
@@ -189,15 +211,21 @@ def confirm_upload(
             )
         try:
             with member.transaction() as connection:
-                _lock_account(connection, account_id)
+                lock_account(connection, account_id)
                 if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
                     return _saved_result(connection, member, upload_id)
                 lock_step(connection, member.organization_id, upload_id, files, steps)
-                if processed_before(connection, member.organization_id, upload_id, files, kind):
+                if earlier_uploads(connection, member.organization_id, upload_id, files, account_id, kind).refused:
                     raise AppError("One of these files was saved by another upload meanwhile.", 409)
-                plan = _plan(connection, member, book)
+                plan = _plan(connection, member, book, upload_id, files, body.use_report)
                 if plan.fingerprint != body.preview_fingerprint:
                     raise AppError(_CHANGED, 409)
+                if plan.rebuild and plan.rebuild.changes_nothing:
+                    raise AppError(
+                        "The app reads this file exactly as before, so there is nothing new to save. Cancel this "
+                        "upload. The rows that wait can be classified by hand.",
+                        409,
+                    )
                 connection.execute(
                     """update app.upload_batches
                        set state = 'confirmed', confirmed_at = now(), confirmed_by = %s,
@@ -259,15 +287,6 @@ def _stored_fingerprint(connection: Connection, member: Member, upload_id: UUID)
     return row[0] if row else None
 
 
-def _lock_account(connection: Connection, account_id: UUID) -> None:
-    """Two uploads must not both find that a statement is new."""
-    connection.execute("set local lock_timeout = '30s'")
-    try:
-        connection.execute("select pg_advisory_xact_lock(hashtextextended('import:' || %s, 0))", [str(account_id)])
-    except LockNotAvailable:
-        raise AppError("Another upload is being saved. Nothing was saved here. Please try again.", 409) from None
-
-
 # What to save
 
 
@@ -287,36 +306,104 @@ def _statements(book: Book) -> Iterator[tuple[str | None, str, StatementCheck]]:
             yield name, name, found
 
 
-def _plan(connection: Connection, member: Member, book: Book) -> _Plan:
-    refs = [ref for _, ref, _ in _statements(book)]
+def _plan(
+    connection: Connection,
+    member: Member,
+    book: Book,
+    upload_id: UUID,
+    files: list[WaitingFile],
+    use_report: Collection[UUID] = (),
+) -> _Plan:
+    """Also puts the decisions of members into the book, so call it once for each book."""
+    organization = member.organization_id
+    refs = {name: ref for name, ref, _ in _statements(book)}
+    rebuilds = earlier_uploads(connection, organization, upload_id, files, book.account_id, book.kind).rebuilds
     old = connection.execute(
         """select s.id, s.statement_ref, count(l.id), coalesce(sum(l.amount_inc_vat), 0) from app.statements s
            left join app.statement_lines l on l.organization_id = s.organization_id and l.statement_id = s.id
            where s.organization_id = %s and s.marketplace_account_id = %s and s.superseded_at is null
-             and s.statement_ref = any(%s)
+             and (s.statement_ref = any(%s) or s.upload_batch_id = any(%s))
            group by s.id, s.statement_ref order by s.statement_ref, s.id""",
-        [member.organization_id, book.account_id, refs],
+        [organization, book.account_id, list(refs.values()), rebuilds],
     ).fetchall()
     orders = 0
     orders_digest = ""
     if book.kind == "amazon_ae_all_orders":
         _load_orders(connection, book)
         row = connection.execute(
-            """select count(*), coalesce(md5(string_agg(o.id::text, ',' order by o.id)), '') from app.order_lines o
-               where o.organization_id = %s and o.marketplace_account_id = %s and o.superseded_at is null
-                 and (o.order_ref, o.marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)""",
-            [member.organization_id, book.account_id],
+            f"select count(*), coalesce(md5(string_agg(o.id::text, ',' order by o.id)), '') {_OLD_ORDERS}",
+            [organization, book.account_id, rebuilds],
         ).fetchone()
         assert row
         orders, orders_digest = row
+    statement_ids = [row[0] for row in old]
+    decisions = earlier_decisions(connection, organization, statement_ids)
+    compare(book, decisions, refs, {str(file[0]): file[2] for file in files})
+    raw = book.fingerprint(
+        [
+            [str(row[0]) for row in old],
+            orders,
+            orders_digest,
+            [str(upload) for upload in rebuilds],
+            [[str(item.id), item.fate] for item in decisions],
+        ]
+    )
+    prior = prior_reading(connection, organization, rebuilds) if rebuilds else None
+    apply(book, decisions, use_report)
     return _Plan(
-        statement_ids=[row[0] for row in old],
+        statement_ids=statement_ids,
         replaces=Replaces(
             statements=[ReplacedStatement(statement_ref=ref, lines=lines, total=total) for _, ref, lines, total in old],
             order_lines=orders,
         ),
-        fingerprint=book.fingerprint([[str(row[0]) for row in old], orders, orders_digest]),
+        fingerprint=raw,
+        decisions=decisions,
+        rebuild=_rebuild(book, rebuilds, prior, decisions) if prior else None,
     )
+
+
+# The order lines that an import replaces
+_OLD_ORDERS = """
+    from app.order_lines o
+    where o.organization_id = %s and o.marketplace_account_id = %s and o.superseded_at is null
+      and ((o.order_ref, o.marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)
+        or o.upload_file_id in (select f.id from app.upload_files f where f.organization_id = o.organization_id
+                                  and f.upload_batch_id = any(%s)))
+"""
+
+
+def _rebuild(book: Book, rebuilds: list[UUID], prior: ReadingBefore, decisions: list[Earlier]) -> Rebuild:
+    now = read_now(book, [(ref, found, _stated(book, name)) for name, ref, found in _statements(book)])
+    carried = [item for item in decisions if item.is_carried]
+    with money_context():
+        by_hand = sum(
+            (item.saved["amount"] for item in carried if item.saved["classification"] != "left_out"), Decimal(0)
+        )
+        # Rows with a carried decision are among the held ones here, and do not wait.
+        read = sum((item.saved["read_amount"] or Decimal(0) for item in carried if item.fate == "kept"), Decimal(0))
+        read += sum(
+            (Decimal(item.row["amount"] or 0) for item in carried if item.fate != "kept" and item.row), Decimal(0)
+        )
+        exact = book.exact()
+        rebuilt = Side(
+            converted_rows=exact.converted,
+            converted_amount=sum((amount for _, amount in exact.lines.values()), Decimal(0)),
+            waiting_rows=exact.held[0] - len(carried),
+            waiting_amount=exact.held[1] - read,
+            manual_rows=len(carried),
+            manual_amount=by_hand,
+        )
+    return Rebuild(
+        replaced_uploads=rebuilds,
+        prior=prior.side,
+        rebuilt=rebuilt,
+        changes_nothing=now == prior.content,
+    )
+
+
+def _stated(book: Book, name: str | None) -> Decimal | None:
+    facts = book.reader.amazon.statements.get(name or "")
+    return facts.total if facts and facts.currency == "aed" else None
 
 
 def _load_orders(connection: Connection, book: Book) -> None:
@@ -338,8 +425,10 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
         connection.execute(
             """update app.order_lines set superseded_at = now()
                where organization_id = %s and marketplace_account_id = %s and superseded_at is null
-                 and (order_ref, marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)""",
-            [organization, book.account_id],
+                 and ((order_ref, marketplace_sku) in (select order_ref, sku from pg_temp.new_orders)
+                   or upload_file_id in (select f.id from app.upload_files f where f.organization_id = %s
+                                           and f.upload_batch_id = any(%s)))""",
+            [organization, book.account_id, organization, plan.rebuild.replaced_uploads if plan.rebuild else []],
         )
     statements: dict[str | None, UUID] = {}
     for name, ref, found in _statements(book):
@@ -379,21 +468,39 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
         _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
         _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
 
+    carry_over(connection, member, upload_id, plan.decisions)
+    rebuilt = [str(upload) for upload in plan.rebuild.replaced_uploads] if plan.rebuild else []
+    for upload in rebuilt:
+        details = {"replaced_upload": upload}
+        record(
+            connection,
+            organization,
+            member.user_id,
+            "upload.rebuilt",
+            entity=("upload_batch", upload_id),
+            details=details,
+        )
+
     reading = Reading(**book.result())
-    results = reading.model_dump(mode="json") | {"replaced": plan.replaces.model_dump(mode="json")}
+    results = reading.model_dump(mode="json") | {
+        "replaced": plan.replaces.model_dump(mode="json"),
+        "rebuild": plan.rebuild and plan.rebuild.model_dump(mode="json"),
+        "decisions": [item.review().model_dump(mode="json") for item in plan.decisions],
+    }
     outcomes = check_saved(connection, organization, upload_id, book) | {
         "statement_balance": {found.statement_ref or "": found.balance for found in reading.converted.statements},
     }
     connection.execute(
         """insert into app.calculation_runs
-             (organization_id, upload_batch_id, engine_version, rules_version, status, results, test_outcomes,
-              started_by, finished_at)
-           values (%s, %s, %s, %s, 'succeeded', %s, %s, %s, now())""",
+             (organization_id, upload_batch_id, engine_version, rules_version, status, inputs, results,
+              test_outcomes, started_by, finished_at)
+           values (%s, %s, %s, %s, 'succeeded', %s, %s, %s, %s, now())""",
         [
             organization,
             upload_id,
             ENGINE_VERSION,
             RULES_VERSION,
+            Jsonb({"rebuilds": rebuilt} if rebuilt else {}),
             Jsonb(_without_numbers(results)),
             Jsonb(outcomes),
             member.user_id,

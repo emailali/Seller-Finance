@@ -48,6 +48,11 @@ export function Uploads({ openId }: UploadsProps) {
 }
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : "Something went wrong.");
+/** Short enough for an idempotency key. */
+async function digest(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 /** The server looked at this file and does not want it. Sending it again would not help. */
 const isRefusal = (cause: unknown) => cause instanceof ApiError && [413, 415, 422].includes(cause.status);
 
@@ -208,12 +213,15 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     if (old) void client.cancelUpload(old).then(reload, reload);
   }
 
-  async function confirm(shown: Extract<View, { at: "preview" }>) {
+  async function confirm(shown: Extract<View, { at: "preview" }>, useReport: string[]) {
     if (shown.isSaving || !shown.preview.preview_fingerprint) return;
     const { signal } = run.current;
     setView({ ...shown, isSaving: true, error: null });
     try {
-      const result = await client.confirmUpload(shown.preview.upload.id, shown.preview.preview_fingerprint, shown.key);
+      const { upload, preview_fingerprint: print } = shown.preview;
+      // Another choice is another request, so it needs a key of its own.
+      const key = [shown.key, ...useReport.toSorted()].join(".");
+      const result = await client.confirmUpload(upload.id, print, key.length > 200 ? await digest(key) : key, useReport);
       if (!signal.aborted) setView({ at: "saved", result });
     } catch (cause) {
       if (!signal.aborted) {
@@ -259,14 +267,15 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         <PreviewView
           preview={view.preview} account={accountName(view.preview.marketplace_account_id)}
           fileName={fileNames(view.preview.upload)} isSaving={view.isSaving} error={view.error}
-          onConfirm={() => void confirm(view)} onCancel={() => void cancel(view.preview.upload.id)}
+          onConfirm={(useReport) => void confirm(view, useReport)} onCancel={() => void cancel(view.preview.upload.id)}
         />
       );
 
     case "saved":
       return (
         <ResultView
-          result={view.result} account={accountName(view.result.marketplace_account_id)}
+          result={view.result} client={client} canEdit={canEdit}
+          account={accountName(view.result.marketplace_account_id)}
           fileName={fileNames(view.result.upload)} onDone={() => backToStart()}
         />
       );
@@ -409,7 +418,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            Rebuild is not available yet. It will calculate every report again from what was saved, never from the files.
+            To rebuild a saved report, upload the same file again while rows of it wait for review. Decisions made by hand
+            are kept, and you see every difference before it is saved.
           </p>
         </div>
       );

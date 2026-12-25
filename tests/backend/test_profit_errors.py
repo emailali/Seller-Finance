@@ -25,6 +25,7 @@ from test_analytics import analytics, deductions
 from test_expenses import create, deleted, put, restore, totals
 from test_identification import NOON_PAYOUTS, NOON_STATEMENT, SETTLEMENT, identify, inspected
 from test_importing import confirm, nothing_saved, previewed, saved
+from test_uploads import refused
 from test_validation import FACTS, line, noon, ready, report, validate
 
 SALE = line("Order", "ItemPrice", "Principal", "1000.00")
@@ -168,8 +169,14 @@ def test_the_same_file_twice_counts_once(owner_browser, owner):
     save_month(owner_browser)
     accounts = owner_browser.get("/v1/marketplace-accounts").json()
     account = next(one["id"] for one in accounts if one["marketplace"] == "amazon_ae")
-    again = identify(owner_browser, inspected(owner_browser, amazon()), account).json()
-    assert again["upload"]["failure_code"] == "already_processed"
+    upload = inspected(owner_browser, amazon())  # it has a row that waits, so the app reads it again
+    assert identify(owner_browser, upload, account).status_code == 200
+    for step in ("map", "validate"):
+        assert owner_browser.post(f"/v1/uploads/{upload}/{step}").status_code == 200
+    shown = owner_browser.post(f"/v1/uploads/{upload}/preview").json()
+    assert shown["rebuild"]["changes_nothing"] is True
+    refused(confirm(owner_browser, upload, shown["preview_fingerprint"]), 409, "exactly as before")
+    assert changed(month(owner, owner_browser)) == {}
     saved(owner_browser, amazon() + b"\n")  # another file with the same statement takes the place of the first
     assert changed(month(owner, owner_browser)) == {}
 

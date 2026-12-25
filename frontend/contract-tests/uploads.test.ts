@@ -165,20 +165,40 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
   assert.deepEqual([preview.missing_columns, preview.unused_sheets], [[], []]);
   const fingerprint = preview.preview_fingerprint ?? "";
-  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1"));
-  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1"));
-  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1"));
+  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1", []));
+  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1", []));
+  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", []));
   assert.equal(checkWire(result.upload).state, "processed");
   assert.deepEqual([result.converted, result.held_for_review], [preview.converted, preview.held_for_review]);
-  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1")), result);
+  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", [])), result);
   assert.deepEqual(await owner.run((api) => api.uploadResult(id)), result);
+
+  // By hand: the same types and the same rules on both sides of the wire
+  const waiting = await owner.run((api) => api.heldRows(id));
+  assert.deepEqual([waiting.can_change, waiting.waiting, waiting.decided, waiting.rows.length], [true, 1, 0, 1]);
+  const [heldRow] = waiting.rows;
+  assert.deepEqual([heldRow.amount, heldRow.action, heldRow.decision], ["-12.50", "classify", null]);
+  await owner.refused(409, /cannot be typed over/, (api) => api.decideHeldRows(id, [heldRow.id], "commission", "-1.00"));
+  const decided = await owner.run((api) => api.decideHeldRows(id, [heldRow.id], "commission", null));
+  assert.deepEqual([decided.waiting, decided.rows[0].decision?.classification], [0, "commission"]);
 
   const unclear = await validated("");
   assert.equal(unclear.upload.state, "validated");
   assert.equal(unclear.converted.statements[0].balance, "not_possible");
   const newer = await owner.run((api) => api.previewUpload(unclear.upload.id));
   assert.deepEqual(newer.replaces.statements, [{ statement_ref: "S-1", lines: 1, total: "100.00" }]);
+  assert.equal(newer.rebuild, null);
+  assert.deepEqual(newer.decisions.map((item) => [item.fate, item.classification]), [["kept", "commission"]]);
   await owner.run((api) => api.cancelUpload(unclear.upload.id));
+  await owner.run((api) => api.reopenHeldRows(id, [heldRow.id]));
+
+  // The same file again, while a row of it waits
+  const { upload: second } = await validated("88.00");
+  const again = await owner.run((api) => api.previewUpload(second.id));
+  assert.deepEqual([again.rebuild?.replaced_uploads, again.rebuild?.changes_nothing], [[id], true]);
+  await owner.refused(409, /exactly as before/, (api) =>
+    api.confirmUpload(again.upload.id, again.preview_fingerprint ?? "", "confirm-contract-2", []));
+  await owner.run((api) => api.cancelUpload(again.upload.id));
 });
 
 test("the analytics show what was saved, and nothing that was held", async () => {

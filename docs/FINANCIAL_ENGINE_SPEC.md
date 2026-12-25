@@ -201,7 +201,11 @@ a `Decimal` with precision 28, and half a fils is rounded up.
 
 - Gross sales + VAT on lines of its own - everything taken out = net payout, exactly.
 - A statement counts as a whole on the day it ends.
-- Held rows are in no amount. Any held row, failed check or missing check keeps the figures from being "Matched to statement".
+- A held row that a member decided about counts from then on, where they put it. A **manual adjustment** counts in the net payout but in no balance
+  check: the check compares the net payout less the typed amounts. So it can never make a check pass.
+- Statements with decisions or a rebuild are badged (`manual_rows`, `manual_amount`, `typed_amount`, `is_rebuilt`).
+- **For Day 23:** `backend/app/engine.py` does not read decisions yet. The contribution must.
+- Rows that wait are in no amount. Any such row, failed check or missing check keeps the figures from being "Matched to statement".
 - Noon reports can describe the same money. For one account and overlapping days only the most detailed kind counts: statement detail,
   then statement report, then transactions export. A settlement overview counts only where no other report does. The list of payouts only checks statements. The others are listed as "not added up".
 - The change is against the month before for a month or its first days, and otherwise against the same number of days just before.
@@ -244,6 +248,8 @@ VAT does not add up, or its amounts do not give the total that the row states.
 - A line leaves quarantine only through a new rule version followed by a Rebuild, or a member's recorded decision.
 - Every held row has one exact reason, from the list `REASONS` in `backend/app/validation.py`. It is saved apart from the lines, with
   that reason, when the member confirms.
+- **A row with a readable amount** keeps that amount. A member says only what it is, or leaves out a row that is held as a double.
+- **A row without a readable amount in AED cannot be marked as resolved.** A member can enter a manual adjustment, which is saved as such.
 - Holding rows never changes a stated total, and no total is adjusted to make a balance pass.
 - Nothing is guessed. A similar fee name is a suggestion for a person, not a classification.
 

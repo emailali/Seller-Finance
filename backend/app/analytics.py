@@ -51,8 +51,15 @@ DeductionKey = Literal[
     "reserve_held",
     "reserve_released",
 ]
+Meaning = Literal[DeductionKey, "sale", "vat_on_sales"]
+Classification = Literal[Meaning, "left_out"]  # what a member can say that a held row is
 FEES: tuple[DeductionKey, ...] = ("commission", "fulfilment", "storage", "advertising", "other_fees")
 DEDUCTIONS: tuple[DeductionKey, ...] = get_args(DeductionKey)
+LINE_TYPE_OF: dict[str, str] = {  # of those that can have VAT in them
+    **dict.fromkeys(("sale", "rebates", "shipping_credits"), "sale"),
+    "refunds": "refund",
+    **dict.fromkeys(FEES, "fee"),
+}
 
 # Reports of one account that can describe the same money, the most detailed one first. Only one counts for a period.
 _SAME_MONEY: tuple[ReportType, ...] = (
@@ -123,12 +130,23 @@ class Held(BaseModel):
     status: Status
 
 
+class ByHand(BaseModel):
+    """What members decided about held rows. It is part of the figures above."""
+
+    rows: int
+    amount: Money  # what these rows add to the net payout
+    typed_rows: int  # manual adjustments, whose amount a member typed because the report's could not be read
+    typed_amount: Money  # in no check against a stated total
+    rebuilt_statements: int  # read again from the same file, in place of an earlier import
+
+
 class Figures(BaseModel):
     gross_sales: Amount  # products as printed, before discounts, refunds and fees, and without shipping
     net_payout: Amount  # everything on the statements, without held rows
     fee_drag: Rate  # fees as a share of gross sales. Refunds, adjustments and reserves are not in it
     vat: Vat
     held: Held
+    by_hand: ByHand
     bank: Bank
 
 
@@ -172,7 +190,11 @@ class StatementRow(BaseModel):
     difference: Money | None
     held_amount: Money
     held_rows: int
-    converted_rows: int
+    converted_rows: int  # with the rows that a member decided
+    manual_rows: int
+    manual_amount: Money
+    typed_amount: Money
+    is_rebuilt: bool
     balance: Balance
     payout_list: Balance
     bank: Balance
@@ -237,6 +259,11 @@ class Source:
     held_rows: int = 0
     held: Decimal = ZERO
     held_without_amount: int = 0
+    manual_rows: int = 0
+    manual: Decimal = ZERO
+    typed_rows: int = 0
+    typed: Decimal = ZERO
+    is_rebuilt: bool = False
     listed_payout: Decimal | None = None
     bank: Decimal | None = None
     checks: Checks = field(default_factory=lambda: check(Totals(ZERO)))
@@ -249,32 +276,42 @@ class Source:
     def expected_at_bank(self) -> Decimal:
         """The same as in `check`."""
         stated = self.listed_payout if self.stated is None else self.stated
-        return self.net + self.held if stated is None else stated
+        return self.net - self.typed + self.held if stated is None else stated
 
     def add(self, line_type: str, name: str | None, amount: Decimal, vat: Decimal | None, derived: bool) -> None:
         """A sum of lines of one kind and name."""
-        self.net += amount
-        if line_type == "vat":
-            if key(name).startswith("marketplacefacilitator"):
-                self.deductions["vat_withheld"] -= amount
-                return
-            if self.marketplace == "amazon_ae":  # Amazon prints the VAT on sales, and Noon the VAT on its fees
-                self.vat_on_sales += amount
-                self.vat_on_sales_lines += amount
-            else:
-                self.vat_on_fees -= amount
-                self.deductions["vat_on_fees"] -= amount
-            return
-        deduction = self._deduction(line_type, name, amount)
-        if deduction is None:
-            self.gross += amount
-        else:
-            self.deductions[deduction] -= amount
+        self._put(meaning(self.marketplace, line_type, name, amount), amount)
         if line_type in ("sale", "refund"):
             self.vat_on_sales += vat or ZERO
         elif line_type == "fee":
             self.vat_on_fees -= vat or ZERO
         self.vat_is_estimated |= derived
+
+    def _put(self, what: Meaning, amount: Decimal) -> None:
+        self.net += amount
+        if what == "sale":
+            self.gross += amount
+        elif what == "vat_on_sales":
+            self.vat_on_sales += amount
+            self.vat_on_sales_lines += amount
+        else:
+            self.deductions[what] -= amount
+            if what == "vat_on_fees":
+                self.vat_on_fees -= amount
+
+    def add_decided(self, what: Classification, kind: str, rows: int, amount: Decimal, vat: Decimal) -> None:
+        """Held rows that a member explained. Their VAT is never known. `vat` is as in add_unknown_vat."""
+        self.converted_rows += rows
+        self.manual_rows += rows
+        if what == "left_out":
+            return
+        self.manual += amount
+        if kind == "adjustment":
+            self.typed_rows += rows
+            self.typed += amount
+        self._put(what, amount)
+        if line_type := LINE_TYPE_OF.get(what):
+            self.add_unknown_vat(line_type, amount, rows, vat)
 
     def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int, vat: Decimal = ZERO) -> None:
         """`vat` is what would be in it at the standard rate. All lines of one call have the same sign."""
@@ -288,14 +325,22 @@ class Source:
             return
         self.unknown_lines += lines
 
-    def _deduction(self, line_type: str, name: str | None, amount: Decimal) -> DeductionKey | None:
-        if line_type == "sale" and amount < 0 and self.marketplace == "amazon_ae":
-            return "rebates"  # Amazon prints a discount under the name of the price that it lowers
-        return _deduction(line_type, key(name))
-
 
 def _widen(bounds: tuple[Decimal, Decimal], vat: Decimal) -> tuple[Decimal, Decimal]:
     return bounds[0] + min(vat, ZERO), bounds[1] + max(vat, ZERO)
+
+
+def meaning(marketplace: str, line_type: str, name: str | None, amount: Decimal) -> Meaning:
+    """Where a saved line belongs in the figures."""
+    words = key(name)
+    if line_type == "vat":
+        if words.startswith("marketplacefacilitator"):
+            return "vat_withheld"
+        # Amazon prints the VAT on sales, and Noon the VAT on its fees
+        return "vat_on_sales" if marketplace == "amazon_ae" else "vat_on_fees"
+    if line_type == "sale" and amount < 0 and marketplace == "amazon_ae":
+        return "rebates"  # Amazon prints a discount under the name of the price that it lowers
+    return _deduction(line_type, words) or "sale"
 
 
 def _deduction(line_type: str, words: str) -> DeductionKey | None:
@@ -500,6 +545,10 @@ def _row(source: Source) -> StatementRow:
         held_amount=source.held,
         held_rows=source.held_rows,
         converted_rows=source.converted_rows,
+        manual_rows=source.manual_rows,
+        manual_amount=source.manual,
+        typed_amount=source.typed,
+        is_rebuilt=source.is_rebuilt,
         balance=checks.statement,
         payout_list=checks.payout_summary,
         bank=checks.bank,
@@ -515,7 +564,9 @@ def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketp
     """Every live statement, because one outside the range can still have the same money as one inside it."""
     rows = cursor.execute(
         """select s.id, s.upload_batch_id, s.statement_ref, s.period_start, s.period_end, s.stated_total,
-                  b.report_type, a.id as account_id, a.marketplace, a.display_name
+                  b.report_type, a.id as account_id, a.marketplace, a.display_name,
+                  exists (select from app.calculation_runs r where r.organization_id = b.organization_id
+                    and r.upload_batch_id = b.id and r.inputs ? 'rebuilds') as is_rebuilt
            from app.statements s
            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
            join app.marketplace_accounts a on a.organization_id = s.organization_id and a.id = s.marketplace_account_id
@@ -534,6 +585,7 @@ def _load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketp
             start=row["period_start"],
             end=row["period_end"],
             stated=row["stated_total"],
+            is_rebuilt=row["is_rebuilt"],
         )
         for row in rows
     ]
@@ -631,9 +683,26 @@ def _fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequen
         source = by_id[row["statement_id"]]
         source.held_rows, source.held = row["rows"], row["amount"]
         source.held_without_amount = row["without_amount"]
-    _load_payouts(cursor, organization_id, by_id)
-    for source in sources:
-        source.checks = check(Totals(source.net, source.held, source.stated, source.listed_payout, source.bank))
+    with money_context():
+        for row in cursor.execute(
+            """select held.statement_id, decision.classification, decision.kind, count(*) as rows,
+                      sum(decision.amount) as amount,
+                      sum(decision.amount - round(decision.amount / (1 + %s::numeric), 2)) as possible_vat
+               from app.held_row_decisions decision
+               join app.quarantined_lines held
+                 on held.organization_id = decision.organization_id and held.id = decision.quarantined_line_id
+               where held.organization_id = %s and held.statement_id = any(%s) and decision.voided_at is null
+               group by 1, 2, 3, decision.amount < 0""",
+            [STANDARD_RATE, *asked],
+        ):
+            by_id[row["statement_id"]].add_decided(
+                row["classification"], row["kind"], row["rows"], row["amount"], row["possible_vat"]
+            )
+        _load_payouts(cursor, organization_id, by_id)
+        for source in sources:
+            # A typed amount is not from the report, so it must not make a check pass.
+            read = source.net - source.typed
+            source.checks = check(Totals(read, source.held, source.stated, source.listed_payout, source.bank))
 
 
 def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: dict[UUID, Source]) -> None:
@@ -755,6 +824,13 @@ def build(
                 amount=sums.held,
                 rows_without_amount=sums.held_without_amount,
                 status="complete" if now and not sums.held_rows else "incomplete",
+            ),
+            by_hand=ByHand(
+                rows=sum(source.manual_rows for source in sums.counted),
+                amount=sums.total(lambda s: s.manual),
+                typed_rows=sum(source.typed_rows for source in sums.counted),
+                typed_amount=sums.total(lambda s: s.typed),
+                rebuilt_statements=sum(source.is_rebuilt for source in sums.counted),
             ),
             bank=_bank(sums),
         ),
