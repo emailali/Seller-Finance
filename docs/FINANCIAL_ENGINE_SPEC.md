@@ -176,7 +176,7 @@ How it is built:
 - **Confirm reads everything back** before it finishes: rows read, lines, held rows, orders and VAT must equal the preview exactly.
   If one differs, nothing is saved. The outcomes are kept in `calculation_runs.test_outcomes`.
 - **A statement has three checks:** its own stated total, Noon's list of payouts (same account and payout number), and the bank
-  amount from Day 24. Each is `passed`, `failed` or `not_possible`. One failure makes the statement a discrepancy. No possible check
+  amount that a member confirmed. Each is `passed`, `failed` or `not_possible`. One failure makes the statement a discrepancy. No possible check
   is shown as "Cannot be checked" and never as a match.
 - **Section totals** in the Noon payout summary are checked when it is read. A row that does not add up is held.
 
@@ -198,7 +198,7 @@ a `Decimal` with precision 28, and half a fils is rounded up.
 | Effective fee drag | Commission, fulfilment, storage, advertising and other fees as printed, divided by gross sales. Refunds, adjustments, reserves and separate VAT on fees are shown beside it and are not in it |
 | VAT | What the reports state on sales and in fees. Lines whose VAT is unknown are counted beside it. The reports do not say what was paid to the tax authority |
 | VAT bounds | The known VAT plus nothing, and plus the standard rate inside each unknown amount, rounded for each line. Sales and refunds can move both ends |
-| Bank | What a member confirmed (Day 24) and its difference to the stated payouts of the same statements. Until then "Not confirmed yet" |
+| Bank | What a member confirmed on the Payouts page and its difference to the stated payouts of the same statements. Until then "Not confirmed yet" |
 | Held-row rate | Held rows divided by held and converted rows |
 
 - Gross sales + VAT on lines of its own - everything taken out = net payout, exactly.
@@ -280,7 +280,7 @@ An injected error that nothing detects is a failed build. Every production bug i
 
 The tests are in `tests/backend/test_profit_errors.py`. They save one month from both marketplaces, worked out by hand, and compare every
 figure of the engine, the Analytics page and the Overview with it. The missing COGS flag has its test in `tests/backend/test_flags.py`, which
-saves product costs and takes one away. Members can enter product costs from Day 26 on. Another test makes sure that no answer of the API is
+saves product costs and takes one away. Another test makes sure that no answer of the API is
 called a profit.
 
 ## Overview (`backend/app/overview.py`)
@@ -323,9 +323,41 @@ serious comes first:
 | `buyer_paid_unknown` | A Noon item does not state what the buyer paid. It stays blank |
 | `missing_cogs` | A product was sold on a day for which no product cost is saved |
 | `decided_by_hand` | Rows count because a member said so |
-| `unconfirmed_payout` | No bank deposit is confirmed (Day 24) |
+| `bank_mismatch` | A member confirmed a deposit that is not the expected amount |
+| `unconfirmed_payout` | A payout waits for a member to confirm it at the bank |
 | `header_check` | A saved Noon orders report, or an Amazon returns or reimbursement report. Their headers are a best guess |
 | `live_checks` | Other open checks on a live export that concern a saved report |
+
+## Payouts (`backend/app/payouts.py`)
+
+`GET /v1/payouts?from&to&marketplace` lists one payout for each account and payout number.
+
+- **Expected at the bank** is the total that the statement states. If it states none, it is the amount on Noon's list, and then the
+  sum of the converted lines, named as worked out. It is rounded to fils for the comparison.
+- **A payout that only stands on Noon's list** is shown apart and is in no total, because no statement explains it.
+- **States:** `confirmed` (exactly equal), `differs`, `waiting`, and `no_deposit_due` when nothing or less than nothing is expected.
+- **A confirmation** holds the amount and day that a member read on the bank statement. It changes no other figure. It is refused if the
+  expected amount changed since the member saw it. Taking it back keeps it in the history.
+
+## Fees and refunds (`backend/app/fees.py`)
+
+`GET /v1/fees?from&to&marketplace` splits the fees and refunds of Analytics by the name that the marketplace prints, and adds up to them.
+
+- **Unusual commission:** the rate of a sale is compared with the median of the same product in the same account, from three whole sales on.
+  It is listed when it is at least 1 percentage point and AED 1.00 away. It is a question for the marketplace, not proof of an error. The
+  app knows no published rates.
+
+## Products and unit costs (`backend/app/products.py`)
+
+`GET /v1/products?from&to&marketplace` gives the contribution of each product, and what cannot be given to one.
+
+- **Units** come from the orders report. An order that is spread over several statements counts its units once, on the first statement
+  that has its sale.
+- **The cost** is the unit cost that was in force on the day of the sale. Members enter it, with the day from which it holds. A correction
+  replaces it and keeps the old one in the history.
+- **A result after product costs** exists only when every sold item has units and a cost. Otherwise it is missing, never zero, and
+  `missing_cogs` is raised. It is not a net profit: the expenses are not in it.
+- **The same code in another shop** is only a suggestion. A member joins two codes, and can separate them again.
 
 ## Quarantine rules
 

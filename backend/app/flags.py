@@ -27,12 +27,15 @@ from app.lifecycle import (
     stage_of,
 )
 from app.money import Money, money_context
+from app.payouts import Payout, payouts_of
+from app.products import Catalog, load_catalog, missing_costs
 from app.sessions import CurrentMember
 from app.validation import TO_CHECK, ToCheck
 from app.vat import ZERO
 
 FlagKind = Literal[
     "statement_mismatch",
+    "bank_mismatch",
     "quarantined_lines",
     "decision_conflicts",
     "cannot_check",
@@ -46,7 +49,7 @@ FlagKind = Literal[
     "header_check",
     "live_checks",
 ]
-FlagTarget = Literal["analytics", "orders", "unmatched_orders", "unverified_orders", "uploads"]
+FlagTarget = Literal["analytics", "orders", "unmatched_orders", "unverified_orders", "uploads", "payouts", "products"]
 HEADER_CHECKS: tuple[ToCheck, ...] = ("noon_orders_layout", "amazon_side_layouts")  # their headers are a best guess
 _ALWAYS = (date(2000, 1, 1), date(2100, 12, 31))
 
@@ -86,14 +89,12 @@ def statement_flags(sources: Sequence[Source]) -> list[Flag]:
     """What the statements and their checks tell."""
     sums = Sums(sources)
     counted = sums.counted
-    failed = [source for source in counted if source.checks.overall == "failed"]
+    failed = [s for s in counted if "failed" in (s.checks.statement, s.checks.payout_summary)]
     unchecked = [source for source in counted if source.checks.overall == "not_possible"]
     unknown = sum(source.unknown_lines for source in counted)
-    unconfirmed = [source for source in counted if source.bank is None]
     manual = sum(source.manual_rows for source in counted)
     with money_context():
         by_hand = sum((source.manual for source in counted), ZERO)
-        waiting = sum((source.expected_at_bank for source in unconfirmed), ZERO)
         # Differences of two statements must not cancel each other out
         differences = [source.checks.difference for source in failed if source.checks.difference is not None]
         gap = sum((abs(difference) for difference in differences), ZERO) if differences else None
@@ -106,17 +107,30 @@ def statement_flags(sources: Sequence[Source]) -> list[Flag]:
         _flag("vat_unknown", "incomplete", unknown, target="analytics"),
         _flag("decided_by_hand", "estimated", manual, other=sum(s.typed_rows for s in counted), amount=by_hand,
               target="analytics"),
-        _flag("unconfirmed_payout", "incomplete", len(unconfirmed), amount=waiting),
     ]  # fmt: skip
     return [flag for flag in flags if flag.count]
 
 
-def order_flags(orders: OrdersOfRange, costs: dict[tuple[UUID, str], date]) -> list[Flag]:
-    """`costs` has, for each product code of an account, the first day for which a product cost is saved."""
+def payout_flags(payouts: Sequence[Payout]) -> list[Flag]:
+    """What the bank received, as members said. A payout that only stands on Noon's list is left out, because another
+    report can hold the same money."""
+    own = [payout for payout in payouts if payout.origin != "list"]
+    differs = [payout for payout in own if payout.state == "differs"]
+    waiting = [payout for payout in own if payout.state == "waiting"]
+    with money_context():
+        gap = sum((abs(one.confirmation.difference) for one in differs if one.confirmation), ZERO)
+        amount = sum((payout.expected for payout in waiting), ZERO)
+    flags = [
+        _flag("bank_mismatch", "discrepancy", len(differs), amount=gap, names=[p.payout_ref for p in differs],
+              target="payouts"),
+        _flag("unconfirmed_payout", "incomplete", len(waiting), amount=amount, target="payouts"),
+    ]  # fmt: skip
+    return [flag for flag in flags if flag.count]
+
+
+def order_flags(orders: OrdersOfRange, catalog: Catalog) -> list[Flag]:
     view = orders.view
     needs_export, unverified, blank = 0, 0, 0
-    without_cost: set[tuple[UUID, str]] = set()
-    unnamed = 0
     for item in orders.found:
         marketplace, _ = view.accounts[item.account_id]
         needs_export += "no_orders_export" in item.reasons
@@ -124,24 +138,18 @@ def order_flags(orders: OrdersOfRange, costs: dict[tuple[UUID, str], date]) -> l
         unverified += stage == "unverified"
         charged = charged_of(item, marketplace)
         blank += marketplace == "noon" and charged is not None and charged.buyer_paid is None
-        if not any(line.statement_id in view.in_range and line.step == "sale" for line in item.lines):
-            continue
-        if item.sku is None:
-            unnamed += 1
-            continue
-        first = costs.get((item.account_id, item.sku))
-        sold = item.sold_on or min((line.first_on for line in item.lines if line.first_on), default=None)
-        if first is None or (sold and sold < first):
-            without_cost.add((item.account_id, item.sku))
     flags = [
         _flag("needs_orders_export", "incomplete", needs_export, target="unmatched_orders"),
         _flag("unverified_orders", "incomplete", unverified, target="unverified_orders"),
         _flag("buyer_paid_unknown", "incomplete", blank, target="orders"),
     ]
     found = [flag for flag in flags if flag.count]
+    without_cost, unnamed = missing_costs(orders, catalog)
     if without_cost or unnamed:
         names = sorted(sku for _, sku in without_cost)
-        found.append(_flag("missing_cogs", "incomplete", len(without_cost), other=unnamed, names=names))
+        found.append(
+            _flag("missing_cogs", "incomplete", len(without_cost), other=unnamed, names=names, target="products")
+        )
     return found
 
 
@@ -169,17 +177,6 @@ def _conflicts(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: S
     return [_flag("decision_conflicts", "estimated", rows, target="analytics")] if rows else []
 
 
-def _costs(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> dict[tuple[UUID, str], date]:
-    rows = cursor.execute(
-        """select l.marketplace_account_id, l.marketplace_sku, min(c.effective_from) as first
-           from app.product_listings l
-           join app.product_costs c on c.organization_id = l.organization_id and c.product_id = l.product_id
-           where l.organization_id = %s and c.voided_at is null group by 1, 2""",
-        [organization_id],
-    )
-    return {(row["marketplace_account_id"], row["marketplace_sku"]): row["first"] for row in rows}
-
-
 router = APIRouter(prefix="/v1/advisor", tags=["advisor"])
 
 
@@ -203,8 +200,9 @@ def list_flags(
         orders = orders_of_range(cursor, member.organization_id, marketplace, start, end)
         flags = [
             *statement_flags(now),
+            *payout_flags(payouts_of(cursor, member.organization_id, everything, now)),
             *_conflicts(cursor, member.organization_id, now),
-            *order_flags(orders, _costs(cursor, member.organization_id)),
+            *order_flags(orders, load_catalog(cursor, member.organization_id)),
             *check_flags(now),
         ]
     order = get_args(FlagKind)

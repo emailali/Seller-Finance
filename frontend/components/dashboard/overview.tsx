@@ -134,7 +134,7 @@ export function Overview() {
             />
             <KpiCard
               title="Expected Payout" caption="Same as Net Payout in Analytics"
-              info="Everything on the statements, with VAT, reserves and adjustments, and without held rows. No bank deposit is confirmed yet."
+              info="Everything on the statements, with VAT, reserves and adjustments, and without held rows. Compare it with your bank on the Payouts page."
               {...card(data.expected_payout)}
             />
             {expenseCard}

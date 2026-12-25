@@ -29,7 +29,11 @@ isolation rules are in `docs/SECURITY_THREAT_MODEL.md`.
 | `20261224001300_quarantine_reasons` | Two more reasons for quarantine: an unreadable reference, and amounts that do not add up |
 | `20261224001400_importing` | What saving an upload needs: the sheet number, the printed VAT of an order, and six more reasons for quarantine |
 | `20261224001500_raw_file_cleanup` | Five functions with which the backend deletes overdue raw files of every organization, and nothing else |
+| `20261224001600_lines_without_a_date` | Statement lines whose report states no date |
 | `20261224001700_hardening` | Two more reasons for quarantine, six more mapping fields, and the currency that a member stated |
+| `20261225001800_held_row_decisions` | Decisions about held rows by hand, and what a rebuild replaced |
+| `20261225001900_order_lifecycle` | Refund logs, returns, schedules and tax invoices, which are in no payout |
+| `20261225002000_payout_confirmations_by_number` | Bank confirmations that name an account and a payout number |
 
 ## Apply
 

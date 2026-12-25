@@ -59,7 +59,7 @@ def _above_zero(value: Decimal) -> Decimal:
     return value
 
 
-def _not_negative(value: Decimal) -> Decimal:
+def not_negative(value: Decimal) -> Decimal:
     if value < 0:
         raise ValueError("must not be negative")
     return value
@@ -73,7 +73,7 @@ class ExpenseFields(RequestBody):
     date: BusinessDate
     category: Category
     note: Annotated[str, Field(max_length=500), AfterValidator(storable)] = ""
-    vat_amount: Annotated[MoneyInput, AfterValidator(_not_negative)] | None = None
+    vat_amount: Annotated[MoneyInput, AfterValidator(not_negative)] | None = None
 
 
 class NewExpense(ExpenseFields):

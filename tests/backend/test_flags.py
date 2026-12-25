@@ -44,7 +44,8 @@ def test_the_month_by_hand(owner_browser):
     ]
     vat = analytics(owner_browser)["figures"]["vat"]
     assert vat["lines_without_vat_facts"] == 4
-    assert {flag["target"] for flag in found if flag["kind"] in ("missing_cogs", "unconfirmed_payout")} == {None}
+    targets = {flag["kind"]: flag["target"] for flag in found}
+    assert (targets["missing_cogs"], targets["unconfirmed_payout"]) == ("products", "payouts")
 
 
 def test_a_gap_and_a_missing_total(owner_browser):

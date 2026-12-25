@@ -1,9 +1,9 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
-  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS, FILE_NOTES,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COST_STATES, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
   FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
-  NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
+  NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, PAYOUT_ORIGINS, PAYOUT_STATES, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes";
 
@@ -700,4 +700,197 @@ export interface OrderDetail {
     decided_amount: DecimalString | null;
     is_adjustment: boolean;
   }[];
+}
+
+export type PayoutState = (typeof PAYOUT_STATES)[number] | Unknown;
+
+export interface Payout {
+  account_id: string;
+  account: string;
+  marketplace: SellerMarketplace;
+  payout_ref: string;
+  /** `list` stands only on Noon's list of payouts, and another report can hold the same money. */
+  origin: (typeof PAYOUT_ORIGINS)[number] | Unknown;
+  upload_id: string;
+  period_start: string | null;
+  ended_on: string;
+  paid_on: string | null;
+  /** The sum of the rows. Null if no statement is saved. */
+  net_payout: DecimalString | null;
+  stated: DecimalString | null;
+  listed: DecimalString | null;
+  expected: DecimalString;
+  expected_from: (typeof EXPECTED_FROM)[number] | Unknown;
+  /** The rows against the total that the reports state. */
+  report_check: Balance;
+  report_difference: DecimalString | null;
+  held_rows: number;
+  held_amount: DecimalString;
+  reserve_held: DecimalString;
+  reserve_released: DecimalString;
+  state: PayoutState;
+  confirmation: {
+    bank_amount: DecimalString;
+    received_on: string;
+    confirmed_at: string;
+    /** To what is expected now. */
+    difference: DecimalString;
+  } | null;
+  taken_back: { bank_amount: DecimalString; received_on: string; confirmed_at: string; taken_back_at: string }[];
+}
+
+export interface PayoutPage {
+  period: Period;
+  marketplace: Marketplace;
+  /** Without the payouts that only stand on Noon's list. */
+  totals: {
+    expected: DecimalString;
+    payouts: number;
+    confirmed: number;
+    received: DecimalString | null;
+    difference: DecimalString | null;
+    waiting: number;
+    waiting_amount: DecimalString;
+    listed_only: number;
+    listed_only_amount: DecimalString;
+    reserve_held: DecimalString;
+    reserve_released: DecimalString;
+  };
+  payouts: Payout[];
+  /** Rows of reserve and payout schedules. In no total. */
+  planned: {
+    account: string;
+    marketplace: SellerMarketplace;
+    kind: "reserve" | "payout";
+    state: (typeof SIDE_STATES)[number] | Unknown;
+    status_text: string | null;
+    record_ref: string | null;
+    happened_on: string;
+    amount: DecimalString | null;
+  }[];
+  planned_total: number;
+  latest_statement_on: string | null;
+}
+
+export interface FeesPage {
+  period: Period;
+  marketplace: Marketplace;
+  status: DataStatus;
+  statements: number;
+  held_rows: number;
+  gross_sales: DecimalString;
+  /** The same as in the fee drag of the Analytics page. */
+  fees: DecimalString;
+  fees_percent: string | null;
+  charged: DecimalString;
+  given_back: DecimalString;
+  vat_on_fees: DecimalString;
+  refunds: DecimalString;
+  refunds_percent: string | null;
+  groups: { key: DeductionKey; amount: DecimalString; percent_of_sales: string | null }[];
+  names: {
+    group: DeductionKey;
+    marketplace: SellerMarketplace;
+    /** As the statement prints it. Null for rows that a member explained. */
+    name: string | null;
+    is_by_hand: boolean;
+    lines: number;
+    charged: DecimalString;
+    given_back: DecimalString;
+    amount: DecimalString;
+  }[];
+  points: (Period & {
+    groups: Partial<Record<DeductionKey, DecimalString>>;
+    refunds: DecimalString;
+    percent_of_sales: string | null;
+  })[];
+  points_are_months: boolean;
+  refunded_products: {
+    /** Null for refunds that name no order. */
+    marketplace: SellerMarketplace | null;
+    account: string | null;
+    sku: string | null;
+    items: number;
+    sold: DecimalString;
+    refunded: DecimalString;
+    fees_given_back: DecimalString;
+    percent_of_sales: string | null;
+  }[];
+  refunded_products_total: number;
+  unusual: {
+    account_id: string;
+    marketplace: SellerMarketplace;
+    account: string;
+    order_ref: string;
+    sku: string;
+    sold: DecimalString;
+    charged: DecimalString;
+    percent: string | null;
+    usual_percent: string | null;
+    compared_items: number;
+    /** Above zero: more than usual. */
+    difference: DecimalString;
+  }[];
+  unusual_total: number;
+  unusual_above: DecimalString;
+  compared_items: number;
+  latest_statement_on: string | null;
+}
+
+export type CostState = (typeof COST_STATES)[number] | Unknown;
+export interface ProductCost {
+  id: string;
+  unit_cost: DecimalString;
+  effective_from: string;
+}
+export interface ProductCode {
+  account_id: string;
+  account: string;
+  marketplace: SellerMarketplace;
+  sku: string;
+}
+export interface Product {
+  /** Null until a cost is saved or codes are joined. */
+  id: string | null;
+  listings: ProductCode[];
+  /** One product of one order each, with a sale in the range. */
+  sold_items: number;
+  /** Null if no orders export states any of them. */
+  units: number | null;
+  items_without_quantity: number;
+  items_without_cost: number;
+  /** Sales in the range whose units, and so whose cost, count on an earlier statement. */
+  items_counted_earlier: number;
+  net_sales: Figure;
+  contribution: Figure;
+  product_costs: DecimalString;
+  /** Null unless every sold item has a cost and a quantity. Before expenses, so never call it a profit. */
+  contribution_after_product_costs: Figure | null;
+  cost_state: CostState;
+  /** The newest first. */
+  costs: ProductCost[];
+  /** The same code in another shop. Only a suggestion. */
+  same_code_as: ProductCode | null;
+}
+export interface ProductPage {
+  period: Period;
+  marketplace: Marketplace;
+  statements: number;
+  totals: {
+    products_sold: number;
+    contribution: Figure;
+    /** The part of it that names no product. */
+    not_by_product: Figure;
+    product_costs: DecimalString;
+    contribution_after_product_costs: Figure | null;
+    items_without_product: number;
+    items_without_cost: number;
+    items_without_quantity: number;
+    items_counted_earlier: number;
+    products_without_cost: number;
+  };
+  products: Product[];
+  products_total: number;
+  can_change: boolean;
+  latest_statement_on: string | null;
 }

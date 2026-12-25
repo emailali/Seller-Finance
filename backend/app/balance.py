@@ -13,7 +13,7 @@ from uuid import UUID
 
 from psycopg import Connection
 
-from app.money import money_context
+from app.money import money_context, to_money
 from app.validation import Book
 
 Balance = Literal["passed", "failed", "not_possible"]
@@ -61,7 +61,9 @@ def check(totals: Totals) -> Checks:
         return Checks(
             statement=_compare(read, totals.stated),
             payout_summary=_compare(read, totals.payout_summary),
-            bank="not_possible" if totals.bank is None else _compare(read if stated is None else stated, totals.bank),
+            bank="not_possible"
+            if totals.bank is None
+            else _compare(to_money(read if stated is None else stated), totals.bank),
             difference=None if stated is None else read - stated,
         )
 

@@ -3,17 +3,21 @@ import {
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
   checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
+import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts } from "./contract-reports";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
   Classification, HeldRows, OrderDetail, OrderMatch, OrderPage, OrderStage,
+  FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage,
 } from "./types";
 
 export interface ReportQuery extends Period {
   marketplace: Marketplace;
 }
+
+export type CodeRef = Pick<ProductCode, "account_id" | "sku">;
 
 export interface OrdersQuery extends ReportQuery {
   stage?: OrderStage;
@@ -44,6 +48,18 @@ export interface FinanceApi {
   /** Null on sample data, which has no orders. */
   listOrders(query: OrdersQuery): Promise<OrderPage | null>;
   getOrder(accountId: string, orderRef: string): Promise<OrderDetail>;
+  /** This and the two below are null on sample data, which has no statements. */
+  getPayouts(query: ReportQuery): Promise<PayoutPage | null>;
+  getFees(query: ReportQuery): Promise<FeesPage | null>;
+  getProducts(query: ReportQuery): Promise<ProductPage | null>;
+  /** What the member saw on the bank statement. Fails with 409 if the payout is confirmed or changed meanwhile. */
+  confirmPayout(payout: Payout, bankAmount: string, receivedOn: string): Promise<Payout>;
+  takeBackPayout(payout: Payout): Promise<void>;
+  /** `replaces` is the cost from the same day that the member corrects. */
+  saveCost(code: CodeRef, unitCost: string, effectiveFrom: string, replaces: string | null): Promise<ProductCost>;
+  takeBackCost(id: string): Promise<void>;
+  /** Two codes that are one product share its costs. Null takes the code out again. */
+  joinCodes(code: CodeRef, to: CodeRef | null): Promise<void>;
   /** Always every entry. `period` narrows the actual totals only. */
   listExpenses(period?: Period): Promise<ExpenseList>;
   createExpense(input: ExpenseInput, key: string): Promise<Expense>;
@@ -152,6 +168,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     return check(response.status === 204 ? undefined : await response.json());
   }
   const nothing = () => undefined;
+  const range = ({ from, to, marketplace }: ReportQuery) => new URLSearchParams({ from, to, marketplace });
   const expense = (id: string) => `/v1/expenses/${encodeURIComponent(id)}`;
   const upload = (id: string) => `/v1/uploads/${encodeURIComponent(id)}`;
   const orNullOn = (status: number) => (cause: unknown) => {
@@ -181,6 +198,25 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     },
     getOrder: (accountId, orderRef) =>
       request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}`, checkOrder),
+    getPayouts: (query) => request(`/v1/payouts?${range(query)}`, checkPayouts).catch(orNullOn(404)),
+    getFees: (query) => request(`/v1/fees?${range(query)}`, checkFees).catch(orNullOn(404)),
+    getProducts: (query) => request(`/v1/products?${range(query)}`, checkProducts).catch(orNullOn(404)),
+    confirmPayout: ({ account_id, payout_ref, expected }, bank_amount, received_on) =>
+      request("/v1/payouts/confirm", checkPayout, {
+        method: "POST", body: { account_id, payout_ref, expected, bank_amount, received_on },
+      }),
+    takeBackPayout: ({ account_id, payout_ref }) =>
+      request("/v1/payouts/take-back", nothing, { method: "POST", body: { account_id, payout_ref } }),
+    saveCost: ({ account_id, sku }, unit_cost, effective_from, replaces) =>
+      request("/v1/products/costs", checkCost, {
+        method: "POST", body: { account_id, sku, unit_cost, effective_from, replaces },
+      }),
+    takeBackCost: (id) =>
+      request(`/v1/products/costs/${encodeURIComponent(id)}/take-back`, nothing, { method: "POST" }),
+    joinCodes: ({ account_id, sku }, to) =>
+      request("/v1/products/join", nothing, {
+        method: "POST", body: { account_id, sku, to: to && { account_id: to.account_id, sku: to.sku } },
+      }),
     listAdvisorFlags: ({ from, to, marketplace }) =>
       request(`/v1/advisor/flags?${new URLSearchParams({ from, to, marketplace })}`, checkFlags).catch(orNullOn(404)),
     listExpenses: (period) =>

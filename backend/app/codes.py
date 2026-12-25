@@ -19,6 +19,8 @@ from app.lifecycle import Match, MatchReason, Stage, StageReason, Step
 from app.lines import Ignored, LineType, Reason, SideKind, SideState
 from app.marketplace_accounts import Marketplace
 from app.overview import BridgeKey, Warned
+from app.payouts import ExpectedFrom, Origin, PayoutState
+from app.products import CostState
 from app.reports import ReportType
 from app.uploads import FileType, State
 from app.validation import ToCheck
@@ -53,6 +55,10 @@ CODES: dict[str, Any] = {
     "DECISION_FATES": Fate,
     "FIGURE_REASONS": Warned,
     "BRIDGE_STEPS": BridgeKey,
+    "PAYOUT_ORIGINS": Origin,
+    "EXPECTED_FROM": ExpectedFrom,
+    "PAYOUT_STATES": PayoutState,
+    "COST_STATES": CostState,
     "FLAG_KINDS": FlagKind,
     "FLAG_TARGETS": FlagTarget,
 }

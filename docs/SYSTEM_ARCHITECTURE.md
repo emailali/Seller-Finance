@@ -219,16 +219,24 @@ runtime by `frontend/lib/contract.ts`.
 | --- | --- |
 | GET `/v1/overview?from&to&marketplace` | A figure has `lowest`, `highest` and `amount`, which is null while only the range is known |
 | GET `/v1/advisor/flags?marketplace&from&to` | Codes and numbers only. Both dates or none. The frontend has the words and the links |
+| GET `/v1/payouts?from&to&marketplace` | One row for each account and payout number |
+| POST `/v1/payouts/confirm` | `{"account_id","payout_ref","expected","bank_amount","received_on"}`. 409 if `expected` is out of date or the payout is confirmed. The same again answers 200 |
+| POST `/v1/payouts/take-back` | `{"account_id","payout_ref"}`. 204, also when nothing was confirmed |
+| GET `/v1/fees?from&to&marketplace` | Fees and refunds by printed name, and unusual commissions |
+| GET `/v1/products?from&to&marketplace` | Products, their costs and what is missing |
+| POST `/v1/products/costs` | `replaces` is the id of a cost from the same day that is corrected. 409 without it |
+| POST `/v1/products/costs/{id}/take-back` | 204 |
+| POST `/v1/products/join` | `{"account_id","sku","to"}`. `to` null separates the code again |
 | GET, POST `/v1/expenses` | GET returns every live entry. Optional `from` and `to` narrow the actual totals only |
 | PUT, DELETE `/v1/expenses/{id}` | 409 while a live reversal exists. DELETE is soft and answers 204 |
 | POST `/v1/expenses/{id}/reverse` | Optional body `{"date"}`. Needs an `Idempotency-Key` |
 | POST `/v1/expenses/{id}/restore` | 409 if a reversal no longer fits its original |
 | DELETE `/v1/expenses/samples` | See C10 |
 
-An older backend answers the first two with 404. The frontend then says so and shows no figure in their place.
+An older backend answers a report that it does not know with 404. The frontend then says so and shows no figure in their place.
 
-The frontend has an upload screen. Nothing exists yet for payouts, fees, products or
-edit history.
+The frontend has an upload screen. The edit
+history of expenses is stored and has no screen yet.
 
 ## Contract contradictions
 

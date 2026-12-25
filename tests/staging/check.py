@@ -144,6 +144,8 @@ def run() -> None:
         analytics(a, b)
         orders(a, b)
         overview(a, b)
+        payouts(a, b)
+        fees_and_products(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -629,6 +631,69 @@ def overview(a: Person, b: Person) -> None:
         check(f"nobody sees {one} without signing in", status == 401, status)
     names = [{name for flag in p.call("GET", path)[1] for name in flag["names"]} for p in (a, b)]
     check("no flag of B names something of A", not names[0] & names[1], names)
+
+
+def payouts(a: Person, b: Person) -> None:
+    span = "from=2020-01-01&to=2100-12-31"
+    status, page = a.call("GET", f"/v1/payouts?{span}")
+    rows = [row for row in page["payouts"] if row["payout_ref"] == "INVENTED-1"] if status == 200 else []
+    check("the payouts page lists the statement", len(rows) == 1, (status, page))
+    if not rows:
+        return
+    (row,) = rows
+    where = {"account_id": row["account_id"], "payout_ref": row["payout_ref"]}
+    if row["confirmation"]:  # Of a check that stopped halfway
+        a.call("POST", "/v1/payouts/take-back", where)
+    before = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]
+    body = where | {"expected": row["expected"], "bank_amount": "80.00", "received_on": "2026-01-17"}
+    status, _ = b.call("POST", "/v1/payouts/confirm", body)
+    check("B cannot confirm A's payout", status == 404, status)
+    status, _ = a.call("POST", "/v1/payouts/confirm", body | {"expected": "1.00"})
+    check("an expected amount that nobody saw is refused", status == 409, status)
+    status, said = a.call("POST", "/v1/payouts/confirm", body)
+    found = (status, said.get("state"), (said.get("confirmation") or {}).get("difference"))
+    check("a deposit that differs is saved as a difference", found == (201, "differs", "-8.00"), (status, said))
+    flags = a.call("GET", f"/v1/advisor/flags?{span}")[1]
+    check("and it is flagged", "bank_mismatch" in {flag["kind"] for flag in flags}, flags)
+    after = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]
+    check("no figure changed because of it", before["amount"] == after["amount"], (before, after))
+    b.call("POST", "/v1/payouts/take-back", where)
+    page = a.call("GET", f"/v1/payouts?{span}")[1]
+    kept = [row["state"] for row in page["payouts"] if row["payout_ref"] == "INVENTED-1"]
+    check("B cannot take it back", kept == ["differs"], kept)
+    status, _ = a.call("POST", "/v1/payouts/take-back", where)
+    check("A can take it back", status == 204, status)
+
+
+def fees_and_products(a: Person, b: Person) -> None:
+    span = "from=2020-01-01&to=2100-12-31"
+    figures = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]
+    status, page = a.call("GET", f"/v1/fees?{span}")
+    same = status == 200 and page["gross_sales"] == figures["gross_sales"]["amount"]
+    check("the fees page has the sales of the analytics", same, (status, page))
+    adds_up = status == 200 and sum(Decimal(group["amount"]) for group in page["groups"]) == Decimal(page["fees"])
+    check("its groups add up to the fees", adds_up, page)
+
+    status, page = a.call("GET", f"/v1/products?{span}")
+    listings = [one for product in page["products"] for one in product["listings"]] if status == 200 else []
+    code = next((one for one in listings if one["sku"] == "CUP"), None)
+    check("the products page lists what was sold", code is not None, (status, page))
+    for one in ("payouts", "fees", "products"):
+        status, _ = Person().call("GET", f"/v1/{one}?{span}")
+        check(f"nobody sees /v1/{one} without signing in", status == 401, status)
+    if code is None:
+        return
+    body = {"account_id": code["account_id"], "sku": "CUP", "unit_cost": "40.00", "effective_from": "2019-01-01"}
+    status, _ = b.call("POST", "/v1/products/costs", body)
+    check("B cannot save a cost for A's product", status == 404, status)
+    status, cost = a.call("POST", "/v1/products/costs", body)
+    check("a unit cost is saved", status == 201 and cost["unit_cost"] == "40.00", (status, cost))
+    if status != 201:
+        return
+    status, _ = b.call("POST", f"/v1/products/costs/{cost['id']}/take-back")
+    check("B cannot take it back", status == 404, status)
+    status, _ = a.call("POST", f"/v1/products/costs/{cost['id']}/take-back")
+    check("A can take the cost back", status == 204, status)
 
 
 def signing_out(a: Person, b: Person) -> None:

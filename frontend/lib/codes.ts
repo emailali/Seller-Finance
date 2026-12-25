@@ -305,8 +305,38 @@ export const BRIDGE_STEPS = [
   "payout",
 ] as const;
 
+export const PAYOUT_ORIGINS = [
+  "statement",
+  "list",
+  "export",
+] as const;
+
+export const EXPECTED_FROM = [
+  "statement",
+  "list",
+  "worked_out",
+  "export",
+] as const;
+
+export const PAYOUT_STATES = [
+  "confirmed",
+  "differs",
+  "waiting",
+  "no_deposit_due",
+] as const;
+
+export const COST_STATES = [
+  "known",
+  "partly",
+  "no_cost",
+  "no_quantity",
+  "counted_earlier",
+  "not_sold",
+] as const;
+
 export const FLAG_KINDS = [
   "statement_mismatch",
+  "bank_mismatch",
   "quarantined_lines",
   "decision_conflicts",
   "cannot_check",
@@ -327,4 +357,6 @@ export const FLAG_TARGETS = [
   "unmatched_orders",
   "unverified_orders",
   "uploads",
+  "payouts",
+  "products",
 ] as const;

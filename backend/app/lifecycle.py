@@ -21,9 +21,21 @@ from psycopg import Cursor
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
-from app.analytics import DeductionKey, Range, Source, check_range, choose, fill, load_sources, meaning
+from app.analytics import (
+    DeductionKey,
+    Range,
+    Source,
+    check_range,
+    choose,
+    decided_part,
+    fill,
+    load_sources,
+    meaning,
+    read_part,
+)
 from app.balance import Balance
 from app.cells import key
+from app.engine import SavedLine
 from app.errors import AppError
 from app.expenses import BusinessDate
 from app.lines import Reason, SideKind, SideState
@@ -31,6 +43,7 @@ from app.marketplace_accounts import Marketplace
 from app.money import Money, money_context
 from app.sessions import CurrentMember
 from app.validation import REASONS
+from app.vat import STANDARD_RATE
 
 ZERO = Decimal(0)
 PAGE = 50
@@ -257,6 +270,7 @@ class LineRow:
     first_on: date | None = None
     last_on: date | None = None
     manual_rows: int = 0
+    part: SavedLine | None = None  # the same money, for the contribution
 
 
 @dataclass
@@ -631,21 +645,27 @@ class _Loader:
         )
         lines = self._ask(
             f"""select statement_id, order_ref, marketplace_sku as sku, line_type, fee_name,
-                  sum(amount_inc_vat) as amount, min(posted_on) as first_on, max(posted_on) as last_on
+                  sum(amount_inc_vat) as amount, min(posted_on) as first_on, max(posted_on) as last_on,
+                  coalesce(vat_source = 'derived', false) as derived, amount_ex_vat is null as is_open,
+                  sum(amount_ex_vat) as net,
+                  sum(amount_inc_vat - round(amount_inc_vat / (1 + %(rate)s::numeric), 2)) as possible_vat
                 from app.statement_lines where organization_id = %(organization)s
                   and statement_id = any(%(statements)s) and {_PLAIN.format("order_ref")} = any(%(refs)s)
-                group by 1, 2, 3, 4, 5, amount_inc_vat < 0 order by 1, 2, 3, 4, 5""",
+                group by 1, 2, 3, 4, 5, derived, is_open, amount_inc_vat < 0 order by 1, 2, 3, 4, 5""",
+            rate=STANDARD_RATE,
             **asked,
         )
         decided = self._ask(
             f"""select held.statement_id, held.order_ref, held.marketplace_sku as sku, decision.classification,
-                  sum(decision.amount) as amount, count(*) as rows
+                  sum(decision.amount) as amount, count(*) as rows,
+                  sum(decision.amount - round(decision.amount / (1 + %(rate)s::numeric), 2)) as possible_vat
                 from app.held_row_decisions decision join app.quarantined_lines held
                   on held.organization_id = decision.organization_id and held.id = decision.quarantined_line_id
                 where held.organization_id = %(organization)s and held.statement_id = any(%(statements)s)
                   and {_PLAIN.format("held.order_ref")} = any(%(refs)s) and decision.voided_at is null
                   and decision.classification <> 'left_out'
-                group by 1, 2, 3, 4 order by 1, 2, 3, 4""",
+                group by 1, 2, 3, 4, decision.amount < 0 order by 1, 2, 3, 4""",
+            rate=STANDARD_RATE,
             **asked,
         )
         held = self._ask(
@@ -683,14 +703,15 @@ class _Loader:
         step = step_of(source.marketplace, row["line_type"], row["fee_name"], row["amount"])
         return LineRow(
             source.account_id, row["statement_id"], row["order_ref"], row["sku"], step, row["amount"],
-            row["first_on"], row["last_on"],
+            row["first_on"], row["last_on"], part=read_part(source.marketplace, row),
         )  # fmt: skip
 
     def _decision(self, row: dict[str, Any]) -> LineRow:
-        account = self.sources[row["statement_id"]].account_id
+        source = self.sources[row["statement_id"]]
         return LineRow(
-            account, row["statement_id"], row["order_ref"], row["sku"], row["classification"], row["amount"],
+            source.account_id, row["statement_id"], row["order_ref"], row["sku"], row["classification"], row["amount"],
             manual_rows=row["rows"],
+            part=decided_part(source.marketplace, row["classification"], row["amount"], row["possible_vat"]),
         )  # fmt: skip
 
     def without_order(self, in_range: set[UUID]) -> dict[Step, Decimal]:
@@ -751,10 +772,19 @@ class OrdersOfRange:
 
 
 def orders_of_range(
-    cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: MarketplaceFilter, start: date, end: date
+    cursor: Cursor[dict[str, Any]],
+    organization_id: UUID,
+    marketplace: MarketplaceFilter,
+    start: date,
+    end: date,
+    *,
+    filled: bool = False,
 ) -> OrdersOfRange:
+    """`filled` also works out the figures of the statements in the range."""
     loader = _Loader(cursor, organization_id, marketplace)
     in_range = {name for name, source in loader.sources.items() if start <= source.end <= end}
+    if filled:
+        fill(cursor, organization_id, [loader.sources[one] for one in in_range])
     found = loader.items(loader.refs_in(start, end, in_range))
     return OrdersOfRange(
         found=[item for item in found if _belongs(item, start, end, in_range)],

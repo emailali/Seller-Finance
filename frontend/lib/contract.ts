@@ -21,7 +21,7 @@ import {
  * A code that only describes something is different: a newer server may have
  * one that this page does not know yet. `known` replaces it and goes on.
  */
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
 const MARKETPLACES = ["all", "amazon_ae", "noon"];
 const ROLES = ["owner", "accountant", "viewer"];
@@ -31,26 +31,26 @@ const TOTALS = [
 ];
 const TREATMENTS = ["operating", "excluded_inventory"];
 
-function fail(field: string): never {
+export function fail(field: string): never {
   throw new Error(`The server sent an unexpected value for ${field}.`);
 }
-function object(value: unknown, field: string): Json {
+export function object(value: unknown, field: string): Json {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : fail(field);
 }
-function list(value: unknown, field: string): unknown[] {
+export function list(value: unknown, field: string): unknown[] {
   return Array.isArray(value) ? value : fail(field);
 }
-function text(value: unknown, field: string) {
+export function text(value: unknown, field: string) {
   if (typeof value !== "string") fail(field);
 }
-function flag(value: unknown, field: string) {
+export function flag(value: unknown, field: string) {
   if (typeof value !== "boolean") fail(field);
 }
-function oneOf(value: unknown, allowed: readonly string[], field: string) {
+export function oneOf(value: unknown, allowed: readonly string[], field: string) {
   if (typeof value !== "string" || !allowed.includes(value)) fail(field);
 }
 /** Never logs an amount, a name or anything else that is not a short code. */
-function known(part: Json, key: string, allowed: readonly string[], fallback: string | null, field = key) {
+export function known(part: Json, key: string, allowed: readonly string[], fallback: string | null, field = key) {
   const code = part[key];
   if (typeof code !== "string") fail(field);
   if (allowed.includes(code)) return;
@@ -61,15 +61,15 @@ function report(field: string, code: string, used: string | null) {
   const safe = /^[a-z0-9_]{1,60}$/.test(code) ? code : "(not a code)";
   console.warn(JSON.stringify({ event: "unknown_api_code", field, code: safe, used }));
 }
-function day(value: unknown, field: string) {
+export function day(value: unknown, field: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(field);
 }
 /** A count or a size. Never an amount of money. */
-function count(value: unknown, field: string, least = 1) {
+export function count(value: unknown, field: string, least = 1) {
   if (!Number.isSafeInteger(value) || (value as number) < least) fail(field);
 }
 /** A decimal string with at most two significant decimals. Never a JSON number. */
-function amount(value: unknown, field: string) {
+export function amount(value: unknown, field: string) {
   if (typeof value !== "string") fail(field);
   try {
     toFils(value as string);
@@ -85,7 +85,7 @@ function checkBetween(value: unknown, field: string): Json {
   return figure;
 }
 /** An amount next to a range, or a range without its "not known", would show a guess as a fact. */
-function checkFigure(value: unknown, field: string): Json {
+export function checkFigure(value: unknown, field: string): Json {
   const figure = checkBetween(value, field);
   if (figure.amount !== null) {
     amount(figure.amount, `${field}.amount`);
@@ -286,7 +286,7 @@ export function checkIdentification(value: unknown): Identification {
   return value as Identification;
 }
 
-const orNull = (value: unknown, check: (value: unknown, name: string) => void, name: string) => {
+export const orNull = (value: unknown, check: (value: unknown, name: string) => void, name: string) => {
   if (value !== null) check(value, name);
 };
 

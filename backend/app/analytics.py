@@ -299,10 +299,16 @@ class Source:
         return self.not_counted is None
 
     @property
+    def is_one_deposit(self) -> bool:
+        """A transactions export covers any days, and lists each payout in a row of its own."""
+        return self.counts and self.kind != "noon_transactions"
+
+    @property
     def expected_at_bank(self) -> Decimal:
-        """The same as in `check`."""
+        """The same as in `check`. A bank knows no part of a fils."""
         stated = self.listed_payout if self.stated is None else self.stated
-        return self.net - self.typed + self.held if stated is None else stated
+        with money_context():
+            return to_money(self.net - self.typed + self.held if stated is None else stated)
 
     def add(self, line_type: str, name: str | None, amount: Decimal, vat: Decimal | None, derived: bool) -> None:
         """A sum of lines of one kind and name."""
@@ -336,14 +342,9 @@ class Source:
             self.typed_rows += rows
             self.typed += amount
         self._put(what, amount)
-        if line_type := line_type_of(self.marketplace, what):
-            self.add_unknown_vat(line_type, amount, rows, vat)
-            on: Literal["sales", "fees"] = "fees" if what == "vat_on_fees" else "sales"
-            self.parts.append(
-                SavedLine(self.marketplace, line_type, amount, ZERO, vat_is_on=on)
-                if line_type == "vat"
-                else SavedLine(self.marketplace, line_type, amount, possible_vat=vat)
-            )
+        if part := decided_part(self.marketplace, what, amount, vat):
+            self.add_unknown_vat(part.line_type, amount, rows, vat)
+            self.parts.append(part)
 
     def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int, vat: Decimal = ZERO) -> None:
         """`vat` is what would be in it at the standard rate. All lines of one call have the same sign."""
@@ -360,6 +361,25 @@ class Source:
 
 def _widen(bounds: tuple[Decimal, Decimal], vat: Decimal) -> tuple[Decimal, Decimal]:
     return bounds[0] + min(vat, ZERO), bounds[1] + max(vat, ZERO)
+
+
+def decided_part(
+    marketplace: Marketplace, what: Classification, amount: Decimal, possible_vat: Decimal
+) -> SavedLine | None:
+    """A decision of a member, for the contribution. Nobody knows the VAT in it."""
+    line_type = line_type_of(marketplace, what)
+    if line_type is None:
+        return None
+    if line_type == "vat":
+        on: Literal["sales", "fees"] = "fees" if what == "vat_on_fees" else "sales"
+        return SavedLine(marketplace, line_type, amount, ZERO, vat_is_on=on)
+    return SavedLine(marketplace, line_type, amount, possible_vat=possible_vat)
+
+
+def read_part(marketplace: Marketplace, row: dict[str, Any]) -> SavedLine:
+    """A sum of alike lines from the database, for the contribution. `fill` shows the columns."""
+    net = ZERO if row["line_type"] == "vat" else None if row["is_open"] else row["net"]
+    return SavedLine(marketplace, row["line_type"], row["amount"], net, row["derived"], row["possible_vat"])
 
 
 def meaning(marketplace: str, line_type: str, name: str | None, amount: Decimal) -> Meaning:
@@ -560,7 +580,7 @@ def _bank(sums: Sums) -> Bank:
         expected = sum((source.expected_at_bank for source in confirmed), ZERO)
         return Bank(
             confirmed_statements=len(confirmed),
-            statements=len(sums.counted),
+            statements=sum(source.is_one_deposit for source in sums.counted),
             amount=received if confirmed else None,
             difference=received - expected if confirmed else None,
         )
@@ -720,10 +740,7 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
             source.add(row["line_type"], row["fee_name"], row["amount"], row["vat"], row["derived"])
             if row["is_unknown"]:
                 source.add_unknown_vat(row["line_type"], row["amount"], row["lines"], row["possible_vat"])
-            net = ZERO if row["line_type"] == "vat" else None if row["is_open"] else row["net"]
-            source.parts.append(
-                SavedLine(source.marketplace, row["line_type"], row["amount"], net, row["derived"], row["possible_vat"])
-            )
+            source.parts.append(read_part(source.marketplace, row))
     for row in cursor.execute(
         """select statement_id, count(distinct (upload_file_id, sheet_number, row_number)) as rows
            from app.statement_lines where organization_id = %s and statement_id = any(%s) group by 1""",
@@ -762,32 +779,46 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
             source.checks = check(Totals(read, source.held, source.stated, source.listed_payout, source.bank))
 
 
+def payout_number(kind: ReportType, statement_ref: str) -> str:
+    """What the marketplace calls the deposit. importing.py puts a word in front of the numbers of two kinds."""
+    prefix = {"noon_payout_summary": "payout-", "settlement_overview": "overview-"}.get(kind, "")
+    return statement_ref.removeprefix(prefix)
+
+
+def confirmed_at_bank(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> dict[tuple[UUID, str], Decimal]:
+    """By account and payout number, so that a rebuild of the statement keeps what a member confirmed."""
+    rows = cursor.execute(
+        """select marketplace_account_id, payout_ref, bank_amount from app.payout_confirmations
+           where organization_id = %s and voided_at is null""",
+        [organization_id],
+    )
+    return {(row["marketplace_account_id"], row["payout_ref"]): row["bank_amount"] for row in rows}
+
+
 def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: dict[UUID, Source]) -> None:
     """Noon's list of payouts names the statement by its payout number. A member can confirm what the bank received."""
-    listed: dict[tuple[UUID, str], tuple[Decimal, Decimal | None]] = {}
+    listed: dict[tuple[UUID, str], Decimal] = {}
     for row in cursor.execute(
-        """select p.statement_id, p.payout_ref, p.amount, s.marketplace_account_id, b.report_type, c.bank_amount
+        """select p.statement_id, p.payout_ref, p.amount, s.marketplace_account_id, b.report_type
            from app.payouts p
            join app.statements s on s.organization_id = p.organization_id and s.id = p.statement_id
            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
-           left join app.payout_confirmations c
-             on c.organization_id = p.organization_id and c.payout_id = p.id and c.voided_at is null
            where p.organization_id = %s and s.superseded_at is null""",
         [organization_id],
     ):
         own = by_id.get(row["statement_id"])
         if row["report_type"] == "noon_payout_summary":
-            listed[row["marketplace_account_id"], row["payout_ref"]] = row["amount"], row["bank_amount"]
+            listed[row["marketplace_account_id"], row["payout_ref"]] = row["amount"]
             if own:
                 own.converted_rows += 1
         elif own and row["report_type"] == "noon_transactions":
             own.converted_rows += 1  # a payout is a row of this export, and none of its lines
-        elif own:
-            own.bank = row["bank_amount"]
+    confirmed = confirmed_at_bank(cursor, organization_id)
     for source in by_id.values():
         if source.kind in ("noon_statement_report", "noon_statement_detail") and source.ref:
-            source.listed_payout, bank = listed.get((source.account_id, source.ref), (None, None))
-            source.bank = bank if source.bank is None else source.bank
+            source.listed_payout = listed.get((source.account_id, source.ref))
+        if source.ref and source.is_one_deposit:
+            source.bank = confirmed.get((source.account_id, payout_number(source.kind, source.ref)))
 
 
 def check_range(start: date, end: date) -> None:

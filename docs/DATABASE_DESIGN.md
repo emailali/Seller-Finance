@@ -153,7 +153,8 @@ from `previewed` on and cannot change after it is set.
 
 Statement facts are never edited. A corrected upload sets `superseded_at` on the old statement and order lines, and the
 lines and payouts of a superseded statement no longer count. Costs and bank confirmations are corrected by voiding the
-old row and adding a new one.
+old row and adding a new one. A bank confirmation names the account and the payout number, not a payout row, so it stays when a report
+is read again.
 
 ## Upload duplicates
 

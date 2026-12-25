@@ -32,6 +32,8 @@ const TARGET: Record<FlagTarget, { label: string; href: string }> = {
   unmatched_orders: { label: "See unmatched", href: "/analytics?orders=unmatched" },
   unverified_orders: { label: "See unverified", href: "/analytics?orders=unverified" },
   uploads: { label: "Open Uploads", href: "/uploads" },
+  payouts: { label: "Open Payouts", href: "/payouts" },
+  products: { label: "Enter costs", href: "/products" },
 };
 
 export interface FlagText {
@@ -55,6 +57,12 @@ export function flagText(flag: AdvisorFlag): FlagText {
         badge: "Does not match", action,
         title: `${some(count, "statement")} ${verb(count, "does", "do")} not match`,
         detail: `${amount === null ? "" : `Off by ${aed} in total. `}No figure is changed to close the gap.${listed}`,
+      };
+    case "bank_mismatch":
+      return {
+        badge: "Bank differs", action,
+        title: `${some(count, "deposit")} ${verb(count, "differs", "differ")} from the payout`,
+        detail: `Off by ${aed} in total, by what a member entered.${listed}`,
       };
     case "quarantined_lines":
       return {
@@ -104,7 +112,7 @@ export function flagText(flag: AdvisorFlag): FlagText {
         title: count > 0
           ? `${some(count, "product")} ${verb(count, "has", "have")} no product cost`
           : `${some(other, "sold item")} ${verb(other, "names", "name")} no product`,
-        detail: `No profit after product costs is shown. Costs cannot be entered yet.${
+        detail: `No contribution after product costs is shown without them.${
           count > 0 && other > 0 ? ` ${some(other, "more item")} ${verb(other, "names", "name")} no product.` : ""}${listed}`,
       };
     case "decided_by_hand":
@@ -117,7 +125,7 @@ export function flagText(flag: AdvisorFlag): FlagText {
       return {
         badge: "Unconfirmed", action,
         title: `${some(count, "payout")} not confirmed at your bank`,
-        detail: `The reports state ${aed}. Bank deposits cannot be confirmed in the app yet.`,
+        detail: `${aed} is expected. Compare it with your bank statement, and enter what arrived.`,
       };
     case "header_check":
       return {

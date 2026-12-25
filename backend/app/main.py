@@ -14,6 +14,7 @@ from app import (
     cleanup,
     decisions,
     expenses,
+    fees,
     flags,
     health,
     identification,
@@ -22,6 +23,8 @@ from app import (
     marketplace_accounts,
     organizations,
     overview,
+    payouts,
+    products,
     uploads,
     validation,
 )
@@ -113,6 +116,9 @@ def create_app(
         analytics,
         lifecycle,
         overview,
+        payouts,
+        fees,
+        products,
         flags,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])

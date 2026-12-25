@@ -76,8 +76,12 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 24. These were chosen on Days 11 to 23 and in the hardening, and can still change:
+None block Day 27. These were chosen on Days 11 to 26 and in the hardening, and can still change:
 
+- A payout that differs from the bank by any amount is shown as a difference, and changes no other figure
+- A commission counts as unusual when its rate is at least 1 percentage point and AED 1.00 away from the usual rate of the same product,
+  and only from three whole sales on
+- The cost of a product is the one of the day of the sale. Units come from the orders report. Without one, no result after costs is shown
 - While the VAT of a line is unknown, the Overview shows the lowest and highest possible contribution, and nothing between them
 - The Advisor page follows the dates and marketplace at the top, like every other page
 - A Noon shipping credit that a member decides by hand is an adjustment, as it is when the report states it
@@ -183,9 +187,10 @@ All approved by the product owner on 2026-12-23.
   32 errors planted in the code are all caught, five of them by tests that were added for them
 
 **Screens and enrichment**
-- [ ] Day 24: Payouts and bank confirmation
-- [ ] Day 25: Fees and refunds
-- [ ] Day 26: Products and COGS, with the Family 2 test that removes a product cost
+- [x] Day 24: Payouts and bank confirmation (`payouts.py`, migration 20). A confirmation belongs to an account and a payout number, so it
+  survives a rebuild
+- [x] Day 25: Fees and refunds (`fees.py`)
+- [x] Day 26: Products and COGS (`products.py`), with the Family 2 test that removes a product cost
 - [ ] Day 27: exports with formula escaping
 
 **Release**
@@ -199,8 +204,8 @@ has been compared with a real export yet.
 ## Open from the frontend audit
 
 - [x] Duplicate saves after a lost reply (Day 6 and Day 8)
-- [ ] Advisor buttons lead to placeholder pages (Days 24 to 26)
-- [ ] Filters show on placeholder pages, and sample statuses never change (when the pages are built)
+- [x] Advisor buttons lead to placeholder pages (Days 24 to 26)
+- [x] Filters show on placeholder pages, and sample statuses never change (when the pages are built)
 
 ## Rules for every task
 

@@ -280,6 +280,57 @@ test("orders, a list and a file that is set aside", async () => {
   await owner.refused(404, /not found/, (api) => api.getOrder(UNKNOWN, item.order_ref));
 });
 
+test("a payout is confirmed at the bank, and taken back", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const page = await owner.run((api) => api.getPayouts(january));
+  assert.ok(page);
+  const [row] = page.payouts;
+  // The bank is compared with what the statement says it pays, and not with what its rows add up to
+  assert.deepEqual([row.payout_ref, row.net_payout, row.expected, row.expected_from], ["S-1", "100.00", "88.00", "statement"]);
+  assert.deepEqual([row.state, row.report_check, row.confirmation], ["waiting", "failed", null]);
+  assert.deepEqual([page.totals.received, page.totals.waiting_amount], [null, "88.00"]);
+
+  await owner.refused(409, /./, (api) => api.confirmPayout({ ...row, expected: "87.00" }, "80.00", "2026-01-17"));
+  await owner.refused(422, /./, (api) => api.confirmPayout(row, "80.001", "2026-01-17"));
+  await owner.refused(404, /./, (api) => api.confirmPayout({ ...row, payout_ref: "S-9" }, "80.00", "2026-01-17"));
+  const said = await owner.run((api) => api.confirmPayout(row, "80.00", "2026-01-17"));
+  assert.deepEqual([said.state, said.confirmation?.difference], ["differs", "-8.00"]);
+  const flags = await owner.run((api) => api.listAdvisorFlags(january));
+  assert.equal(flags?.find((flag) => flag.kind === "bank_mismatch")?.target, "payouts");
+  assert.equal((await owner.run((api) => api.getAnalytics(january)))?.figures.net_payout.amount, "100.00");
+
+  await owner.run((api) => api.takeBackPayout(said));
+  const after = await owner.run((api) => api.getPayouts(january));
+  assert.deepEqual([after?.payouts[0].state, after?.payouts[0].taken_back.length], ["waiting", 1]);
+});
+
+test("the fees and refunds are the ones of the analytics", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const [page, analytics] = [await owner.run((api) => api.getFees(january)), await owner.run((api) => api.getAnalytics(january))];
+  assert.ok(page && analytics);
+  assert.deepEqual([page.gross_sales, page.held_rows, page.statements], [analytics.figures.gross_sales.amount, 1, 1]);
+  assert.equal(sumAmounts(page.groups.map((group) => group.amount)), page.fees);
+  assert.deepEqual([page.unusual, page.compared_items], [[], 0]);
+});
+
+test("a unit cost is saved, corrected and taken back", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const [product] = (await owner.run((api) => api.getProducts(january)))?.products ?? [];
+  // Without an orders export nobody knows how many pieces were sold, so no result is worked out
+  assert.deepEqual([product.listings[0].sku, product.items_without_quantity, product.contribution_after_product_costs], ["CUP", 1, null]);
+  const [code] = product.listings;
+  const cost = await owner.run((api) => api.saveCost(code, "40.00", "2026-01-01", null));
+  assert.deepEqual([cost.unit_cost, cost.effective_from], ["40.00", "2026-01-01"]);
+  await owner.refused(409, /./, (api) => api.saveCost(code, "41.00", "2026-01-01", null));
+  await owner.refused(422, /./, (api) => api.saveCost(code, "-1.00", "2026-01-02", null));
+  const corrected = await owner.run((api) => api.saveCost(code, "41.00", "2026-01-01", cost.id));
+  const [now] = (await owner.run((api) => api.getProducts(january)))?.products ?? [];
+  assert.deepEqual([now.costs.map((one) => one.unit_cost), now.cost_state], [["41.00"], "no_quantity"]);
+  await owner.run((api) => api.takeBackCost(corrected.id));
+  await owner.refused(404, /./, (api) => api.takeBackCost(UNKNOWN));
+  await owner.refused(404, /./, (api) => api.joinCodes(code, { ...code, account_id: UNKNOWN }));
+});
+
 test("files that are refused", async () => {
   const { id } = await owner.run((api) => api.startUpload());
   await owner.refused(422, /not an Excel/, (api) => api.addUploadFile(id, new Blob(["%PDF-1.7 invented"]), "xlsx"));

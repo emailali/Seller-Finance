@@ -192,6 +192,9 @@ def seed_tenant(owner, name: str) -> Tenant:
         add(
             "payout_confirmations",
             payout_id=payout,
+            marketplace_account_id=account,
+            payout_ref="P-1",
+            statement_id=statement,
             bank_amount="90",
             received_on="2026-12-01",
             confirmed_by=user,

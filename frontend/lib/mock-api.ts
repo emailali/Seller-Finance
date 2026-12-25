@@ -158,9 +158,21 @@ function totalsOf(entries: Expense[], period?: Period): ExpenseTotals {
 const respond = <T>(value: T, ms = 120) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
+const noServer = async () => {
+  throw new Error("Sample data has no statements.");
+};
+
 export const mockApi: FinanceApi = {
   getAnalytics: async () => null,
   listOrders: async () => null,
+  getPayouts: async () => null,
+  getFees: async () => null,
+  getProducts: async () => null,
+  confirmPayout: noServer,
+  takeBackPayout: noServer,
+  saveCost: noServer,
+  takeBackCost: noServer,
+  joinCodes: noServer,
   getOrder: async () => {
     throw new Error("Sample data has no orders.");
   },
