@@ -129,7 +129,10 @@ export default function Page() {
           <div className="mt-6 grid gap-4 md:grid-cols-3">
             {TEARDOWNS.map(({ title, text, label, amount }) => (
               <article key={title} className="flex flex-col rounded-xl border bg-card p-5">
-                <h3 className="font-semibold">{title}</h3>
+                <div className="flex items-start justify-between gap-3">
+                  <h3 className="font-semibold">{title}</h3>
+                  <span className="rounded-md border border-dashed px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Example</span>
+                </div>
                 <p className="mt-2 mb-5 text-sm leading-relaxed text-muted-foreground">{text}</p>
                 <p className="mt-auto flex items-baseline justify-between gap-3 border-t border-dashed pt-3 text-xs text-muted-foreground">
                   {label} <Money value={amount.replace(",", "")} className="text-base font-semibold text-foreground" />

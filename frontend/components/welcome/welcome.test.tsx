@@ -51,6 +51,7 @@ test("the page promises nothing that is not true yet", () => {
   assert.match(text, /not part of, or endorsed by, Amazon or Noon/);
   for (const line of ["Cheaper than one missed Amazon.ae fee", "Less than a single bad Noon payout", "Pays for itself the first time it catches a leak"])
     assert.ok(text.includes(line));
+  assert.equal(screen.getAllByText("Example").length, 3, "no example passes for the case of a real seller");
   const pricing = container.querySelector("#pricing")!.textContent ?? "";
   assert.doesNotMatch(pricing, /\d|AED/, "no price is made up");
   assert.doesNotMatch(text, /verified|guarantee|@/i);

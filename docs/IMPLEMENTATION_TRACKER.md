@@ -140,7 +140,7 @@ All approved by the product owner on 2026-12-23.
 | D22 | A file is refused only if nothing of it can be used or it is unsafe: empty, damaged, a password, macros, no table, or saved before without waiting rows. The safety limits against ZIP bombs stay |
 | D23 | The public page shows no prices: one line for each of Starter, Growth and Scale, and since 2026-12-25 the line "Tailored to your store volume — lock in your founding rate before anything is billed." |
 | D24 | Contact is a form that saves a lead. A personal mailbox is never published |
-| D25 | On 2026-12-25 the product owner removed the "invented data" notes and the record-keeping note from the public page. Both stay inside the app, and what the page says about real files stays a plan until Gate S |
+| D25 | On 2026-12-25 the product owner removed the "invented data" notes and the record-keeping note from the public page, and the three example cards got an "Example" tag. Both stay inside the app, and what the page says about real files stays a plan until Gate S |
 | D26 | The form thanks a visitor only when the email service took the message. Before, it did so once the message was saved, and the first test message of the owner was saved and never emailed |
 
 ## Days 1 to 30
