@@ -1,7 +1,7 @@
 import { sumAmounts, toFils } from "./money.ts";
 import {
-  BALANCES, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FILE_NOTES, FILE_PROBLEMS,
-  HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS,
+  FILE_NOTES, FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes.ts";
@@ -24,8 +24,6 @@ import {
 type Json = Record<string, unknown>;
 
 const MARKETPLACES = ["all", "amazon_ae", "noon"];
-const FLAG_KINDS = ["missing_cogs", "unconfirmed_payout", "quarantined_lines"];
-const BRIDGE_KINDS = ["start", "adjustment", "total"];
 const ROLES = ["owner", "accountant", "viewer"];
 const TOTALS = [
   "actual_operating_total", "actual_excluded_inventory_total",
@@ -80,30 +78,48 @@ function amount(value: unknown, field: string) {
   }
 }
 
+function checkBetween(value: unknown, field: string): Json {
+  const figure = object(value, field);
+  for (const end of ["lowest", "highest"]) amount(figure[end], `${field}.${end}`);
+  if (toFils(figure.lowest as string) > toFils(figure.highest as string)) fail(`${field}.lowest`);
+  return figure;
+}
+/** An amount next to a range, or a range without its "not known", would show a guess as a fact. */
+function checkFigure(value: unknown, field: string): Json {
+  const figure = checkBetween(value, field);
+  if (figure.amount !== null) {
+    amount(figure.amount, `${field}.amount`);
+    if (figure.amount !== figure.lowest || figure.amount !== figure.highest) fail(`${field}.amount`);
+  }
+  return figure;
+}
+
 export function checkOverview(value: unknown): OverviewResponse {
   const body = object(value, "overview");
   flag(body.is_sample, "is_sample");
   oneOf(body.marketplace, MARKETPLACES, "marketplace");
   const period = object(body.period, "period");
-  day(period.from, "period.from");
-  day(period.to, "period.to");
-  for (const key of ["net_sales_ex_vat", "contribution_after_marketplace_costs", "expected_payout"]) {
-    const metric = object(body[key], key);
-    amount(metric.amount, `${key}.amount`);
-    oneOf(metric.status, STATUSES, `${key}.status`);
-    text(metric.status_note, `${key}.status_note`);
+  for (const key of ["from", "to"]) day(period[key], `period.${key}`);
+  for (const key of ["statements", "lines_without_vat_facts", "held_rows"]) count(body[key], key, 0);
+  if (body.latest_statement_on !== null) day(body.latest_statement_on, "latest_statement_on");
+  for (const key of ["net_sales_ex_vat", "marketplace_costs", "contribution_after_marketplace_costs", "expected_payout"]) {
+    const metric = checkFigure(body[key], key);
+    known(metric, "status", STATUSES, "incomplete", `${key}.status`);
+    metric.reasons = list(metric.reasons, `${key}.reasons`).filter((reason) => {
+      if ((FIGURE_REASONS as readonly unknown[]).includes(reason)) return true;
+      report(`${key}.reasons`, String(reason), null);
+      return false;
+    });
   }
-  for (const item of list(body.series, "series")) {
-    const point = object(item, "series");
-    day(point.date, "series.date");
-    for (const key of ["sales", "marketplace_costs", "contribution"]) amount(point[key], `series.${key}`);
+  for (const item of list(body.points, "points")) {
+    const point = object(item, "points");
+    for (const key of ["from", "to"]) day(point[key], `points.${key}`);
+    for (const key of ["sales", "marketplace_costs", "contribution"]) checkBetween(point[key], `points.${key}`);
+    known(point, "status", STATUSES, "incomplete", "points.status");
   }
-  for (const item of list(body.profit_to_payout_bridge, "bridge")) {
-    const line = object(item, "bridge");
-    text(line.key, "bridge.key");
-    text(line.label, "bridge.label");
-    amount(line.amount, "bridge.amount");
-    oneOf(line.kind, BRIDGE_KINDS, "bridge.kind");
+  flag(body.points_are_months, "points_are_months");
+  for (const item of list(body.payout_bridge, "payout_bridge")) {
+    known(checkFigure(item, "payout_bridge"), "key", BRIDGE_STEPS, "unknown", "payout_bridge.key");
   }
   return value as OverviewResponse;
 }
@@ -111,12 +127,13 @@ export function checkOverview(value: unknown): OverviewResponse {
 export function checkFlags(value: unknown): AdvisorFlag[] {
   for (const item of list(value, "flags")) {
     const entry = object(item, "flags");
-    for (const key of ["id", "title", "detail", "action_label"]) text(entry[key], `flags.${key}`);
-    oneOf(entry.kind, FLAG_KINDS, "flags.kind");
-    oneOf(entry.status, STATUSES, "flags.status");
-    // Pages of this app only: no javascript:, https:, //host or /\host.
-    if (typeof entry.action_href !== "string" || !/^\/(?![/\\])/.test(entry.action_href))
-      fail("flags.action_href");
+    known(entry, "kind", FLAG_KINDS, "unknown", "flags.kind");
+    known(entry, "status", STATUSES, "incomplete", "flags.status");
+    if (entry.check !== null) known(entry, "check", LIVE_CHECKS, null, "flags.check");
+    if (entry.target !== null) known(entry, "target", FLAG_TARGETS, null, "flags.target");
+    if (entry.amount !== null) amount(entry.amount, "flags.amount");
+    for (const key of ["count", "other_count"]) count(entry[key], `flags.${key}`, 0);
+    for (const name of list(entry.names, "flags.names")) text(name, "flags.names");
   }
   return value as AdvisorFlag[];
 }

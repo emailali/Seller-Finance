@@ -4,27 +4,38 @@ import {
   checkExpense, checkExpenseList, checkFlags, checkInspection, checkMe, checkOverview, checkUpload, checkUploadList,
 } from "./contract.ts";
 
-const metric = (amount: unknown, status = "matched") => ({ amount, status, status_note: "" });
+const metric = (amount: unknown, more = {}) => ({ amount, lowest: amount, highest: amount, status: "matched", reasons: [], ...more });
 const overview = (net: unknown) => ({
-  is_sample: false, marketplace: "all", period: { from: "2026-12-01", to: "2026-12-23" },
-  net_sales_ex_vat: net, contribution_after_marketplace_costs: metric("1.00"),
-  expected_payout: metric("1.00"), series: [], profit_to_payout_bridge: [],
+  is_sample: false, marketplace: "all", period: { from: "2026-12-01", to: "2026-12-23" }, statements: 1,
+  latest_statement_on: "2026-12-14", lines_without_vat_facts: 0, held_rows: 0,
+  net_sales_ex_vat: net, marketplace_costs: metric("1.00"), contribution_after_marketplace_costs: metric("1.00"),
+  expected_payout: metric("1.00"), points: [], points_are_months: false, payout_bridge: [],
 });
 
 test("accepts two-decimal strings and rejects everything else", () => {
   assert.ok(checkOverview(overview(metric("1250.50"))));
-  for (const bad of [1250.5, "1250.505", "1E+3", "NaN", null])
-    assert.throws(() => checkOverview(overview(metric(bad))), /net_sales_ex_vat.amount/, String(bad));
-  assert.throws(() => checkOverview(overview(metric("1.00", "verified"))), /status/);
+  for (const bad of [1250.5, "1250.505", "1E+3", "NaN"])
+    assert.throws(() => checkOverview(overview(metric(bad))), /net_sales_ex_vat/, String(bad));
 });
 
-test("flag links stay inside the app", () => {
-  const flag = (action_href: string) => [{
-    id: "1", kind: "missing_cogs", status: "incomplete", title: "", detail: "", action_label: "", action_href,
-  }];
-  assert.ok(checkFlags(flag("/products")));
-  for (const bad of ["javascript:alert(1)", "https://x.example", "//x.example", "/\\x.example", ""])
-    assert.throws(() => checkFlags(flag(bad)), /action_href/, bad);
+test("a range has no amount, and an exact figure no range", () => {
+  const range = { lowest: "1035.24", highest: "1070.00" };
+  assert.ok(checkOverview(overview(metric(null, range))));
+  for (const bad of [metric("1050.00", range), metric("1035.24", range), metric(null, { lowest: "2.00", highest: "1.00" })])
+    assert.throws(() => checkOverview(overview(bad)), /net_sales_ex_vat/);
+  assert.throws(() => checkOverview(overview(metric(null))), /net_sales_ex_vat/);
+});
+
+test("codes of a newer server never make a figure look better", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const net = checkOverview(overview(metric("1.00", { status: "verified", reasons: ["held_rows", "moon_phase"] }))).net_sales_ex_vat;
+  assert.deepEqual([net.status, net.reasons], ["incomplete", ["held_rows"]]);
+  const flag = { kind: "moon_phase", check: null, status: "ok", count: 1, other_count: 0, amount: null, names: [], target: "https://x.example" };
+  const [shown] = checkFlags([flag]);
+  assert.deepEqual([shown.kind, shown.status, shown.target], ["unknown", "incomplete", null]);
+  assert.equal(warn.mock.calls.length, 5);
+  warn.mockRestore();
+  assert.throws(() => checkFlags([{ ...flag, amount: 3.25 }]), /flags.amount/);
 });
 
 const entry = {

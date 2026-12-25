@@ -3,17 +3,18 @@
 import { ArrowRight, ChevronDown, PencilLine, RefreshCw, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
+import { NoStatements } from "@/components/shared/no-statements";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Tag } from "@/components/shared/tag";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
 import { formatCount, HEALTH, isZero, rowsText, statementKey } from "@/lib/analytics";
 import { api } from "@/lib/api";
-import { formatDate, formatPeriod, startOfMonth, type Period } from "@/lib/period";
+import { formatPeriod, type Period } from "@/lib/period";
 import { MARKETPLACE_LABEL, type Analytics as Data, type DeductionKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DataHealth } from "./data-health";
@@ -39,8 +40,13 @@ const savedAt = new Intl.DateTimeFormat("en-GB", {
 const isFor = (data: Data | null, { from, to }: Period, marketplace: string) =>
   data?.period.from === from && data.period.to === to && data.marketplace === marketplace;
 
-export function Analytics() {
-  const { period: { from, to }, marketplace, setPreset, setCustomPeriod } = useFilters();
+interface AnalyticsProps {
+  /** Opens the list of orders with these filters, for a link from another page. */
+  openOrders?: OrderFilters;
+}
+
+export function Analytics({ openOrders }: AnalyticsProps) {
+  const { period: { from, to }, marketplace } = useFilters();
   const filters = `${from} ${to} ${marketplace}`;
   const [point, setPoint] = useState<(Period & { filters: string }) | null>(null);
   const [statement, setStatement] = useState<string | null>(null);
@@ -56,8 +62,15 @@ export function Analytics() {
     [isNarrow, first, last, marketplace],
   ));
 
-  const orders = useOrders({ from: first, to: last, marketplace });
+  const orders = useOrders({ from: first, to: last, marketplace }, openOrders);
   const ordersTable = useRef<HTMLElement>(null);
+
+  const isListReady = Boolean(openOrders && whole.data && orders.data);
+  useEffect(() => {
+    if (!isListReady) return;
+    ordersTable.current?.scrollIntoView?.({ block: "start" });
+    ordersTable.current?.focus({ preventScroll: true });
+  }, [isListReady]);
 
   const error = whole.error ?? (isNarrow ? part.error : null);
   if (error)
@@ -106,11 +119,6 @@ export function Analytics() {
     ordersTable.current?.focus({ preventScroll: true });
   }
 
-  function showLatest(day: string) {
-    setPreset("custom");
-    setCustomPeriod({ from: startOfMonth(day), to: day });
-  }
-
   const pill = HEALTH[health.state];
   // Orders can wait for a payout in a range without a statement.
   const strip = orders.data?.strip;
@@ -147,7 +155,7 @@ export function Analytics() {
 
       {health.state === "empty" ? (
         <>
-          <Empty data={data} onShow={showLatest} />
+          <NoStatements latest={data.latest_statement_on} />
           {lifecycle}
           {table}
         </>
@@ -245,23 +253,6 @@ function Warning({ health, held, byHand }: {
           )}
         </ul>
       </details>
-    </Card>
-  );
-}
-
-function Empty({ data, onShow }: { data: Data; onShow: (day: string) => void }) {
-  const latest = data.latest_statement_on;
-  return (
-    <Card className="grid place-items-center px-6 py-16 text-center">
-      <h2 className="font-semibold">{latest ? "No statement ended in this range" : "No statements yet"}</h2>
-      <p className="mt-1 max-w-md text-sm text-muted-foreground">
-        {latest
-          ? <>A statement counts on the day it ends. Your latest one ended on <span className="num">{formatDate(latest)}</span>.</>
-          : "Upload an Amazon.ae or Noon report and confirm it. Its sales, fees and payout then appear here."}
-      </p>
-      {latest
-        ? <Button className="mt-4 hover:bg-primary-hover" onClick={() => onShow(latest)}>Show that month</Button>
-        : <Button asChild className="mt-4 hover:bg-primary-hover"><Link href="/uploads">Upload a report</Link></Button>}
     </Card>
   );
 }

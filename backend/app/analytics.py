@@ -21,9 +21,10 @@ from pydantic import BaseModel, Field
 
 from app.balance import Balance, Checks, Totals, check, worst
 from app.cells import UAE, key
-from app.engine import Evidence, Figure, Status, status_of
+from app.engine import Evidence, Figure, SavedLine, Status, status_of
 from app.errors import AppError
 from app.expenses import BusinessDate
+from app.lines import LineType
 from app.marketplace_accounts import Marketplace
 from app.money import Money, money_context, to_money
 from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
@@ -55,11 +56,25 @@ Meaning = Literal[DeductionKey, "sale", "vat_on_sales"]
 Classification = Literal[Meaning, "left_out"]  # what a member can say that a held row is
 FEES: tuple[DeductionKey, ...] = ("commission", "fulfilment", "storage", "advertising", "other_fees")
 DEDUCTIONS: tuple[DeductionKey, ...] = get_args(DeductionKey)
-LINE_TYPE_OF: dict[str, str] = {  # of those that can have VAT in them
+LINE_TYPE_OF: dict[str, LineType] = {  # of those that can have VAT in them
     **dict.fromkeys(("sale", "rebates", "shipping_credits"), "sale"),
     "refunds": "refund",
     **dict.fromkeys(FEES, "fee"),
 }
+
+
+def line_type_of(marketplace: Marketplace, what: Classification) -> LineType | None:
+    """How a row that a member explained counts: where the same row of a report would land. None if nowhere."""
+    if what == "left_out":
+        return None
+    if what in ("vat_on_sales", "vat_withheld", "vat_on_fees"):
+        return "vat"
+    if what == "shipping_credits" and marketplace == "noon":
+        return "adjustment"  # Noon pays it to the seller, and it is no part of a price
+    if what in ("reserve_held", "reserve_released"):
+        return what
+    return LINE_TYPE_OF.get(what, "adjustment")
+
 
 # Reports of one account that can describe the same money, the most detailed one first. Only one counts for a period.
 _SAME_MONEY: tuple[ReportType, ...] = (
@@ -274,6 +289,7 @@ class Source:
     typed_rows: int = 0
     typed: Decimal = ZERO
     is_rebuilt: bool = False
+    parts: list[SavedLine] = field(default_factory=list)  # the same money, for the contribution
     listed_payout: Decimal | None = None
     bank: Decimal | None = None
     checks: Checks = field(default_factory=lambda: check(Totals(ZERO)))
@@ -320,8 +336,14 @@ class Source:
             self.typed_rows += rows
             self.typed += amount
         self._put(what, amount)
-        if line_type := LINE_TYPE_OF.get(what):
+        if line_type := line_type_of(self.marketplace, what):
             self.add_unknown_vat(line_type, amount, rows, vat)
+            on: Literal["sales", "fees"] = "fees" if what == "vat_on_fees" else "sales"
+            self.parts.append(
+                SavedLine(self.marketplace, line_type, amount, ZERO, vat_is_on=on)
+                if line_type == "vat"
+                else SavedLine(self.marketplace, line_type, amount, possible_vat=vat)
+            )
 
     def add_unknown_vat(self, line_type: str, amount: Decimal, lines: int, vat: Decimal = ZERO) -> None:
         """`vat` is what would be in it at the standard rate. All lines of one call have the same sign."""
@@ -469,15 +491,21 @@ def _amount(now: Decimal, before: Decimal, there_was_one: bool, status: Status) 
     return Amount(amount=now, previous=before if there_was_one else None, change_percent=change, status=status)
 
 
-def _points(sources: Sequence[Source]) -> tuple[list[Point], bool]:
+def by_end(sources: Sequence[Source]) -> tuple[list[tuple[date, date, list[Source]]], bool]:
+    """One group for each day on which a statement ends, or for each month if there are many."""
     by_month = len({source.end for source in sources}) > MAX_POINTS
     groups: defaultdict[tuple[date, date], list[Source]] = defaultdict(list)
     for source in sources:
         end = source.end
         last = end.replace(day=calendar.monthrange(end.year, end.month)[1])
         groups[(end.replace(day=1), last) if by_month else (end, end)].append(source)
+    return [(*days, groups[days]) for days in sorted(groups)], by_month
+
+
+def _points(sources: Sequence[Source]) -> tuple[list[Point], bool]:
+    groups, by_month = by_end(sources)
     points = []
-    for (first, last), members in sorted(groups.items()):
+    for first, last, members in groups:
         sums = Sums(members)
         points.append(
             Point(
@@ -681,16 +709,21 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
         for row in cursor.execute(
             """select statement_id, line_type, fee_name, coalesce(vat_source = 'derived', false) as derived,
                       vat_treatment = 'unknown' as is_unknown, count(*) as lines, sum(amount_inc_vat) as amount,
-                      sum(vat_amount) as vat,
+                      sum(vat_amount) as vat, sum(amount_ex_vat) as net,
+                      amount_ex_vat is null as is_open,
                       sum(amount_inc_vat - round(amount_inc_vat / (1 + %s::numeric), 2)) as possible_vat
                from app.statement_lines where organization_id = %s and statement_id = any(%s)
-               group by 1, 2, 3, 4, 5, amount_inc_vat < 0""",
+               group by 1, 2, 3, 4, 5, amount_ex_vat is null, amount_inc_vat < 0""",
             [STANDARD_RATE, *asked],
         ):
             source = by_id[row["statement_id"]]
             source.add(row["line_type"], row["fee_name"], row["amount"], row["vat"], row["derived"])
             if row["is_unknown"]:
                 source.add_unknown_vat(row["line_type"], row["amount"], row["lines"], row["possible_vat"])
+            net = ZERO if row["line_type"] == "vat" else None if row["is_open"] else row["net"]
+            source.parts.append(
+                SavedLine(source.marketplace, row["line_type"], row["amount"], net, row["derived"], row["possible_vat"])
+            )
     for row in cursor.execute(
         """select statement_id, count(distinct (upload_file_id, sheet_number, row_number)) as rows
            from app.statement_lines where organization_id = %s and statement_id = any(%s) group by 1""",

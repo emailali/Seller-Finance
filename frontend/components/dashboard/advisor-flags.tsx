@@ -1,68 +1,82 @@
 "use client";
 
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
 import { api } from "@/lib/api";
+import { flagText } from "@/lib/overview";
+import type { AdvisorFlag } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-const BADGE = {
-  missing_cogs: "Missing COGS",
-  unconfirmed_payout: "Unconfirmed",
-  quarantined_lines: "Quarantined",
-} as const;
+const FIRST = 8;
 
+/** Everything that stands between the reports and a confirmed figure, for the range and marketplace on screen. */
 export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
-  const { marketplace } = useFilters();
-  const load = useCallback(() => api.listAdvisorFlags(marketplace), [marketplace]);
+  const { period: { from, to }, marketplace } = useFilters();
+  const load = useCallback(() => api.listAdvisorFlags({ from, to, marketplace }), [from, to, marketplace]);
   const { data: flags, error, loading, retry } = useAsync(load);
+  const [showsAll, setShowsAll] = useState(!compact);
+  const shown = showsAll ? flags : flags?.slice(0, FIRST);
+  const more = (flags?.length ?? 0) - (shown?.length ?? 0);
 
   return (
-    <Card aria-labelledby="flags-title">
+    <Card aria-labelledby="flags-title" aria-busy={loading} className={cn("transition-opacity", loading && flags && "opacity-60")}>
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 id="flags-title" className="font-semibold">Advisor Flags</h2>
-          <p className="text-xs text-muted-foreground">Fix these to make the figures more certain</p>
+          <p className="text-xs text-muted-foreground">What keeps the figures of this range from being confirmed</p>
         </div>
         {compact && (
-          <Link href="/advisor" className="text-xs font-medium text-primary-ink underline-offset-4 hover:underline">
+          <Link href="/advisor" className="shrink-0 text-xs font-medium whitespace-nowrap text-primary-ink underline-offset-4 hover:underline">
             View all
           </Link>
         )}
       </div>
       {error ? (
-        <div className="mt-4 text-sm">
+        <div role="alert" className="mt-4 text-sm">
           <p>Flags could not be loaded. {error}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={retry}>Try again</Button>
         </div>
-      ) : !flags ? (
-        <p className="mt-4 text-sm text-muted-foreground">
-          {loading ? "Loading flags…" : "Not available yet. The checks that use your uploads are still being built."}
-        </p>
-      ) : flags.length === 0 ? (
-        <p className="mt-4 text-sm text-muted-foreground">Nothing needs your review.</p>
+      ) : !shown ? (
+        <p className="mt-4 text-sm text-muted-foreground">{loading ? "Loading flags…" : "Not available yet."}</p>
+      ) : shown.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">Nothing in this range needs your review.</p>
       ) : (
-        <ul className="mt-2 divide-y">
-          {flags.map((flag) => (
-            <li key={flag.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 last:pb-0">
-              <div className="min-w-56 flex-1">
-                <StatusBadge status={flag.status} label={BADGE[flag.kind]} />
-                <p className="mt-1.5 text-sm font-medium">{flag.title}</p>
-                <p className="text-xs text-muted-foreground">{flag.detail}</p>
-              </div>
-              {(compact || flag.action_href !== "/advisor") && (
-                <TactileButton href={flag.action_href} variant="outline" size="sm">
-                  {flag.action_label}
-                </TactileButton>
-              )}
-            </li>
-          ))}
+        <ul className={cn("mt-3 grid gap-px overflow-hidden rounded-lg border bg-border", compact && "lg:grid-cols-2")}>
+          {shown.map((flag) => <Row key={`${flag.kind} ${flag.check}`} flag={flag} />)}
+          {/* Keeps the last cell of an odd list from showing the colour of the lines. */}
+          {compact && shown.length % 2 === 1 && <li aria-hidden className="bg-card max-lg:hidden" />}
         </ul>
       )}
+      {more > 0 && (
+        <Button variant="outline" size="sm" className="mt-3" onClick={() => setShowsAll(true)}>Show {more} more</Button>
+      )}
     </Card>
+  );
+}
+
+function Row({ flag }: { flag: AdvisorFlag }) {
+  const { badge, title, detail, action } = flagText(flag);
+  return (
+    <li className="min-w-0 bg-card px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <StatusBadge status={flag.status} label={badge} />
+        {action && (
+          <Link
+            href={action.href} aria-label={`${action.label}: ${title}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
+          >
+            {action.label} <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        )}
+      </div>
+      <p className="mt-1.5 text-sm font-medium tabular-nums">{title}</p>
+      <p className="mt-0.5 text-xs break-words text-muted-foreground tabular-nums">{detail}</p>
+    </li>
   );
 }

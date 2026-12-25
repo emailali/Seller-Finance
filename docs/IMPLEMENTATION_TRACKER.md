@@ -45,12 +45,11 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
   confirms. Live on staging. Each report of a workbook can now be saved with an upload of its own. Before, saving one report blocked the others
 - [x] Fix of 2026-12-24: the product owner's settlement file had every row held. Rows wholly in quotes and rows without a posted date are now
   read, unusual statement numbers are accepted, and a held row says which number is wrong and why. Migration 16
-- [x] Day 19: the exact-decimal calculation core (`engine.py`) and the VAT fields (`vat.py`). Confirm saves the VAT fields. No page shows
-  the figures before Day 23
+- [x] Day 19: the exact-decimal calculation core (`engine.py`) and the VAT fields (`vat.py`). Confirm saves the VAT fields. The
+  Overview shows the figures since Day 23
 - [x] Day 20: Family 1 balance tests (`balance.py`). Confirm reads back what it saved and undoes it if anything differs from the preview.
   Statements are checked against their own total and Noon's list of payouts
-- [x] Analytics page, asked for on 2026-12-24 beside Day 20 (`analytics.py`, `frontend/components/analytics/`). Day 23 builds on it: the
-  contribution, the Overview and the flags are still to come. The status shows saved files, because v1 has no connection to the marketplaces
+- [x] Analytics page, asked for on 2026-12-24 beside Day 20 (`analytics.py`, `frontend/components/analytics/`). The status shows saved files, because v1 has no connection to the marketplaces
 
 - [x] Audit and hardening of uploads, checks and analytics, asked for on 2026-12-24: the owner's sample files are tests
   (`tests/fixtures/synthetic/`, `tests/backend/test_samples.py`), one list of codes for both sides, simple formulas, settlement overviews, no
@@ -58,6 +57,8 @@ Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
 - [x] Orders and the way of their money, asked for on 2026-12-25 before Day 23 (`lifecycle.py`, migration 19): matching with a stated
   confidence, five stages, one page for each order, six more kinds of report, VAT in three tiers, and files that are set aside instead of
   ending the upload. Tests in `test_lifecycle.py` and `test_side_lists.py`. 28 errors planted in the code were all caught
+- [x] Day 23: the Overview and Advisor pages show real figures and flags (`overview.py`, `flags.py`). The contribution reads decisions by
+  hand and is a range while VAT is unknown. No migration
 
 ## Open checks on a live export
 
@@ -75,8 +76,11 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 23. These were chosen on Days 11 to 22 and in the hardening, and can still change:
+None block Day 24. These were chosen on Days 11 to 23 and in the hardening, and can still change:
 
+- While the VAT of a line is unknown, the Overview shows the lowest and highest possible contribution, and nothing between them
+- The Advisor page follows the dates and marketplace at the top, like every other page
+- A Noon shipping credit that a member decides by hand is an adjustment, as it is when the report states it
 - The same file is accepted again only while rows of it wait. If a member decided about all of them, they first take one decision back
 - An order that is on no statement is "Awaiting payout" until a saved statement ends more than 30 days after the sale, and then "Unverified"
 - A sale posted from 2 days before to 90 days after the order date is an exact match. Outside of that it is a probable one
@@ -175,7 +179,8 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 20: Family 1 balance tests, and the Analytics page
 - [x] Day 21: Family 2 injection tests (`tests/backend/test_profit_errors.py`). 19 errors planted in the code itself were all caught too
 - [x] Day 22: Rebuild from the same file, decisions about held rows by hand, manual adjustments, and the trail of both. See D20 and D21
-- [ ] Day 23: Overview and flags from real calculations, which must read decisions by hand, with the Family 2 test of the missing COGS flag
+- [x] Day 23: Overview and flags from real calculations, with decisions by hand and the Family 2 test of the missing COGS flag.
+  32 errors planted in the code are all caught, five of them by tests that were added for them
 
 **Screens and enrichment**
 - [ ] Day 24: Payouts and bank confirmation

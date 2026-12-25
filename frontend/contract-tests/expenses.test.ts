@@ -197,10 +197,12 @@ test("another organization's entry looks exactly like one that does not exist", 
   }
 });
 
-test("reports that are not built yet read as not available", async () => {
-  assert.equal(await owner.run((api) => api.getOverview({ from: today, to: today, marketplace: "all" })), null);
-  checkError(owner.last, 404, /./);
-  assert.equal(await owner.run((api) => api.listAdvisorFlags("all")), null);
+test("an organization without reports has no figure and no flag", async () => {
+  const query = { from: today, to: today, marketplace: "all" as const };
+  const overview = await owner.run((api) => api.getOverview(query));
+  assert.deepEqual([overview?.statements, overview?.latest_statement_on, overview?.points], [0, null, []]);
+  assert.deepEqual(overview?.expected_payout.reasons, ["no_statement"]);
+  assert.deepEqual(await owner.run((api) => api.listAdvisorFlags(query)), []);
 });
 
 test("an unexpected failure gives a reference and no detail of the cause", async () => {
@@ -228,7 +230,7 @@ test("no endpoint was added without a decision about its contract test", async (
   const known = [
     ...NOT_IN_THE_FRONTEND,
     "POST /v1/auth/login", "GET /v1/auth/me", "POST /v1/auth/logout", "PUT /v1/auth/organization",
-    "GET /v1/analytics", "GET /v1/analytics/orders", "GET /v1/analytics/orders/{id}/{id}", "GET /v1/expenses", "POST /v1/expenses", "PUT /v1/expenses/{id}", "DELETE /v1/expenses/{id}",
+    "GET /v1/analytics", "GET /v1/analytics/orders", "GET /v1/analytics/orders/{id}/{id}", "GET /v1/overview", "GET /v1/advisor/flags", "GET /v1/expenses", "POST /v1/expenses", "PUT /v1/expenses/{id}", "DELETE /v1/expenses/{id}",
     "POST /v1/expenses/{id}/restore", "POST /v1/expenses/{id}/reverse",
     "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
     "POST /v1/uploads/{id}/inspect", "POST /v1/uploads/{id}/cancel",

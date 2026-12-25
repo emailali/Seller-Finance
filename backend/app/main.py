@@ -14,12 +14,14 @@ from app import (
     cleanup,
     decisions,
     expenses,
+    flags,
     health,
     identification,
     importing,
     lifecycle,
     marketplace_accounts,
     organizations,
+    overview,
     uploads,
     validation,
 )
@@ -110,6 +112,8 @@ def create_app(
         decisions,
         analytics,
         lifecycle,
+        overview,
+        flags,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])
     return app

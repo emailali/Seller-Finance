@@ -1,93 +1,67 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { useMemo, useState } from "react";
+import { useId, useState } from "react";
 import {
-  Area, Bar, CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
+import { AXIS_TICK } from "@/components/analytics/chart-parts";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Range } from "@/components/shared/figure";
 import { Segmented } from "@/components/shared/segmented";
-import { sumAmounts, toPlotValue, type DecimalString } from "@/lib/money";
+import { StatusBadge } from "@/components/shared/status-badge";
+import { formatFilsTick } from "@/lib/analytics";
+import { toPlotFils } from "@/lib/money";
 import { formatDay, formatPeriod } from "@/lib/period";
-import type { SeriesPoint } from "@/lib/types";
+import type { OverviewPoint } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SERIES = [
-  { key: "sales", label: "Sales", color: "var(--chart-sales)", dash: undefined },
-  { key: "marketplace_costs", label: "Marketplace Costs", color: "var(--chart-costs)", dash: "5 4" },
+  { key: "sales", label: "Net sales", color: "var(--chart-sales)", dash: undefined },
+  { key: "marketplace_costs", label: "Marketplace costs", color: "var(--chart-costs)", dash: "5 4" },
   { key: "contribution", label: "Contribution", color: "var(--chart-contribution)", dash: undefined },
 ] as const;
 type SeriesKey = (typeof SERIES)[number]["key"];
+const VIEWS = [{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }] as const;
 
-type View = "daily" | "weekly" | "table";
-const VIEWS: { value: View; label: string }[] = [
-  { value: "daily", label: "Daily trend" },
-  { value: "weekly", label: "Weekly bars" },
-  { value: "table", label: "Table" },
-];
-
-/** Exact strings for display, plus rounded numbers used only for drawing. */
+/** The numbers place the marks. Every amount on screen comes from `point`. */
 interface Row {
-  label: string;
+  point: OverviewPoint;
   axis: string;
-  exact: Record<SeriesKey, DecimalString>;
-  plot: Record<SeriesKey, number>;
+  plot: Record<SeriesKey, [number, number]>;
 }
 
-function toRow(days: SeriesPoint[]): Row {
-  const first = days[0].date;
-  const last = days[days.length - 1].date;
-  const exact = {
-    sales: sumAmounts(days.map((d) => d.sales)),
-    marketplace_costs: sumAmounts(days.map((d) => d.marketplace_costs)),
-    contribution: sumAmounts(days.map((d) => d.contribution)),
-  };
-  return {
-    label: formatPeriod({ from: first, to: last }),
-    axis: formatDay(first),
-    exact,
-    plot: {
-      sales: toPlotValue(exact.sales),
-      marketplace_costs: toPlotValue(exact.marketplace_costs),
-      contribution: toPlotValue(exact.contribution),
-    },
-  };
-}
+const isRange = (point: OverviewPoint) => SERIES.some(({ key }) => point[key].lowest !== point[key].highest);
 
-function toRows(series: SeriesPoint[], daysPerRow: number): Row[] {
-  const rows: Row[] = [];
-  for (let i = 0; i < series.length; i += daysPerRow) rows.push(toRow(series.slice(i, i + daysPerRow)));
-  return rows;
-}
-
-const formatTick = (value: number) =>
-  Math.abs(value) >= 1000 ? `${(value / 1000).toLocaleString("en-US")}k` : String(value);
-
-export default function PerformanceChart({ series }: { series: SeriesPoint[] }) {
-  const [view, setView] = useState<View>("daily");
+export default function PerformanceChart({ points, areMonths }: { points: OverviewPoint[]; areMonths: boolean }) {
+  const [view, setView] = useState<"chart" | "table">("chart");
   const [hidden, setHidden] = useState<SeriesKey[]>([]);
-
-  const rows = useMemo(() => toRows(series, view === "weekly" ? 7 : 1), [series, view]);
+  const id = useId();
   const shown = SERIES.filter(({ key }) => !hidden.includes(key));
+  const rows: Row[] = points.map((point) => {
+    const ends = (key: SeriesKey): [number, number] => [toPlotFils(point[key].lowest), toPlotFils(point[key].highest)];
+    return {
+      point, axis: formatDay(point.to),
+      plot: { sales: ends("sales"), marketplace_costs: ends("marketplace_costs"), contribution: ends("contribution") },
+    };
+  });
+  const hasTrend = rows.length > 1;
 
   function toggle(key: SeriesKey) {
-    if (hidden.includes(key)) setHidden(hidden.filter((k) => k !== key));
+    if (hidden.includes(key)) setHidden(hidden.filter((other) => other !== key));
     else if (shown.length > 1) setHidden([...hidden, key]);
   }
 
   return (
-    <Card aria-labelledby="chart-title">
+    <Card aria-labelledby={`${id}-title`} className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="chart-title" className="font-semibold">Sales, Marketplace Costs and Contribution</h2>
+          <h2 id={`${id}-title`} className="font-semibold">Sales, Marketplace Costs and Contribution</h2>
           <p className="text-xs text-muted-foreground">
-            {view === "weekly"
-              ? "AED per 7 days from the start of the range. The last bar group may be shorter."
-              : "AED per day"}
+            AED without VAT, by {areMonths ? "month" : "day"} on which statements ended
+            {points.some(isRange) && ". A band runs from the lowest to the highest possible figure"}
           </p>
         </div>
-        <Segmented label="Chart view" value={view} onValueChange={setView} options={VIEWS} />
+        {hasTrend && <Segmented label="Chart view" value={view} onValueChange={setView} options={VIEWS} />}
       </div>
 
       <div role="group" aria-label="Series to show" className="mt-3 flex flex-wrap gap-1.5">
@@ -104,7 +78,7 @@ export default function PerformanceChart({ series }: { series: SeriesPoint[] }) 
               )}
             >
               <svg width="16" height="8" aria-hidden className={cn(!on && "opacity-40")}>
-                <line x1="0" y1="4" x2="16" y2="4" stroke={color} strokeWidth="3" strokeDasharray={view === "daily" ? dash : undefined} />
+                <line x1="0" y1="4" x2="16" y2="4" stroke={color} strokeWidth="3" strokeDasharray={dash} />
               </svg>
               {label}
             </button>
@@ -112,97 +86,91 @@ export default function PerformanceChart({ series }: { series: SeriesPoint[] }) 
         })}
       </div>
 
-      {view === "table" ? (
-        <div className="mt-4 h-[320px] overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Daily figures">
-          <table className="w-full text-sm">
-            <caption className="sr-only">Daily figures in AED</caption>
-            <thead className="sticky top-0 bg-subtle text-xs">
-              <tr>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Date</th>
-                {shown.map(({ key, label }) => (
-                  <th key={key} scope="col" className="px-3 py-2 text-right font-medium">{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {rows.map((row) => (
-                <tr key={row.label} className="hover:bg-subtle">
-                  <th scope="row" className="num px-3 py-2 text-left font-normal whitespace-nowrap">{row.label}</th>
-                  {shown.map(({ key }) => (
-                    <td key={key} className="px-3 py-2 text-right"><Money value={row.exact[key]} currency={false} /></td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {view === "table" || !hasTrend ? (
+        <>
+          <PointsTable points={points} shown={shown.map(({ key, label }) => ({ key, label }))} />
+          {!hasTrend && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Statements ended on one {areMonths ? "month" : "day"} only. The chart starts with the second.
+            </p>
+          )}
+        </>
       ) : (
-        <motion.div
-          key={view} className="mt-4 h-[320px]"
-          initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }}
-        >
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="mt-4 min-h-72 flex-1">
+          <ResponsiveContainer width="100%" height="100%" minHeight={288}>
             <ComposedChart
-              data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2} barCategoryGap="28%"
-              title="Sales, marketplace costs and contribution over time. The Table view lists every figure."
+              data={rows} margin={{ top: 12, right: 4, bottom: 0, left: 0 }}
+              title="Net sales, marketplace costs and contribution. The Table view lists every figure."
             >
-              <CartesianGrid vertical={false} stroke="var(--border)" />
-              <XAxis
-                dataKey="axis" tickLine={false} axisLine={false} minTickGap={28} tickMargin={8}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11, className: "num" }}
-              />
-              <YAxis
-                width={44} tickLine={false} axisLine={false} tickFormatter={formatTick}
-                tick={{ fill: "var(--muted-foreground)", fontSize: 11, className: "num" }}
-              />
+              <CartesianGrid vertical={false} stroke="var(--border)" strokeOpacity={0.7} />
+              <XAxis dataKey="axis" tickLine={false} axisLine={false} minTickGap={36} tickMargin={12} height={32} tick={AXIS_TICK} padding={{ left: 20, right: 20 }} />
+              <YAxis width={54} tickCount={5} tickMargin={8} tickLine={false} axisLine={false} tickFormatter={formatFilsTick} tick={AXIS_TICK} />
               <ReferenceLine y={0} stroke="var(--input)" />
               <Tooltip
-                isAnimationActive={false}
-                cursor={view === "weekly" ? false : { stroke: "var(--muted-foreground)", strokeWidth: 1 }}
-                content={({ active, payload }) => (
-                  <ChartTooltip row={active ? (payload?.[0]?.payload as Row | undefined) : undefined} keys={shown} />
-                )}
+                isAnimationActive={false} cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }}
+                content={({ active, payload }) => {
+                  const point = active ? (payload?.[0]?.payload as Row | undefined)?.point : undefined;
+                  return point ? <PointTip point={point} keys={shown} /> : null;
+                }}
               />
-              {shown.map(({ key, label, color, dash }) =>
-                view === "weekly" ? (
-                  <Bar
-                    key={key} dataKey={`plot.${key}`} name={label} fill={color} radius={[4, 4, 0, 0]}
-                    maxBarSize={28} isAnimationActive={false}
-                  />
-                ) : (
-                  <Area
-                    key={key} dataKey={`plot.${key}`} name={label} type="monotone" stroke={color}
-                    strokeWidth={2} strokeDasharray={dash} fill={color}
-                    fillOpacity={key === "contribution" ? 0.14 : 0}
-                    dot={rows.length === 1 ? { r: 4, fill: color } : false}
-                    activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
-                    isAnimationActive={false}
-                  />
-                ),
-              )}
+              {shown.map(({ key, label, color, dash }) => (
+                <Area
+                  key={key} dataKey={`plot.${key}`} name={label} type="linear" stroke={color} strokeWidth={2}
+                  strokeDasharray={dash} fill={color} fillOpacity={0.28} isAnimationActive={false}
+                  dot={false} activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                />
+              ))}
             </ComposedChart>
           </ResponsiveContainer>
-        </motion.div>
+        </div>
       )}
     </Card>
   );
 }
 
-function ChartTooltip({ row, keys }: { row: Row | undefined; keys: readonly (typeof SERIES)[number][] }) {
-  if (!row) return null;
+function PointsTable({ points, shown }: { points: OverviewPoint[]; shown: { key: SeriesKey; label: string }[] }) {
+  return (
+    <div className="mt-4 max-h-72 overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Figures by statement date">
+      <table className="w-full text-sm">
+        <caption className="sr-only">Figures by statement date in AED</caption>
+        <thead className="sticky top-0 bg-subtle text-xs">
+          <tr>
+            <th scope="col" className="px-3 py-2 text-left font-medium">Ended</th>
+            {shown.map(({ key, label }) => (
+              <th key={key} scope="col" className="px-3 py-2 text-right font-medium">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {points.map((point) => (
+            <tr key={point.from} className="hover:bg-subtle">
+              <th scope="row" className="num px-3 py-2 text-left align-top font-normal whitespace-nowrap">{formatPeriod(point)}</th>
+              {shown.map(({ key }) => (
+                <td key={key} className="px-3 py-2 text-right align-top"><Range value={point[key]} currency={false} /></td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PointTip({ point, keys }: { point: OverviewPoint; keys: readonly (typeof SERIES)[number][] }) {
   return (
     <div className="rounded-lg border bg-popover px-3 py-2.5 text-xs shadow-lg">
-      <p className="num mb-1.5 font-medium">{row.label}</p>
+      <p className="num mb-1.5 font-medium">{formatPeriod(point)}</p>
       <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1">
         {keys.map(({ key, label, color }) => (
           <div key={key} className="contents">
             <dt className="flex items-center gap-1.5 text-muted-foreground">
-              <span className="h-2 w-2 rounded-[2px]" style={{ background: color }} aria-hidden /> {label}
+              <span className="size-2 rounded-[2px]" style={{ background: color }} aria-hidden /> {label}
             </dt>
-            <dd className="text-right"><Money value={row.exact[key]} /></dd>
+            <dd className="text-right"><Range value={point[key]} /></dd>
           </div>
         ))}
       </dl>
+      <div className="mt-2"><StatusBadge status={point.status} /></div>
     </div>
   );
 }

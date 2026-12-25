@@ -742,6 +742,28 @@ def _belongs(item: Item, start: date, end: date, in_range: set[UUID]) -> bool:
     )
 
 
+@dataclass
+class OrdersOfRange:
+    found: list[Item]
+    view: View
+    without_order: dict[Step, Decimal]
+    lists: list[ListTotal]
+
+
+def orders_of_range(
+    cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: MarketplaceFilter, start: date, end: date
+) -> OrdersOfRange:
+    loader = _Loader(cursor, organization_id, marketplace)
+    in_range = {name for name, source in loader.sources.items() if start <= source.end <= end}
+    found = loader.items(loader.refs_in(start, end, in_range))
+    return OrdersOfRange(
+        found=[item for item in found if _belongs(item, start, end, in_range)],
+        view=View(loader.sources, in_range, loader.accounts),
+        without_order=loader.without_order(in_range),
+        lists=loader.lists(start, end),
+    )
+
+
 @router.get("/orders")
 def list_orders(
     member: CurrentMember,
@@ -757,13 +779,8 @@ def list_orders(
     """The newest items first. The strip is for the whole range, and the filters are for the list only."""
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        loader = _Loader(cursor, member.organization_id, marketplace)
-        in_range = {name for name, source in loader.sources.items() if from_date <= source.end <= to_date}
-        found = loader.items(loader.refs_in(from_date, to_date, in_range))
-        without_order = loader.without_order(in_range)
-        lists = loader.lists(from_date, to_date)
-    view = View(loader.sources, in_range, loader.accounts)
-    items = [view.show(item) for item in found if _belongs(item, from_date, to_date, in_range)]
+        orders = orders_of_range(cursor, member.organization_id, marketplace, from_date, to_date)
+    items = [orders.view.show(item) for item in orders.found]
     wanted = q.strip().casefold()
     chosen = [
         item
@@ -780,7 +797,7 @@ def list_orders(
     return Orders(
         period=Range(from_=from_date, to=to_date),
         marketplace=marketplace,
-        strip=strip_of(items, without_order, lists),
+        strip=strip_of(items, orders.without_order, orders.lists),
         items=chosen[offset : offset + PAGE],
         total=len(chosen),
         offset=offset,

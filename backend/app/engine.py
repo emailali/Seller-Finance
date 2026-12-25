@@ -20,13 +20,15 @@ Balance = Literal["passed", "failed", "not_possible"]
 
 @dataclass(frozen=True)
 class SavedLine:
-    """A row of app.statement_lines. Money in is positive."""
+    """A row of app.statement_lines, or the sum of several alike with the same sign. Money in is positive."""
 
     marketplace: Marketplace
     line_type: LineType
     amount_inc_vat: Decimal
     amount_ex_vat: Decimal | None = None  # None if the VAT is not known
     vat_is_derived: bool = False
+    possible_vat: Decimal | None = None  # what is in it at the standard rate, if several lines were rounded one by one
+    vat_is_on: Literal["sales", "fees"] | None = None  # only of a VAT line. None goes by the marketplace
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ class Figures:
     reserve_released: Figure
     adjustments: Figure  # as printed. In the payout, and not in the contribution
     expected_payout: Figure
+    before_reserves: Decimal  # sales, refunds, fees and their VAT. Exact, also while nobody knows how much of it is VAT
     lines: int
 
 
@@ -86,7 +89,10 @@ class _Sums:
 def _net(line: SavedLine) -> Figure:
     if line.amount_ex_vat is not None:
         return Figure(line.amount_ex_vat, line.amount_ex_vat, line.vat_is_derived)
-    without = split(line.amount_inc_vat).ex_vat or ZERO
+    if line.possible_vat is not None:
+        without = line.amount_inc_vat - line.possible_vat
+    else:
+        without = split(line.amount_inc_vat).ex_vat or ZERO
     return Figure(min(without, line.amount_inc_vat), max(without, line.amount_inc_vat))
 
 
@@ -94,18 +100,21 @@ def calculate(lines: Iterable[SavedLine]) -> Figures:
     """Rounds nothing. The lines are already rounded, and the API rounds each figure once."""
     sales, fees = _Sums(), _Sums()
     cash: dict[str, Decimal] = {"reserve_held": ZERO, "reserve_released": ZERO, "adjustment": ZERO}
-    payout, count = ZERO, 0
+    payout, traded, count = ZERO, ZERO, 0
     with money_context():
         for line in lines:
             count += 1
             payout += line.amount_inc_vat
+            if line.line_type not in cash:
+                traded += line.amount_inc_vat
             if line.line_type in ("sale", "refund"):
                 sales.add(line)
             elif line.line_type == "fee":
                 fees.add(line)
             elif line.line_type == "vat":
                 # Amazon prints the VAT on sales on lines of its own, and Noon the VAT on its fees.
-                (sales if line.marketplace == "amazon_ae" else fees).add(line)
+                on = line.vat_is_on or ("sales" if line.marketplace == "amazon_ae" else "fees")
+                (sales if on == "sales" else fees).add(line)
             else:
                 cash[line.line_type] += line.amount_inc_vat
         held, released, adjusted = (Figure(amount, amount) for amount in cash.values())
@@ -119,6 +128,7 @@ def calculate(lines: Iterable[SavedLine]) -> Figures:
             reserve_released=released,
             adjustments=adjusted,
             expected_payout=Figure(payout, payout),
+            before_reserves=traded,
             lines=count,
         )
 
@@ -134,21 +144,33 @@ def status_of(figure: Figure, lines: int, evidence: Evidence) -> Status:
     return "matched" if set(evidence.balances) == {"passed"} else "complete"
 
 
-def bridge(figures: Figures) -> list[tuple[str, Decimal]] | None:
-    """From the contribution to the payout. None while a step is unknown. An explanation, and no proof of profit."""
-    signed = (
+def bridge(figures: Figures) -> list[tuple[str, Figure]]:
+    """From the contribution to the payout. An explanation, and no proof of profit.
+
+    While some VAT is unknown, the first three steps are ranges. They belong together: more VAT means less contribution,
+    so their sum is the same wherever the truth lies. It is then a step of its own.
+    """
+    first = [
         ("contribution", figures.contribution),
         ("vat_collected", figures.vat_collected),
         ("vat_on_fees", -figures.vat_on_fees),
+    ]
+    rest = [
         ("reserve_held", -figures.reserve_held),
         ("reserve_released", figures.reserve_released),
         ("adjustments", figures.adjustments),
-    )
-    steps = [(name, figure.amount) for name, figure in signed if figure.amount is not None]
-    if len(steps) < len(signed):
-        return None
+    ]
+    payout, exact = figures.expected_payout, Figure(figures.before_reserves, figures.before_reserves)
     with money_context():
-        total = sum((amount for _, amount in steps), ZERO)
-    if total != figures.expected_payout.amount:
+        together = [
+            figures.contribution.lowest + figures.vat_collected.highest - figures.vat_on_fees.lowest,
+            figures.contribution.highest + figures.vat_collected.lowest - figures.vat_on_fees.highest,
+        ]
+        total = exact
+        for _, step in rest:
+            total += step
+    if together != [exact.lowest] * 2 or (total.lowest, total.highest) != (payout.lowest, payout.highest):
         raise RuntimeError("The bridge does not lead to the payout")
-    return [*steps, ("payout", total)]
+    if any(step.amount is None for _, step in first):
+        first.append(("before_reserves", exact))
+    return [*first, *rest, ("payout", payout)]

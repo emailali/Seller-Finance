@@ -217,16 +217,15 @@ runtime by `frontend/lib/contract.ts`.
 
 | Method and path | Notes |
 | --- | --- |
-| GET `/v1/overview?from&to&marketplace` | |
-| GET `/v1/advisor/flags?marketplace` | |
+| GET `/v1/overview?from&to&marketplace` | A figure has `lowest`, `highest` and `amount`, which is null while only the range is known |
+| GET `/v1/advisor/flags?marketplace&from&to` | Codes and numbers only. Both dates or none. The frontend has the words and the links |
 | GET, POST `/v1/expenses` | GET returns every live entry. Optional `from` and `to` narrow the actual totals only |
 | PUT, DELETE `/v1/expenses/{id}` | 409 while a live reversal exists. DELETE is soft and answers 204 |
 | POST `/v1/expenses/{id}/reverse` | Optional body `{"date"}`. Needs an `Idempotency-Key` |
 | POST `/v1/expenses/{id}/restore` | 409 if a reversal no longer fits its original |
 | DELETE `/v1/expenses/samples` | See C10 |
 
-The backend has no overview or advisor routes until Day 23. The frontend treats their 404 as "not available yet" and shows
-no figure in their place.
+An older backend answers the first two with 404. The frontend then says so and shows no figure in their place.
 
 The frontend has an upload screen. Nothing exists yet for payouts, fees, products or
 edit history.

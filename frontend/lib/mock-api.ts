@@ -2,7 +2,7 @@ import type { FinanceApi } from "./api";
 import { checkExpenses } from "./contract";
 import { fromFils, negate, rateOfFils, sumAmounts } from "./money";
 import { addDays, eachDay, isInPeriod, isScheduled, startOfMonth, todayInUae, type Period } from "./period";
-import type { AdvisorFlag, Expense, ExpenseTotals, ExpenseTreatment, Marketplace, SeriesPoint } from "./types";
+import type { AdvisorFlag, Expense, ExpenseTotals, ExpenseTreatment, Marketplace, OverviewPoint } from "./types";
 
 /* ---------- Sample report data: deterministic integers, no randomness ---------- */
 
@@ -29,24 +29,19 @@ function dailyFils(date: string, channel: Channel) {
 
 const FLAGS: (AdvisorFlag & { marketplace: Marketplace })[] = [
   {
-    id: "flag-cogs", kind: "missing_cogs", marketplace: "all", status: "incomplete",
-    title: "14 SKUs have no product cost",
-    detail: "Profit after COGS stays hidden until these costs are added.",
-    action_label: "Add costs", action_href: "/products",
+    kind: "quarantined_lines", marketplace: "noon", status: "incomplete", check: null,
+    count: 7, other_count: 1, amount: "-84.50", names: ["PAY-2207"], target: "uploads",
   },
   {
-    id: "flag-payout", kind: "unconfirmed_payout", marketplace: "amazon_ae", status: "estimated",
-    title: "2 Amazon.ae payouts not confirmed in your bank",
-    detail: "The statement shows them as sent. No matching deposit is recorded yet.",
-    action_label: "Review payouts", action_href: "/payouts",
+    kind: "missing_cogs", marketplace: "all", status: "incomplete", check: null,
+    count: 14, other_count: 0, amount: null, names: ["CABLE-USBC-2M", "YOGA-MAT-6MM"], target: null,
   },
   {
-    id: "flag-quarantine", kind: "quarantined_lines", marketplace: "noon", status: "discrepancy",
-    title: "7 Noon statement lines quarantined",
-    detail: "Their fee types were not recognised, so they are left out of every total.",
-    action_label: "Inspect lines", action_href: "/advisor",
+    kind: "unconfirmed_payout", marketplace: "amazon_ae", status: "incomplete", check: null,
+    count: 2, other_count: 0, amount: "18420.75", names: [], target: null,
   },
 ];
+const exactly = (fils: bigint) => ({ amount: fromFils(fils), lowest: fromFils(fils), highest: fromFils(fils) });
 
 /* ---------- Sample expenses: kept in this browser ---------- */
 
@@ -173,17 +168,15 @@ export const mockApi: FinanceApi = {
     const channels: Channel[] = marketplace === "all" ? ["amazon_ae", "noon"] : [marketplace];
     let sales = 0n;
     let costs = 0n;
-    const series: SeriesPoint[] = eachDay({ from, to }).map((date) => {
+    const points: OverviewPoint[] = eachDay({ from, to }).map((date) => {
       const rows = channels.map((channel) => dailyFils(date, channel));
       const daySales = rows.reduce((total, row) => total + row.sales, 0n);
       const dayCosts = rows.reduce((total, row) => total + row.costs, 0n);
       sales += daySales;
       costs += dayCosts;
       return {
-        date,
-        sales: fromFils(daySales),
-        marketplace_costs: fromFils(dayCosts),
-        contribution: fromFils(daySales - dayCosts),
+        from: date, to: date, status: "estimated",
+        sales: exactly(daySales), marketplace_costs: exactly(dayCosts), contribution: exactly(daySales - dayCosts),
       };
     });
 
@@ -198,31 +191,29 @@ export const mockApi: FinanceApi = {
       is_sample: true,
       period: { from, to },
       marketplace,
-      net_sales_ex_vat: {
-        amount: fromFils(sales), status: "matched",
-        status_note: "Every order line found on a marketplace statement",
-      },
-      contribution_after_marketplace_costs: {
-        amount: fromFils(contribution), status: "estimated",
-        status_note: "Some fulfilment fees are not final yet",
-      },
-      expected_payout: {
-        amount: fromFils(payout), status: "estimated",
-        status_note: "Changes when reserves are released",
-      },
-      series,
-      profit_to_payout_bridge: [
-        { key: "contribution", label: "Contribution after marketplace costs", amount: fromFils(contribution), kind: "start" },
-        { key: "vat_collected", label: "VAT collected on sales", amount: fromFils(vatCollected), kind: "adjustment" },
-        { key: "vat_on_fees", label: "VAT charged on marketplace fees", amount: fromFils(-vatOnFees), kind: "adjustment" },
-        { key: "reserve_held", label: "Reserve held by marketplace", amount: fromFils(-held), kind: "adjustment" },
-        { key: "reserve_released", label: "Earlier reserve released", amount: fromFils(released), kind: "adjustment" },
-        { key: "payout", label: "Expected payout", amount: fromFils(payout), kind: "total" },
+      statements: points.length,
+      latest_statement_on: to,
+      lines_without_vat_facts: 0,
+      held_rows: 0,
+      net_sales_ex_vat: { ...exactly(sales), status: "matched", reasons: [] },
+      marketplace_costs: { ...exactly(costs), status: "estimated", reasons: ["vat_estimated"] },
+      contribution_after_marketplace_costs: { ...exactly(contribution), status: "estimated", reasons: ["vat_estimated"] },
+      expected_payout: { ...exactly(payout), status: "matched", reasons: [] },
+      points,
+      points_are_months: false,
+      payout_bridge: [
+        { key: "contribution", ...exactly(contribution) },
+        { key: "vat_collected", ...exactly(vatCollected) },
+        { key: "vat_on_fees", ...exactly(-vatOnFees) },
+        { key: "reserve_held", ...exactly(-held) },
+        { key: "reserve_released", ...exactly(released) },
+        { key: "adjustments", ...exactly(0n) },
+        { key: "payout", ...exactly(payout) },
       ],
     });
   },
 
-  listAdvisorFlags: (marketplace) =>
+  listAdvisorFlags: ({ marketplace }) =>
     respond(
       FLAGS.filter((f) => marketplace === "all" || f.marketplace === "all" || f.marketplace === marketplace),
     ),

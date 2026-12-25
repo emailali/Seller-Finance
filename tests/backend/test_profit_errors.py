@@ -20,8 +20,9 @@ from app import cells, importing, lines
 from app.engine import SavedLine, bridge, calculate
 from app.money import money_context
 from app.validation import Book
+from app.vat import ZERO
 from support import uae_today
-from test_analytics import analytics, deductions
+from test_analytics import JANUARY, analytics, deductions
 from test_expenses import create, deleted, put, restore, totals
 from test_identification import NOON_PAYOUTS, NOON_STATEMENT, SETTLEMENT, identify, inspected
 from test_importing import confirm, nothing_saved, previewed, saved
@@ -112,13 +113,35 @@ def engine_figures(found) -> dict[str, str]:
     }
 
 
+def overview_figures(person) -> dict[str, str]:
+    body = person.get("/v1/overview", params=JANUARY).json()
+    steps = {step["key"]: step for step in body["payout_bridge"]}
+
+    def shown(figure, minus=False) -> str:
+        ends = [D(figure["lowest"]), D(figure["highest"])]
+        ends = [ZERO - end for end in reversed(ends)] if minus else ends
+        return f"{ends[0]:.2f}" if ends[0] == ends[1] else f"{ends[0]:.2f}..{ends[1]:.2f}"
+
+    return {
+        "net sales": shown(body["net_sales_ex_vat"]),
+        "marketplace costs": shown(body["marketplace_costs"]),
+        "contribution": shown(body["contribution_after_marketplace_costs"]),
+        "VAT collected": shown(steps["vat_collected"]),
+        "VAT on fees": shown(steps["vat_on_fees"], minus=True),
+        "reserve held": shown(steps["reserve_held"], minus=True),
+        "expected payout": shown(body["expected_payout"]),
+    }
+
+
 def month(owner, person) -> dict[str, str]:
     """Everything that a person or a later day of the plan could read from the saved month."""
     body = analytics(person)
     figures = body["figures"]
+    engine = engine_figures(calculate(saved_lines(owner, person)))
+    assert overview_figures(person) == engine, "the Overview adds up the same lines"
     counted = [row for row in body["statements"] if row["is_counted"]]
     return (
-        engine_figures(calculate(saved_lines(owner, person)))
+        engine
         | {f"shown {name}": amount for name, amount in deductions(body).items()}
         | {
             "shown gross sales": figures["gross_sales"]["amount"],
@@ -326,7 +349,7 @@ def test_a_reserve_as_a_cost_lowers_the_contribution_by_exactly_the_reserve(owne
 def test_a_step_that_is_missing_from_the_bridge_is_an_error():
     known = [SavedLine("amazon_ae", "sale", D(100), D(100)), SavedLine("amazon_ae", "reserve_held", D(-8), D(-8))]
     found = calculate(known)
-    assert bridge(found)[-1] == ("payout", D(92))
+    assert bridge(found)[-1][1].amount == D(92)
     with pytest.raises(RuntimeError, match="bridge"):
         bridge(replace(found, reserve_held=replace(found.reserve_held, lowest=D(0), highest=D(0))))
 
@@ -431,7 +454,9 @@ def test_a_float_inside_a_calculation_is_an_error(mix):
 def test_no_module_that_handles_money_mentions_a_float():
     app = Path(lines.__file__).parent
     found = []
-    for name in "analytics balance cells engine expenses importing lines money validation vat".split():
+    for name in (
+        "analytics balance cells engine expenses flags importing lifecycle lines money overview validation vat".split()
+    ):
         tree = ast.parse((app / f"{name}.py").read_text())
         notes = {id(one.annotation) for one in ast.walk(tree) if isinstance(one, ast.arg)}  # such as `seconds: float`
         for node in ast.walk(tree):

@@ -1,6 +1,11 @@
 import { DEDUCTION_LABEL } from "./analytics";
 import type { DataStatus, OrderItem, OrderMatch, OrderStage, OrderStep } from "./types";
 
+/** What `/analytics?orders=…` can ask for. */
+export const ORDER_LINKS: Record<string, { stage?: OrderStage; match?: OrderMatch }> = {
+  all: {}, unmatched: { match: "unmatched" }, unverified: { stage: "unverified" },
+};
+
 export const STAGE_LABEL: Record<OrderStage, string> = {
   settled: "Settled", refunded: "Refunded", refund_pending: "Refund pending", awaiting_payout: "Awaiting payout",
   unverified: "Unverified", unknown: "Not known to this page",

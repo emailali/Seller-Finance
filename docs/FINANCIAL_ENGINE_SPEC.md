@@ -187,7 +187,7 @@ not change. So passing Family 1 allows the label "Matched to statement". It says
 
 ## Analytics (`backend/app/analytics.py`)
 
-`GET /v1/analytics?from&to&marketplace` gives the figures of the Analytics page. It has no contribution, which waits for Day 23. Every sum is
+`GET /v1/analytics?from&to&marketplace` gives the figures of the Analytics page. The contribution is on the Overview. Every sum is
 a `Decimal` with precision 28, and half a fils is rounded up.
 
 | Figure | Definition |
@@ -206,7 +206,6 @@ a `Decimal` with precision 28, and half a fils is rounded up.
 - A held row that a member decided about counts from then on, where they put it. A **manual adjustment** counts in the net payout but in no balance
   check: the check compares the net payout less the typed amounts. So it can never make a check pass.
 - Statements with decisions or a rebuild are badged (`manual_rows`, `manual_amount`, `typed_amount`, `is_rebuilt`).
-- **For Day 23:** `backend/app/engine.py` does not read decisions yet. The contribution must.
 - Rows that wait are in no amount. Any such row, failed check or missing check keeps the figures from being "Matched to statement".
 - Noon reports can describe the same money. For one account and overlapping days only the most detailed kind counts: statement detail,
   then statement report, then transactions export. A settlement overview counts only where no other report does. The list of payouts only checks statements. The others are listed as "not added up".
@@ -271,7 +270,7 @@ error in a correct dataset and must see the named check fail or the figure chang
 | Move a line across a month end in UTC instead of UAE time | Period test |
 | Log stock as an operating expense | Expense treatment test |
 | Include a scheduled or deleted expense | Expense total test |
-| Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown (not built yet) |
+| Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown |
 | Pass an amount through a float | `FloatOperation` trap |
 | Guess the meaning of an unknown label | Figures test. The row must stay held |
 | Leave held rows out of the balance | Statement balance |
@@ -280,8 +279,53 @@ error in a correct dataset and must see the named check fail or the figure chang
 An injected error that nothing detects is a failed build. Every production bug in a figure adds a row here.
 
 The tests are in `tests/backend/test_profit_errors.py`. They save one month from both marketplaces, worked out by hand, and compare every
-figure of the engine and of the Analytics page with it. **Not covered yet:** the missing COGS flag. It comes with Day 23, and product costs with
-Day 26. Until then a test only makes sure that no answer of the API is called a profit.
+figure of the engine, the Analytics page and the Overview with it. The missing COGS flag has its test in `tests/backend/test_flags.py`, which
+saves product costs and takes one away. Members can enter product costs from Day 26 on. Another test makes sure that no answer of the API is
+called a profit.
+
+## Overview (`backend/app/overview.py`)
+
+`GET /v1/overview?from&to&marketplace` reads the same statements as Analytics, with the same decisions by hand, and leaves out the same double
+reports. So its expected payout is always the net payout of Analytics, to the fils.
+
+| Figure | Definition |
+| --- | --- |
+| Net sales | Sales less refunds and rebates, without VAT |
+| Marketplace costs | Fees without VAT. A positive number is a cost |
+| Contribution after marketplace costs | Net sales less marketplace costs. Before COGS and expenses, and never called a profit |
+| Expected payout | Everything on the statements, with VAT, reserves and adjustments, and without held rows |
+
+- **Unknown VAT makes a range.** The lowest and highest figure are given, and `amount` is null. Nothing between the two is ever shown.
+- **Every figure says why it is not confirmed** (`reasons`): a failed check, held rows, unknown or worked-out VAT, or a statement that cannot be
+  checked. The status follows the order of D6.
+- **Decisions by hand** count where the same row of a report would. A Noon shipping credit is an adjustment either way. VAT that a member names
+  goes to sales or to fees, as they said.
+- **The bridge** leads from the contribution to the payout. While VAT is unknown its first three steps are ranges that move together: more VAT
+  means less contribution. The step "Together, whatever the VAT is" is their exact sum. The API answers with an error rather than show a
+  bridge that does not end at the payout. It explains the payout and proves no profit.
+- **The points** of the chart are the days on which statements ended, or months if there are many. Statements state no daily figures.
+
+## Flags (`backend/app/flags.py`)
+
+`GET /v1/advisor/flags?marketplace&from&to` lists what stands between the reports and a confirmed figure. Without dates it is about everything
+that is saved. Flags are worked out at each request, from the same rows as the figures, and none is stored or changes a figure. The most
+serious comes first:
+
+| Flag | Raised when |
+| --- | --- |
+| `statement_mismatch` | A statement fails its balance check. The gaps are added up without their signs, so that two cannot cancel out |
+| `quarantined_lines` | Rows wait for review. Their amount is in no figure |
+| `decision_conflicts` | A decision by hand was kept against a newer reading of the report |
+| `cannot_check` | A statement has no total to compare with |
+| `vat_unknown` | The VAT of a line is not known |
+| `needs_orders_export` | A statement names an order that is in no saved orders report |
+| `unverified_orders` | An order is "Unverified", with the rule of 30 days or because its rows are unclear |
+| `buyer_paid_unknown` | A Noon item does not state what the buyer paid. It stays blank |
+| `missing_cogs` | A product was sold on a day for which no product cost is saved |
+| `decided_by_hand` | Rows count because a member said so |
+| `unconfirmed_payout` | No bank deposit is confirmed (Day 24) |
+| `header_check` | A saved Noon orders report, or an Amazon returns or reimbursement report. Their headers are a best guess |
+| `live_checks` | Other open checks on a live export that concern a saved report |
 
 ## Quarantine rules
 

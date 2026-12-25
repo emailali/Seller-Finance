@@ -43,7 +43,7 @@ MONTH = [
 
 def test_a_month_by_hand():
     found = calculate(MONTH)
-    assert {name: getattr(found, name).amount for name in vars(found) if name != "lines"} == {
+    assert {name: getattr(found, name).amount for name in vars(found) if name not in ("lines", "before_reserves")} == {
         "net_sales": D(800),  # 1000 - 200. Refunds lower the sales
         "marketplace_costs": D(140),  # 150 - 20 + 10
         "contribution": D(660),
@@ -54,8 +54,8 @@ def test_a_month_by_hand():
         "adjustments": D("-12.25"),
         "expected_payout": D("659.75"),
     }
-    assert found.lines == len(MONTH)
-    assert bridge(found) == [
+    assert (found.lines, found.before_reserves) == (len(MONTH), D(692))  # 660 + 40 - 8
+    assert [(name, step.amount) for name, step in bridge(found)] == [
         ("contribution", D(660)),
         ("vat_collected", D(40)),
         ("vat_on_fees", D(-8)),
@@ -80,7 +80,30 @@ def test_an_unknown_vat_gives_a_range_and_never_an_amount():
     assert (found.vat_on_fees.lowest, found.vat_on_fees.highest) == (D(0), D("0.50"))
     assert found.marketplace_costs.amount is found.contribution.amount is None
     assert found.expected_payout.amount == D("94.50"), "the payout needs no VAT"
-    assert bridge(found) is None
+    assert [(name, step.lowest, step.highest) for name, step in bridge(found)] == [
+        ("contribution", D("89.50"), D(90)),
+        ("vat_collected", D(5), D(5)),
+        ("vat_on_fees", D("-0.50"), D(0)),
+        ("before_reserves", D("94.50"), D("94.50")),  # the same at both ends: 90 + 5 - 0.50 = 89.50 + 5 - 0
+        ("reserve_held", D(0), D(0)),
+        ("reserve_released", D(0), D(0)),
+        ("adjustments", D(0), D(0)),
+        ("payout", D("94.50"), D("94.50")),
+    ]
+
+
+def test_several_lines_in_one_give_the_same_range():
+    """The database adds up lines that are alike, and rounds the possible VAT of each one before."""
+    alone = [unknown("fee", "-10.33"), unknown("fee", "-0.09"), unknown("fee", "-7.77")]
+    possible = sum((split(line.amount_inc_vat).vat for line in alone), D(0))
+    together = SavedLine("amazon_ae", "fee", D("-18.19"), possible_vat=possible)
+    assert replace(calculate([together]), lines=3) == calculate(alone)
+
+
+def test_a_vat_line_can_say_what_it_is_on():
+    by_hand = SavedLine("noon", "vat", D(5), D(0), vat_is_on="sales")
+    assert calculate([by_hand]).vat_collected.amount == D(5)
+    assert calculate([vat("5", "noon")]).vat_collected.amount == D(0)
 
 
 def test_the_range_holds_the_truth():
@@ -98,7 +121,8 @@ def test_the_range_holds_the_truth():
             figure = getattr(found, name)
             assert figure.lowest <= getattr(exact, name).amount <= figure.highest, name
         assert found.expected_payout == exact.expected_payout
-        assert bridge(exact)[-1] == ("payout", sum(line.amount_inc_vat for line in true))
+        total = sum(line.amount_inc_vat for line in true)
+        assert bridge(exact)[-1] == bridge(found)[-1] == ("payout", Figure(total, total, False))
 
 
 def test_no_precision_is_lost():

@@ -40,7 +40,7 @@ export interface FinanceApi {
   /** What the saved statements add up to. Null on sample data, which has no statements. */
   getAnalytics(query: ReportQuery): Promise<Analytics | null>;
   /** Null while the server has no reports yet. */
-  listAdvisorFlags(marketplace: Marketplace): Promise<AdvisorFlag[] | null>;
+  listAdvisorFlags(query: ReportQuery): Promise<AdvisorFlag[] | null>;
   /** Null on sample data, which has no orders. */
   listOrders(query: OrdersQuery): Promise<OrderPage | null>;
   getOrder(accountId: string, orderRef: string): Promise<OrderDetail>;
@@ -164,7 +164,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
   };
 
   return {
-    // Report routes arrive with the financial engine. Until then the server answers 404.
+    // A server from before this page answers 404.
     getOverview: ({ from, to, marketplace }) =>
       request(`/v1/overview?${new URLSearchParams({ from, to, marketplace })}`, checkOverview).catch(orNullOn(404)),
     getAnalytics: ({ from, to, marketplace }) =>
@@ -181,8 +181,8 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     },
     getOrder: (accountId, orderRef) =>
       request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}`, checkOrder),
-    listAdvisorFlags: (marketplace) =>
-      request(`/v1/advisor/flags?${new URLSearchParams({ marketplace })}`, checkFlags).catch(orNullOn(404)),
+    listAdvisorFlags: ({ from, to, marketplace }) =>
+      request(`/v1/advisor/flags?${new URLSearchParams({ from, to, marketplace })}`, checkFlags).catch(orNullOn(404)),
     listExpenses: (period) =>
       request(
         period ? `/v1/expenses?${new URLSearchParams({ from: period.from, to: period.to })}` : "/v1/expenses",

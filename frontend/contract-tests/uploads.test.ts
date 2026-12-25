@@ -222,6 +222,29 @@ test("the analytics show what was saved, and nothing that was held", async () =>
   await owner.refused(422, /first date/, (api) => api.getAnalytics({ ...january, to: "2025-01-01" }));
 });
 
+test("the overview has the payout of the analytics, and a flag for each open question", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const overview = await owner.run((api) => api.getOverview(january));
+  assert.ok(overview);
+  assert.deepEqual([overview.expected_payout.amount, overview.expected_payout.status], ["100.00", "discrepancy"]);
+  assert.deepEqual([overview.statements, overview.held_rows, overview.is_sample], [1, 1, false]);
+  assert.ok(overview.expected_payout.reasons.includes("held_rows"));
+  // Both ends of the bridge add up to the payout, whatever the VAT is. Less contribution goes with more VAT.
+  const steps = overview.payout_bridge.filter(({ key }) => key !== "before_reserves" && key !== "payout");
+  const [contribution, ...others] = steps;
+  assert.equal(contribution.key, "contribution");
+  assert.equal(sumAmounts([contribution.lowest, ...others.map((step) => step.highest)]), "100.00");
+  assert.equal(sumAmounts([contribution.highest, ...others.map((step) => step.lowest)]), "100.00");
+
+  const flags = await owner.run((api) => api.listAdvisorFlags(january));
+  assert.ok(flags);
+  const kinds = flags.map((flag) => flag.kind);
+  for (const kind of ["statement_mismatch", "quarantined_lines", "missing_cogs", "unconfirmed_payout"] as const)
+    assert.ok(kinds.includes(kind), `${kind} of ${kinds}`);
+  assert.ok(!kinds.includes("unknown"));
+  assert.equal(flags.find((flag) => flag.kind === "quarantined_lines")?.amount, "-12.50");
+});
+
 test("orders, a list and a file that is set aside", async () => {
   const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
   const before = await owner.run((api) => api.listOrders(january));

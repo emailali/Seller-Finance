@@ -12,11 +12,13 @@ from app.analytics import Classification, DeductionKey, Health, InvoicedVat, Not
 from app.balance import Balance
 from app.decisions import Action, Fate
 from app.engine import Status
+from app.flags import FlagKind, FlagTarget
 from app.identification import ReportProblem
 from app.inspection import Note, Problem
 from app.lifecycle import Match, MatchReason, Stage, StageReason, Step
 from app.lines import Ignored, LineType, Reason, SideKind, SideState
 from app.marketplace_accounts import Marketplace
+from app.overview import BridgeKey, Warned
 from app.reports import ReportType
 from app.uploads import FileType, State
 from app.validation import ToCheck
@@ -49,6 +51,10 @@ CODES: dict[str, Any] = {
     "CLASSIFICATIONS": Classification,
     "HELD_ROW_ACTIONS": Action,
     "DECISION_FATES": Fate,
+    "FIGURE_REASONS": Warned,
+    "BRIDGE_STEPS": BridgeKey,
+    "FLAG_KINDS": FlagKind,
+    "FLAG_TARGETS": FlagTarget,
 }
 
 

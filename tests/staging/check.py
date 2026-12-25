@@ -143,6 +143,7 @@ def run() -> None:
         without_currency(a)
         analytics(a, b)
         orders(a, b)
+        overview(a, b)
     finally:
         status, _ = a.call("DELETE", path)
         check("the entry is deleted again", status == 204, status)
@@ -585,6 +586,39 @@ def orders(a: Person, b: Person) -> None:
     check("B sees no order of A", not refs[0] & refs[1], refs)
     status, _ = Person().call("GET", path)
     check("nobody sees orders without signing in", status == 401, status)
+
+
+def overview(a: Person, b: Person) -> None:
+    span = "from=2020-01-01&to=2100-12-31"
+    status, seen = a.call("GET", f"/v1/overview?{span}")
+    check("the overview shows figures", status == 200 and seen["statements"] > 0, (status, seen))
+    if status != 200:
+        return
+    figures = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]
+    same = seen["expected_payout"]["amount"] == figures["net_payout"]["amount"]
+    check("its payout is the one of the analytics", same, (seen["expected_payout"], figures["net_payout"]))
+    steps = [step for step in seen["payout_bridge"] if step["key"] not in ("before_reserves", "payout")]
+    first, others = steps[0], steps[1:]
+    ends = {
+        str(Decimal(first[mine]) + sum(Decimal(step[theirs]) for step in others))
+        for mine, theirs in (("lowest", "highest"), ("highest", "lowest"))
+    }
+    check("its bridge ends at that payout", ends == {seen["expected_payout"]["amount"]}, (ends, seen["payout_bridge"]))
+    open_figures = seen["held_rows"] or seen["lines_without_vat_facts"]
+    honest = not open_figures or seen["contribution_after_marketplace_costs"]["status"] != "matched"
+    check("a contribution with open questions is not called matched", honest, seen)
+
+    path = f"/v1/advisor/flags?{span}"
+    status, flags = a.call("GET", path)
+    kinds = {flag["kind"] for flag in flags} if status == 200 else set()
+    check(
+        "it flags the missing product costs and bank deposits", {"missing_cogs", "unconfirmed_payout"} <= kinds, flags
+    )
+    for one in ("/v1/overview", "/v1/advisor/flags"):
+        status, _ = Person().call("GET", f"{one}?{span}")
+        check(f"nobody sees {one} without signing in", status == 401, status)
+    names = [{name for flag in p.call("GET", path)[1] for name in flag["names"]} for p in (a, b)]
+    check("no flag of B names something of A", not names[0] & names[1], names)
 
 
 def signing_out(a: Person, b: Person) -> None:

@@ -130,7 +130,7 @@ test("reports that do not exist yet are null, and other failures are errors", as
   answer(404, { detail: "Not Found" });
   assert.equal(await client.getOverview(query), null);
   answer(404, { detail: "Not Found" });
-  assert.equal(await client.listAdvisorFlags("all"), null);
+  assert.equal(await client.listAdvisorFlags(query), null);
   answer(500, { detail: "Something went wrong." });
   await assert.rejects(client.getOverview(query), /went wrong/);
 });

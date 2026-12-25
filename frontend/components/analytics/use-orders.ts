@@ -13,9 +13,9 @@ export interface OrderFilters {
 }
 
 /** Filters belong to the range and marketplace that they were picked under. */
-export function useOrders({ from, to, marketplace }: ReportQuery) {
+export function useOrders({ from, to, marketplace }: ReportQuery, first: OrderFilters = {}) {
   const range = `${from} ${to} ${marketplace}`;
-  const [picked, setPicked] = useState<{ range: string; filters: OrderFilters; offset: number } | null>(null);
+  const [picked, setPicked] = useState<{ range: string; filters: OrderFilters; offset: number } | null>({ range, filters: first, offset: 0 });
   const { filters, offset } = picked?.range === range ? picked : { filters: {} as OrderFilters, offset: 0 };
   const { stage, match, statement, search } = filters;
   const statementId = statement?.id;

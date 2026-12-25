@@ -284,3 +284,47 @@ export const DECISION_FATES = [
   "conflict",
   "cannot_be_kept",
 ] as const;
+
+export const FIGURE_REASONS = [
+  "discrepancy",
+  "held_rows",
+  "vat_unknown",
+  "vat_estimated",
+  "cannot_check",
+  "no_statement",
+] as const;
+
+export const BRIDGE_STEPS = [
+  "contribution",
+  "vat_collected",
+  "vat_on_fees",
+  "before_reserves",
+  "reserve_held",
+  "reserve_released",
+  "adjustments",
+  "payout",
+] as const;
+
+export const FLAG_KINDS = [
+  "statement_mismatch",
+  "quarantined_lines",
+  "decision_conflicts",
+  "cannot_check",
+  "vat_unknown",
+  "needs_orders_export",
+  "unverified_orders",
+  "buyer_paid_unknown",
+  "missing_cogs",
+  "decided_by_hand",
+  "unconfirmed_payout",
+  "header_check",
+  "live_checks",
+] as const;
+
+export const FLAG_TARGETS = [
+  "analytics",
+  "orders",
+  "unmatched_orders",
+  "unverified_orders",
+  "uploads",
+] as const;

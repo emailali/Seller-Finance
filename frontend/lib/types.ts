@@ -1,8 +1,8 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
-  BALANCES, CLASSIFICATIONS, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, FILE_NOTES, FILE_PROBLEMS,
-  HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS, FILE_NOTES,
+  FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes";
@@ -21,47 +21,67 @@ export const MARKETPLACE_LABEL: Record<Marketplace, string> = {
 /** Provenance of a figure, or the state of a record. */
 export type DataStatus = (typeof DATA_STATUSES)[number];
 
-export interface Metric {
-  amount: DecimalString;
+/** The truth is not known more closely. Both ends are the same for an exact figure. */
+export interface Between {
+  lowest: DecimalString;
+  highest: DecimalString;
+}
+export interface Figure extends Between {
+  /** Null while only the range is known. Never fill it with one of the ends or with something between them. */
+  amount: DecimalString | null;
+}
+
+export type FigureReason = (typeof FIGURE_REASONS)[number];
+export interface Metric extends Figure {
   status: DataStatus;
-  /** One line on why the figure has this status. */
-  status_note: string;
+  /** Every reason why it is not "matched". */
+  reasons: FigureReason[];
 }
 
-export interface SeriesPoint {
-  date: string;
-  sales: DecimalString;
-  marketplace_costs: DecimalString;
-  contribution: DecimalString;
-}
-
-export interface BridgeLine {
-  key: string;
-  label: string;
-  /** Signed: negative amounts reduce the payout. */
-  amount: DecimalString;
-  kind: "start" | "adjustment" | "total";
-}
-
-export interface AdvisorFlag {
-  id: string;
-  kind: "missing_cogs" | "unconfirmed_payout" | "quarantined_lines";
+export interface OverviewPoint extends Period {
+  sales: Between;
+  marketplace_costs: Between;
+  contribution: Between;
   status: DataStatus;
-  title: string;
-  detail: string;
-  action_label: string;
-  action_href: string;
+}
+
+export type BridgeKey = (typeof BRIDGE_STEPS)[number] | Unknown;
+export interface BridgeStep extends Figure {
+  key: BridgeKey;
 }
 
 export interface OverviewResponse {
   is_sample: boolean;
   period: Period;
   marketplace: Marketplace;
+  statements: number;
+  latest_statement_on: string | null;
+  lines_without_vat_facts: number;
+  held_rows: number;
   net_sales_ex_vat: Metric;
+  /** Above zero is a cost. */
+  marketplace_costs: Metric;
+  /** Before product costs and expenses. Never call it a profit. */
   contribution_after_marketplace_costs: Metric;
   expected_payout: Metric;
-  series: SeriesPoint[];
-  profit_to_payout_bridge: BridgeLine[];
+  points: OverviewPoint[];
+  points_are_months: boolean;
+  payout_bridge: BridgeStep[];
+}
+
+export type FlagKind = (typeof FLAG_KINDS)[number] | Unknown;
+export type FlagTarget = (typeof FLAG_TARGETS)[number];
+export interface AdvisorFlag {
+  kind: FlagKind;
+  /** Only of a header check. */
+  check: (typeof LIVE_CHECKS)[number] | null;
+  status: DataStatus;
+  count: number;
+  /** Rows without a readable amount, amounts that a member typed, or items without a product. */
+  other_count: number;
+  amount: DecimalString | null;
+  names: string[];
+  target: FlagTarget | null;
 }
 
 export const EXPENSE_CATEGORIES = [

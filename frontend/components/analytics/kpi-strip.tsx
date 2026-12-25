@@ -1,12 +1,13 @@
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { useId } from "react";
+import { HeroMoney, heroSize } from "@/components/shared/figure";
 import { InfoTip } from "@/components/shared/info-tip";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import {
   changeOf, formatCount, formatPercent, plotPercent, pointsOf, rowsText, type Change,
 } from "@/lib/analytics";
-import { formatAmount, toPlotFils } from "@/lib/money";
+import { toPlotFils } from "@/lib/money";
 import { formatPeriod } from "@/lib/period";
 import type { Analytics, AnalyticsPoint, DataStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -74,13 +75,6 @@ export function KpiStrip({ data, points, compare }: KpiStripProps) {
     </div>
   );
 }
-
-/** As large as the card allows, so that a long amount shrinks and is never cut. A mono figure is 0.6em wide. */
-const heroSize = (figures: number, em = 0) => ({ fontSize: `min(1.75rem, ${(100 / (figures * 0.6 + em)).toFixed(2)}cqi)` });
-
-const HeroMoney = ({ value }: { value: string }) => (
-  <span style={heroSize(formatAmount(value).length, 1.8)}><Money value={value} /></span>
-);
 
 const HeroShare = ({ value }: { value: string | null }) =>
   value === null
