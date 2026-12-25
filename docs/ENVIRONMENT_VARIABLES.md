@@ -47,7 +47,7 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `SUPABASE_URL` | Project address alone, such as `https://abc.supabase.co` | Yes | No |
 | `SUPABASE_SECRET_KEY` | Checks passwords, finds people and reads member emails. Must start with `sb_secret_`. Bypasses RLS | Yes | **Yes** |
 | `CLIENT_IP_HEADER` | Header in which the proxy names the visitor, for the sign-in limits. `X-Forwarded-For` is refused, because visitors can write it themselves | Yes | No |
-| `RESEND_API_KEY` | Emails a notice of each lead through [Resend](https://resend.com/docs/api-reference/emails/send-email). Goes together with `LEADS_TO` | No | **Yes** |
+| `RESEND_API_KEY` | Emails a notice of each lead through [Resend](https://resend.com/docs/api-reference/emails/send-email). Goes together with `LEADS_TO`. Without both, the form saves a message and shows an error | For the public form | **Yes** |
 | `LEADS_TO` | Who gets the notice. It is never shown on a page or written to a log | No | Private |
 | `LEADS_FROM` | Sender of the notice. The default is Resend's test sender, which only reaches the address of the Resend account itself | No | No |
 

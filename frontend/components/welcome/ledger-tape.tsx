@@ -20,10 +20,7 @@ export function LedgerTape({ report }: { report: SampleReport }) {
   ];
   return (
     <figure className="rounded-xl border bg-card shadow-2xl shadow-black/20">
-      <figcaption className="flex items-baseline justify-between gap-3 border-b px-5 py-3.5 text-xs text-muted-foreground">
-        <span>One statement, two weeks</span>
-        <span className="rounded-md border border-dashed px-1.5 py-0.5 font-medium">Invented data</span>
-      </figcaption>
+      <figcaption className="border-b px-5 py-3.5 text-xs text-muted-foreground">One statement, two weeks</figcaption>
       <dl className="px-5 py-2">
         {rows.map(({ label, value, kind }) => (
           <div

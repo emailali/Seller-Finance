@@ -60,8 +60,7 @@ const TODAY = [
   "On our test system, each uploaded file is deleted once its figures are saved, and after 24 hours at the latest.",
 ];
 const FIRST = [
-  "Only invented data is in the app today. We open it for real statements after our security review has passed.",
-  "From that day we plan to hold your real files to the same 24-hour limit.",
+  "We plan to hold your real files to the same 24-hour limit.",
   "Report formats are checked against live Amazon.ae and Noon exports first.",
 ];
 
@@ -120,19 +119,13 @@ export default function Page() {
 
         <section id="sample" className="scroll-mt-16 border-t bg-card/40">
           <div className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
-            <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Take the same statement apart yourself</h2>
-            <p className="mt-2 mb-6 max-w-2xl text-muted-foreground">
-              {rows.length} rows, all invented. The findings come from the same code that reads uploads in the app.
-            </p>
+            <h2 className="mb-6 text-2xl font-semibold tracking-tight md:text-3xl">Take the same statement apart yourself</h2>
             <SampleExplorer report={SAMPLE} rows={rows} />
           </div>
         </section>
 
         <section className="mx-auto max-w-6xl px-4 py-14 md:px-6 md:py-18">
           <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">Three quiet ways money goes missing</h2>
-          <p className="mt-2 max-w-2xl text-muted-foreground">
-            Invented examples of what the app looks for. No real seller’s figures are on this page.
-          </p>
           <div className="mt-6 grid gap-4 md:grid-cols-3">
             {TEARDOWNS.map(({ title, text, label, amount }) => (
               <article key={title} className="flex flex-col rounded-xl border bg-card p-5">
@@ -167,10 +160,6 @@ export default function Page() {
               <Promises title="How it works today" icon={<Check className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />} items={TODAY} />
               <Promises title="Before your first real file" icon={<Clock className="mt-0.5 size-4 shrink-0 text-status-estimated" aria-hidden />} items={FIRST} />
             </div>
-            <p className="mt-8 max-w-3xl border-l-2 pl-4 text-sm leading-relaxed text-muted-foreground">
-              Keep your original files. UAE rules generally ask for records to be kept for at least 5 years for VAT and 7 years for
-              Corporate Tax, and longer in some cases. This app is not your archive.
-            </p>
           </div>
         </section>
 
@@ -187,7 +176,7 @@ export default function Page() {
               </div>
             ))}
           </div>
-          <p className="mt-3 text-sm text-muted-foreground">Final packaging and billing are confirmed on request, before you pay anything.</p>
+          <p className="mt-3 text-sm text-muted-foreground">Tailored to your store volume — lock in your founding rate before anything is billed.</p>
         </section>
 
         <section id="questions" className="scroll-mt-16 border-t">

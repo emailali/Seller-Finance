@@ -39,22 +39,33 @@ class Mailbox:
         if self.status == 0:
             raise httpx2.ConnectError("no answer")
         self.sent.append((json.loads(request.content), request.headers))
-        return httpx2.Response(self.status, json={"id": "1"})
+        if self.status != 200:
+            return httpx2.Response(
+                self.status, json={"name": "validation_error", "message": "Only to owner@example.com"}
+            )
+        return httpx2.Response(200, json={"id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e794"})
 
 
-def test_a_visitor_without_an_account_is_saved(browser, owner):
+@pytest.fixture
+def mailbox(api):
+    box = Mailbox(api)
+    yield box
+    api.state.lead_mail = None
+
+
+def test_a_visitor_without_an_account_is_saved(mailbox, browser, owner):
     body = lead(name="  Mona \n Example ", email="Mona." + lead()["email"].upper())
     response = browser().post("/v1/leads", json=body)
     assert (response.status_code, response.json()) == (202, {"received": True})
     assert response.headers["cache-control"] == "no-store"
-    assert saved(owner, body["email"].lower()) == [("Mona Example", "Dubai", "Noon", "Two shops", "welcome", False)]
+    assert saved(owner, body["email"].lower()) == [("Mona Example", "Dubai", "Noon", "Two shops", "welcome", True)]
 
 
-def test_only_name_email_and_region_are_needed(browser, owner):
+def test_only_name_email_and_region_are_needed(mailbox, browser, owner):
     body = lead()
     del body["marketplace"], body["notes"]
     assert browser().post("/v1/leads", json=body).status_code == 202
-    assert saved(owner, body["email"]) == [("Mona Example", "Dubai", None, None, "welcome", False)]
+    assert saved(owner, body["email"]) == [("Mona Example", "Dubai", None, None, "welcome", True)]
 
 
 @pytest.mark.parametrize(
@@ -78,8 +89,8 @@ def test_another_website_cannot_send_it(browser, owner):
     assert saved(owner, body["email"]) == []
 
 
-def test_it_is_emailed_once_and_can_be_answered(api, browser, owner):
-    mailbox, body = Mailbox(api), lead()
+def test_it_is_emailed_once_and_can_be_answered(mailbox, browser, owner):
+    body = lead()
     for _ in range(3):
         assert browser().post("/v1/leads", json=body).status_code == 202
     ((message, headers),) = mailbox.sent
@@ -92,32 +103,60 @@ def test_it_is_emailed_once_and_can_be_answered(api, browser, owner):
     assert len(mailbox.sent) == 2
 
 
-@pytest.mark.parametrize("status", [0, 401, 500])
-def test_a_failing_mail_service_loses_nothing(api, browser, owner, caplog, status):
-    Mailbox(api, status)
-    body = lead()
-    assert browser().post("/v1/leads", json=body).status_code == 202
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(0, "did not answer"), (401, "refused it (code 401)"), (403, "refused it (code 403)"), (500, "code 500")],
+)
+def test_a_failed_email_is_an_error_and_can_be_tried_again(mailbox, browser, owner, caplog, status, reason):
+    """A lead that nobody hears of is worse than an error, so "sent" never means "only saved"."""
+    mailbox.status, body, person = status, lead(), browser()
+    answer = person.post("/v1/leads", json=body)
+    assert answer.status_code == 503
+    assert "We saved your message, but it did not reach our inbox" in answer.json()["detail"]
+    assert reason in answer.json()["detail"]
+    assert "owner@example.com" not in answer.text
     assert [row[-1] for row in saved(owner, body["email"])] == [False]
-    assert "not emailed" in caplog.text
+    assert "was not emailed" in caplog.text
+    assert ("validation_error" in caplog.text) == (status != 0)
+    mailbox.status, mailbox.sent = 200, []
+    assert person.post("/v1/leads", json=body).status_code == 202
+    assert (len(mailbox.sent), [row[-1] for row in saved(owner, body["email"])]) == (1, [True])
 
 
-def test_nothing_personal_is_logged(api, browser, caplog):
-    Mailbox(api, 500)
+def test_without_a_mail_service_the_form_says_so(browser, owner, caplog):
+    body, person = lead(), browser()
+    for _ in range(2):
+        answer = person.post("/v1/leads", json=body)
+        assert (answer.status_code, "email is not set up" in answer.json()["detail"]) == (503, True)
+    assert len(saved(owner, body["email"])) == 1
+    assert "RESEND_API_KEY and LEADS_TO are not set" in caplog.text
+
+
+def test_a_corrected_message_is_one_of_its_own(mailbox, browser):
+    body = lead()
+    for change in ({}, {"name": "Mona Corrected"}, {"region": "Ajman"}, {"marketplace": None}):
+        assert browser().post("/v1/leads", json=body | change).status_code == 202
+    assert len({headers["idempotency-key"] for _, headers in mailbox.sent}) == 4
+
+
+def test_nothing_personal_is_logged(mailbox, browser, caplog):
     body = lead(notes="My phone is 050")
     with caplog.at_level(logging.DEBUG):
-        browser().post("/v1/leads", json=body)
-    for private in (body["email"], "Mona", "050", "re_secret"):
+        for mailbox.status in (500, 200):
+            browser().post("/v1/leads", json=body)
+    assert "accepted by Resend as 49a3999c" in caplog.text
+    for private in (body["email"], "Mona", "050", "re_secret", "owner@example.com"):
         assert private not in caplog.text
 
 
-def test_the_hidden_field_gives_a_program_away(api, browser, owner):
-    mailbox, body = Mailbox(api), lead(website="https://spam.example")
+def test_the_hidden_field_gives_a_program_away(mailbox, browser, owner):
+    body = lead(website="https://spam.example")
     answer = browser().post("/v1/leads", json=body)
     assert (answer.status_code, answer.json()) == (202, {"received": True})
     assert (saved(owner, body["email"]), mailbox.sent) == ([], [])
 
 
-def test_one_address_can_send_only_a_few(browser, owner):
+def test_one_address_can_send_only_a_few(mailbox, browser, owner):
     person = browser()
     answers = [person.post("/v1/leads", json=lead()) for _ in range(PER_ADDRESS + 1)]
     assert [answer.status_code for answer in answers] == [202] * PER_ADDRESS + [429]

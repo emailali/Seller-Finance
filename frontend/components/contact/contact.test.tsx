@@ -38,7 +38,7 @@ test("a lead is sent once with what was typed", async () => {
   const user = userEvent.setup();
   await fill(user);
   await user.click(screen.getByRole("button", { name: "Ask" }));
-  await screen.findByText("Your message is saved");
+  await screen.findByText("Your message was sent");
   assert.deepEqual(sent, [{
     name: "Mona", email: "mona@example.com", region: "Sharjah", marketplace: null, notes: "", source: "welcome", website: "",
   }]);

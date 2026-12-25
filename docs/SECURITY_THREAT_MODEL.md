@@ -152,7 +152,8 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
 
 - Needs the app's own origin, and a JSON body within the usual limit.
 - 5 messages an hour from one address, and 500 a day in the database for all. A hidden field drops simple bots.
-- The answer is the same for a new, repeated or dropped message, so it shows nothing about who wrote before.
+- The answer is the same for a new, repeated or dropped message that was emailed. An error names the status code of the email service,
+  and never an address.
 - The notice by email is plain text, and warns that a stranger typed it.
 
 ## Gate S

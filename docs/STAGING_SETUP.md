@@ -112,8 +112,13 @@ The sign-in code, its limits and the administrator command are built and tested 
 ## Leads from the public page
 
 - **Read them:** Supabase > Table Editor, schema `outreach`, table `leads`. The API can add a lead and cannot read one.
-- **Get an email for each (optional):** make a Resend account with the address that shall get the notices, make an API key with sending
-  access only, and set `RESEND_API_KEY` and `LEADS_TO` on the API service in Render. `emailed_at` in the table shows which went out.
+- **Get an email for each:** make a Resend account with the address that shall get the notices, and an API key with sending access only.
+  In Render, open the API service > Environment, add `RESEND_API_KEY` and `LEADS_TO`, and choose **Save and deploy**. Until then the
+  form tells visitors that their message is saved and was not emailed.
+- **The sender:** without `LEADS_FROM`, Resend's test sender is used, and it only delivers to the address of the Resend account itself.
+  For any other `LEADS_TO`, verify the domain in Resend first and set `LEADS_FROM`, such as `Seller Ledger <leads@ledgerpulse.org>`.
+- **See what happened:** run the workflow **Check lead delivery**. It lists when messages were saved and emailed, and prints no names or
+  addresses. The API log in Render has one line for each: accepted by Resend with its id, or not emailed with the reason.
 - **Show a contact address (optional):** set `NEXT_PUBLIC_CONTACT_EMAIL` on the web service to an alias on the domain, and deploy again.
 
 ## Checked live on 2026-12-23 and 2026-12-24

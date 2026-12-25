@@ -4,8 +4,11 @@ Anyone on the internet can call this. So it needs the app's own origin (request_
 a function that can only add, and gives nothing back. Names, emails and notes are never written to a log.
 """
 
+import hashlib
+import json
 import logging
 import math
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -14,7 +17,7 @@ from uuid import UUID
 
 import httpx2
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, Request
 from psycopg_pool import PoolTimeout
 from pydantic import AfterValidator, BaseModel, Field, SecretStr
 
@@ -65,7 +68,7 @@ class NewLead(RequestBody):
 
 
 class LeadReceived(BaseModel):
-    """The same for a new message, a repeated one and one that is dropped."""
+    """The message went out by email. The same for a repeated one and for one that is dropped."""
 
     received: Literal[True] = True
 
@@ -95,8 +98,16 @@ class LeadLimits:
             self._sent[network] = [*recent, now]
 
 
+class NotEmailed(Exception):
+    """`reason` goes to the visitor and the log, so it holds nothing that anyone typed and no address."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class LeadMail:
-    """Sends each lead to the product owner through Resend. Without it, leads are only in the database."""
+    """Sends each lead to the product owner through Resend. Raises `NotEmailed` unless Resend accepted it."""
 
     def __init__(self, key: SecretStr, to: str, sender: str, transport: httpx2.BaseTransport | None = None) -> None:
         self._to = to
@@ -111,7 +122,7 @@ class LeadMail:
     def close(self) -> None:
         self._client.close()
 
-    def send(self, lead_id: UUID, lead: NewLead) -> bool:
+    def send(self, lead_id: UUID, lead: NewLead) -> None:
         lines = [
             f"Name: {lead.name}",
             f"Email: {lead.email}",
@@ -130,14 +141,29 @@ class LeadMail:
             "subject": f"Interested lead: {lead.name}",
             "text": "\n".join(lines),
         }
+        # Resend keeps a key for 24 hours and refuses it for another text. So a new sender needs a new key.
+        digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
         try:
-            response = self._client.post("/emails", json=body, headers={"Idempotency-Key": f"lead-{lead_id}"})
+            response = self._client.post("/emails", json=body, headers={"Idempotency-Key": f"lead-{lead_id}-{digest}"})
         except httpx2.HTTPError as error:
-            logger.error("A lead was saved and not emailed: %s", type(error).__name__)
-            return False
+            logger.error("Lead %s was not emailed: %s", lead_id, type(error).__name__)
+            raise NotEmailed("the email service did not answer") from None
         if not response.is_success:
-            logger.error("A lead was saved and not emailed: the mail service answered %s", response.status_code)
-        return response.is_success
+            logger.error(
+                "Lead %s was not emailed: Resend answered %s %s", lead_id, response.status_code, _word(response, "name")
+            )
+            raise NotEmailed(f"the email service refused it (code {response.status_code})")
+        # A warning, because the log on the server starts at that level.
+        logger.warning("Lead %s was accepted by Resend as %s", lead_id, _word(response, "id"))
+
+
+def _word(response: httpx2.Response, name: str) -> str:
+    """One short word of the answer. Never its message, which can hold an address."""
+    try:
+        value = response.json()[name]
+    except (ValueError, KeyError, TypeError):
+        return "without a reason"
+    return value if isinstance(value, str) and re.fullmatch(r"[\w-]{1,60}", value) else "without a reason"
 
 
 def build_lead_mail(settings: Settings) -> LeadMail | None:
@@ -150,7 +176,8 @@ router = APIRouter(prefix="/v1/leads", tags=["leads"])
 
 
 @router.post("", status_code=202)
-def add_lead(body: NewLead, request: Request, after: BackgroundTasks) -> LeadReceived:
+def add_lead(body: NewLead, request: Request) -> LeadReceived:
+    """Saves first, then sends. Success means that the email service took the message, never only that it is saved."""
     database: Database | None = request.app.state.database
     if database is None:
         raise AppError("Messages cannot be saved right now. Please copy your message and try again later.", 503)
@@ -169,17 +196,25 @@ def add_lead(body: NewLead, request: Request, after: BackgroundTasks) -> LeadRec
         logger.error("The daily limit for leads is reached")
         raise AppError("Too many messages today. Please copy yours and try again tomorrow.", 429) from None
     lead_id = row[0] if row else None
+    if lead_id is None:
+        return LeadReceived()  # the same message went out already
     mail: LeadMail | None = request.app.state.lead_mail
-    if lead_id is not None and mail is not None:
-        after.add_task(_send, database, mail, lead_id, body)
+    try:
+        if mail is None:
+            logger.error("Lead %s was not emailed: RESEND_API_KEY and LEADS_TO are not set", lead_id)
+            raise NotEmailed("email is not set up on the server")
+        mail.send(lead_id, body)
+    except NotEmailed as problem:
+        raise AppError(
+            f"We saved your message, but it did not reach our inbox: {problem.reason}. Please try again later.", 503
+        ) from None
+    _mark_as_emailed(database, lead_id)
     return LeadReceived()
 
 
-def _send(database: Database, mail: LeadMail, lead_id: UUID, lead: NewLead) -> None:
-    if not mail.send(lead_id, lead):
-        return
+def _mark_as_emailed(database: Database, lead_id: UUID) -> None:
     try:
         with database.lead_transaction() as connection:
             connection.execute("select outreach.lead_was_emailed(%s)", [lead_id])
     except (psycopg.Error, PoolTimeout) as error:
-        logger.error("A lead was emailed and is not marked so: %s", type(error).__name__)
+        logger.error("Lead %s was emailed and is not marked so: %s", lead_id, type(error).__name__)

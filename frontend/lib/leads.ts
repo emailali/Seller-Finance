@@ -15,7 +15,7 @@ export interface Lead {
 
 const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
 
-/** Saves the message on the server. On any failure the form keeps it and offers to copy it. */
+/** Resolves only when the email service took the message. On any failure the form keeps it and offers to copy it. */
 export async function sendLead(lead: Lead): Promise<void> {
   if (!baseUrl) throw new Error("This version has no server, so the message was not sent.");
   const response = await fetch(`${baseUrl}/v1/leads`, {

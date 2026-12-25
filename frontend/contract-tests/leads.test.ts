@@ -18,10 +18,12 @@ const lead = (more: Partial<Lead> = {}): Lead => ({
   notes: "", source: "welcome", website: "", ...more,
 });
 
-test("the form of the public page is saved, and a refusal says why", async () => {
+/** This server has no mail service, and the form must say so instead of thanking the visitor. */
+test("a message that is saved and not emailed is an error, and a refusal says why", async () => {
   const send = await client();
-  await send(lead());
-  await send(lead({ marketplace: null, notes: "Hello", source: "pricing-starter" }));
+  await assert.rejects(send(lead()), /We saved your message, but it did not reach our inbox: email is not set up/);
+  await assert.rejects(send(lead({ marketplace: null, notes: "Hello", source: "pricing-starter" })), /We saved your message/);
+  await send(lead({ website: "https://example.com" }));
   await assert.rejects(send(lead({ email: "nobody" })), /email/i);
   await assert.rejects(send(lead({ region: "Atlantis" as Lead["region"] })), /region/i);
 });

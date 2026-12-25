@@ -21,7 +21,6 @@ test("the ledger at the top adds up to what the bank got", () => {
   assert.equal(sumAmounts([sold, vat, commission, fulfilment, refunds]), explained);
   assert.equal(sumAmounts([explained, held, missing]), paid);
   assert.equal(paid, "328.50");
-  tape.getByText("Invented data");
 });
 
 test("each view points at the rows it is about", async () => {
@@ -40,15 +39,15 @@ test("the rows on the page are the ones of the file", () => {
   assert.deepEqual(rows.at(-1), { number: 18, kind: "other-transaction", label: "Storage Fee", product: "", amount: "see note" });
 });
 
-/** Change this only together with the security gate, or when the owner sends prices. */
+/** The owner chose what the page leaves out (D25). What it says about files stays a plan until the security gate. */
 test("the page promises nothing that is not true yet", () => {
   const { container } = render(<Page />);
   container.querySelector("script")!.remove();
   const text = container.textContent ?? "";
-  assert.match(text, /Only invented data is in the app today/);
-  assert.match(text, /From that day we plan to hold your real files to the same 24-hour limit/);
-  assert.match(text, /at least 5 years for VAT and 7 years for Corporate Tax/);
-  assert.match(text, /Final packaging and billing are confirmed on request/);
+  assert.match(text, /Before your first real file/);
+  assert.match(text, /We plan to hold your real files to the same 24-hour limit/);
+  assert.ok(text.includes("Tailored to your store volume — lock in your founding rate before anything is billed."));
+  assert.doesNotMatch(text, /all invented|Invented examples|Only invented data|Keep your original files|Final packaging/);
   assert.match(text, /not part of, or endorsed by, Amazon or Noon/);
   for (const line of ["Cheaper than one missed Amazon.ae fee", "Less than a single bad Noon payout", "Pays for itself the first time it catches a leak"])
     assert.ok(text.includes(line));

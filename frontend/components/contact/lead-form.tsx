@@ -59,7 +59,7 @@ export function LeadForm({ source, notes = "", submitLabel, className }: LeadFor
     return (
       <div className={className}>
         <p ref={thanks} tabIndex={-1} className="flex items-center gap-2 font-semibold outline-none">
-          <CircleCheck className="size-5 text-status-matched" aria-hidden /> Your message is saved
+          <CircleCheck className="size-5 text-status-matched" aria-hidden /> Your message was sent
         </p>
         <p className="mt-1.5 text-sm text-muted-foreground">
           We answer by email to <span className="break-all text-foreground">{sentTo}</span>.
