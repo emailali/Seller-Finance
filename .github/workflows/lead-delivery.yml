@@ -1,0 +1,22 @@
+name: Check lead delivery
+
+# Started by hand only. Counts the messages of the interest form and which of them went out by email. Prints nothing personal.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lead delivery
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: psql "$MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/checks/lead_delivery.sql
