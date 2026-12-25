@@ -93,7 +93,7 @@ export default function Page() {
             <a href="#sample" className="py-1.5 text-sm font-medium underline underline-offset-4">Try it on a sample file</a>
           </div>
           <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
-            {["No marketplace password", "No API access", "Buyer details left out"].map((text) => (
+            {["Your own private workspace", "No other seller can see your reports", "Small savings add up, month after month"].map((text) => (
               <li key={text} className="flex items-center gap-1.5"><Check className="size-4 text-primary-ink" aria-hidden /> {text}</li>
             ))}
           </ul>

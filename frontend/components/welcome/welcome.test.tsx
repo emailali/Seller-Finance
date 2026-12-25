@@ -56,6 +56,9 @@ test("the page promises nothing that is not true yet", () => {
   const pricing = container.querySelector("#pricing")!.textContent ?? "";
   assert.doesNotMatch(pricing, /\d|AED/, "no price is made up");
   assert.doesNotMatch(text, /verified|guarantee|@/i);
+  // Whoever runs the database can read what is saved in it, so the page must not say otherwise.
+  assert.match(text, /No other seller can see your reports/);
+  assert.doesNotMatch(text, /(not even|nor) we\b|we (can ?not|can.t|never) (see|read|access|open)|only you can|end-to-end/i);
 });
 
 test("search engines read the same answers as people", () => {
