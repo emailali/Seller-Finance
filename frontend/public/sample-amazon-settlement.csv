@@ -1,0 +1,18 @@
+settlement-id,settlement-start-date,settlement-end-date,deposit-date,total-amount,currency,transaction-type,order-id,amount-type,amount-description,amount,posted-date,sku,quantity-purchased
+INVENTED-2026-12,2026-12-01,2026-12-14,2026-12-16,328.50,AED,,,,,,,,
+INVENTED-2026-12,,,,,,Order,404-0000001-0000001,ItemPrice,Principal,320.00,2026-12-02,TEA-SET,2
+INVENTED-2026-12,,,,,,Order,404-0000001-0000001,ItemPrice,Tax,16.00,2026-12-02,TEA-SET,2
+INVENTED-2026-12,,,,,,Order,404-0000001-0000001,ItemFees,Commission,-48.00,2026-12-02,TEA-SET,2
+INVENTED-2026-12,,,,,,Order,404-0000001-0000001,ItemFees,FBAPerUnitFulfillmentFee,-24.00,2026-12-02,TEA-SET,2
+INVENTED-2026-12,,,,,,Order,404-0000002-0000002,ItemPrice,Principal,180.00,2026-12-05,DESK-LAMP,1
+INVENTED-2026-12,,,,,,Order,404-0000002-0000002,ItemFees,Commission,-27.00,2026-12-05,DESK-LAMP,1
+INVENTED-2026-12,,,,,,Order,404-0000002-0000002,ItemFees,FBAPerUnitFulfillmentFee,-18.00,2026-12-05,DESK-LAMP,1
+INVENTED-2026-12,,,,,,Order,404-0000003-0000003,ItemPrice,Principal,95.00,2026-12-08,MUG,1
+INVENTED-2026-12,,,,,,Order,404-0000003-0000003,ItemPrice,Tax,4.75,2026-12-08,MUG,1
+INVENTED-2026-12,,,,,,Order,404-0000003-0000003,ItemFees,Commission,-14.25,2026-12-08,MUG,1
+INVENTED-2026-12,,,,,,Order,404-0000003-0000003,ItemFees,FBAPerUnitFulfillmentFee,-12.00,2026-12-08,MUG,1
+INVENTED-2026-12,,,,,,Refund,404-0000003-0000003,ItemPrice,Principal,-95.00,2026-12-11,MUG,1
+INVENTED-2026-12,,,,,,Refund,404-0000003-0000003,ItemPrice,Tax,-4.75,2026-12-11,MUG,1
+INVENTED-2026-12,,,,,,Refund,404-0000003-0000003,ItemFees,Commission,14.25,2026-12-11,MUG,1
+INVENTED-2026-12,,,,,,Order,404-0000002-0000002,ItemFees,Handling correction,-36.50,2026-12-05,DESK-LAMP,1
+INVENTED-2026-12,,,,,,other-transaction,,other-transaction,Storage Fee,see note,2026-12-14,,

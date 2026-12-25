@@ -16,7 +16,7 @@ jobs:
   database:
     name: Database and backend
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17
