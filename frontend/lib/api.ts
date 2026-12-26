@@ -4,6 +4,7 @@ import {
   checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
 import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts } from "./contract-reports";
+import type { Issue } from "./issues";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
@@ -127,6 +128,12 @@ export interface ExportsApi {
   exportEverything(): Promise<Blob>;
 }
 
+/** Problems that people report from the bottom of a page. */
+export interface IssuesApi {
+  /** Resolves only when the email service took the report. */
+  reportIssue(issue: Issue): Promise<void>;
+}
+
 /** `status` is 0 when no answer arrived, so the server may or may not have done the work. */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -144,7 +151,7 @@ interface RequestOptions {
   key?: string;
 }
 
-export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi & ExportsApi {
+export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi & ExportsApi & IssuesApi {
   // Kept in memory only. After a page load, `me` asks for it again.
   let csrfToken: string | null = null;
   const listeners = new Set<() => void>();
@@ -288,6 +295,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
 
     exportTable: (kind, query) => download(`/v1/exports/${kind}?${range(query)}`, "text/csv"),
     exportEverything: () => download("/v1/exports/everything", "application/zip"),
+    reportIssue: (issue) => send("/v1/issues", { method: "POST", body: issue }).then(() => undefined),
 
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
@@ -332,3 +340,4 @@ export const uploadsApi: UploadsApi | null = httpApi;
 
 /** Null on sample data. */
 export const exportsApi: ExportsApi | null = httpApi;
+export const issuesApi: IssuesApi | null = httpApi;

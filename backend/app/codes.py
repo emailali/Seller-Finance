@@ -15,6 +15,7 @@ from app.engine import Status
 from app.flags import FlagKind, FlagTarget
 from app.identification import ReportProblem
 from app.inspection import Note, Problem
+from app.issues import IssueKind
 from app.leads import Marketplace as LeadMarketplace
 from app.leads import Region
 from app.lifecycle import Match, MatchReason, Stage, StageReason, Step
@@ -64,6 +65,7 @@ CODES: dict[str, Any] = {
     "FLAG_KINDS": FlagKind,
     "FLAG_TARGETS": FlagTarget,
     "LEAD_REGIONS": Region,
+    "ISSUE_KINDS": IssueKind,
     "LEAD_MARKETPLACES": LeadMarketplace,
 }
 

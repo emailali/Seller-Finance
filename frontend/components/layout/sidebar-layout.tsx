@@ -4,6 +4,7 @@ import { Mail } from "lucide-react";
 import { useState } from "react";
 import { AppContact } from "@/components/contact/app-contact";
 import { ExpenseCalculatorDrawer } from "@/components/expenses/expense-calculator-drawer";
+import { ReportIssue } from "@/components/issues/report-issue";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Header } from "./header";
@@ -33,18 +34,23 @@ export function SidebarLayout({ children }: { children: React.ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      <div className="lg:pl-60">
+      <div className="flex min-h-dvh flex-col lg:pl-60">
         <Header onOpenMenu={() => setMenuOpen(true)} />
-        <main id="main" tabIndex={-1} className="mx-auto max-w-[1440px] p-4 outline-none md:p-6">
+        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 p-4 outline-none md:p-6">
           {children}
         </main>
-        <footer className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-6 text-xs text-muted-foreground md:px-6">
-          Something here looks wrong or unclear?
-          <AppContact>
-            <Button variant="link" size="xs" className="px-0 text-primary-ink underline">
-              <Mail aria-hidden /> Ask about this page
-            </Button>
-          </AppContact>
+        <footer className="mx-auto w-full max-w-[1440px] px-4 pb-6 md:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t pt-4 text-sm">
+            <p className="text-muted-foreground">
+              Something here looks wrong or unclear?{" "}
+              <AppContact>
+                <Button variant="link" className="h-auto px-0 py-0 text-primary-ink underline has-[>svg]:px-0">
+                  <Mail aria-hidden /> Ask about this page
+                </Button>
+              </AppContact>
+            </p>
+            <ReportIssue />
+          </div>
         </footer>
       </div>
 

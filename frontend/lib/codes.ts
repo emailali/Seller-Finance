@@ -374,6 +374,14 @@ export const LEAD_REGIONS = [
   "Elsewhere",
 ] as const;
 
+export const ISSUE_KINDS = [
+  "wrong_figure",
+  "upload",
+  "not_working",
+  "unclear",
+  "other",
+] as const;
+
 export const LEAD_MARKETPLACES = [
   "Amazon.ae",
   "Noon",

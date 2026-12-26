@@ -11,13 +11,12 @@ from app.lead_filter import refusal, suspicion
 from app.leads import (
     DAY_SECONDS,
     PER_ADDRESS,
-    PER_DAY,
     PER_EMAIL,
     SUSPECTED_PER_DAY,
     WINDOW_SECONDS,
     LeadLimits,
-    LeadMail,
 )
+from app.mail import LEADS_PER_DAY, Mail
 from app.settings import SettingsError, load_settings
 from psycopg import errors
 from pydantic import SecretStr
@@ -43,7 +42,7 @@ class Mailbox:
         self.sent: list[tuple[dict, httpx2.Headers]] = []
         self.status = status
         transport = httpx2.MockTransport(self.answer)
-        api.state.lead_mail = LeadMail(SecretStr("re_secret"), "owner@example.com", "App <a@example.com>", transport)
+        api.state.mail = Mail(SecretStr("re_secret"), "owner@example.com", "App <a@example.com>", transport)
 
     def answer(self, request: httpx2.Request) -> httpx2.Response:
         if self.status == 0:
@@ -60,7 +59,7 @@ class Mailbox:
 def mailbox(api):
     box = Mailbox(api)
     yield box
-    api.state.lead_mail = None
+    api.state.mail = None
 
 
 def test_a_visitor_without_an_account_is_saved(mailbox, browser, owner):
@@ -223,7 +222,7 @@ def test_a_wave_of_junk_leaves_room_for_real_messages():
     with pytest.raises(AppError, match="Too many messages today") as problem:
         limits.count_for_today(suspected=True)
     assert problem.value.headers == {"Retry-After": str(DAY_SECONDS)}
-    for _ in range(PER_DAY - SUSPECTED_PER_DAY):
+    for _ in range(LEADS_PER_DAY - SUSPECTED_PER_DAY):
         limits.count_for_today(suspected=False)
     with pytest.raises(AppError):
         limits.count_for_today(suspected=False)

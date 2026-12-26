@@ -226,7 +226,8 @@ runtime by `frontend/lib/contract.ts`.
 | GET `/v1/products?from&to&marketplace` | Products, their costs and what is missing |
 | POST `/v1/products/costs` | `replaces` is the id of a cost from the same day that is corrected. 409 without it |
 | POST `/v1/products/costs/{id}/take-back` | 204 |
-| POST `/v1/leads` | Public, without a sign-in. 202 `{"received":true}` only once the email service took it, also for a repeated message. 503 says that it is saved and why it was not emailed. 422 names what to change in a message that looks like an advert. 429 after 5 an hour from one address or email, and 80 a day in all |
+| POST `/v1/leads` | Public, without a sign-in. 202 `{"received":true}` only once the email service took it, also for a repeated message. 503 says that it is saved and why it was not emailed. 422 names what to change in a message that looks like an advert. 429 after 5 an hour from one address or email, and 60 a day in all |
+| POST `/v1/issues` | "Report an issue", for every member, viewers too. Takes a kind, a text of up to 2,000 characters, the path of the page, the version, the window size and a time, and refuses any other field. 202 `{"reference"}` only once the email service took it. The text is redacted on both sides (`redaction.py`, `redaction.ts`), and no copy is saved. 429 after 5 an hour from one person, 10 from one organization, and 15 a day in all |
 | POST `/v1/products/join` | `{"account_id","sku","to"}`. `to` null separates the code again |
 | GET `/v1/exports/{kind}?from&to&marketplace` | A CSV file: `statement-lines`, `held-rows`, `orders`, `payouts`, `products` or `expenses`. The rows that count add up to the net payout of the same range. 422 rather than a shortened file, 429 with `Retry-After` |
 | GET `/v1/exports/everything` | Owners only. A ZIP file with every saved record of every date, also replaced and deleted ones |

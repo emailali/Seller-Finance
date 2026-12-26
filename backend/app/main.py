@@ -19,6 +19,7 @@ from app import (
     health,
     identification,
     importing,
+    issues,
     leads,
     lifecycle,
     marketplace_accounts,
@@ -32,6 +33,7 @@ from app import (
 from app.database import Database
 from app.errors import ErrorBody, install_error_handlers
 from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
+from app.mail import build_mail
 from app.raw_files import RawFileStore, SupabaseRawFiles, build_raw_file_store
 from app.request_guard import CorsMiddleware, RequestGuardMiddleware, SecurityHeadersMiddleware
 from app.sessions import CSRF_HEADER, Sessions
@@ -70,8 +72,8 @@ def create_app(
             await run_in_threadpool(app.state.cleanup.stop)
         if database:
             await run_in_threadpool(database.close)
-        if app.state.lead_mail:
-            await run_in_threadpool(app.state.lead_mail.close)
+        if app.state.mail:
+            await run_in_threadpool(app.state.mail.close)
         if isinstance(provider, SupabaseIdentityProvider):
             await run_in_threadpool(provider.close)
         if isinstance(store, SupabaseRawFiles):
@@ -91,7 +93,8 @@ def create_app(
     app.state.sign_in_limits = SignInLimits()
     app.state.export_limits = exports.ExportLimits()
     app.state.lead_limits = leads.LeadLimits()
-    app.state.lead_mail = leads.build_lead_mail(settings)
+    app.state.issue_limits = issues.IssueLimits()
+    app.state.mail = build_mail(settings)
     app.state.raw_files = store
     app.state.cleanup = cleanup.Cleanup(database, store) if database else None
     app.state.upload_slots = uploads.UploadSlots()
@@ -129,6 +132,7 @@ def create_app(
         products,
         flags,
         exports,
+        issues,
         leads,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])

@@ -69,7 +69,7 @@ not support prepared statements there.
 | A child row linked to another tenant's parent | Composite foreign keys |
 | A removed member keeps access | Membership checked on every request, not stored in the token |
 | CSRF on cookie requests | See below |
-| XSS | React escaping, no `dangerouslySetInnerHTML`, internal links only, a full CSP before Gate S |
+| XSS | React escaping, no `dangerouslySetInnerHTML`, internal links only. A content security policy that allows only the scripts of our own build, each inline one by its hash (`frontend/scripts/page-csp.mjs`) |
 | Hostile upload | See below |
 | Formula in an export | See below |
 | Duplicate or replayed save | `idempotency_key` with a request hash |
@@ -86,7 +86,7 @@ not support prepared statements there.
 | Checking who has an account | Sign-in never tells. An owner can learn it when adding a member, and owners are known customers |
 | Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` ends all of the user's sessions |
 | A role check is forgotten | `CurrentMember` refuses every change by a viewer, and so does the database |
-| Compromised dependency | Lockfiles, `npm ci`, audit in CI |
+| Compromised dependency | Lockfiles, `npm ci`, `npm audit` in CI |
 
 ## CSRF for cookie mutations
 
@@ -151,8 +151,8 @@ Applies to every export, including one of quarantined lines.
 The only endpoint that writes without a sign-in. A stolen `app_backend` connection can add leads and read none of them.
 
 - Needs the app's own origin, and a JSON body within the usual limit.
-- 5 messages an hour from one address, and 5 an hour that give one email address. 80 a day for all, because Resend's free plan takes 100
-  emails a day. The database stops at 500 a day whatever the API does. A hidden field drops simple bots.
+- 5 messages an hour from one address, and 5 an hour that give one email address. 60 a day for all, because Resend's free plan takes 100
+  emails a day, shared with issue reports (15) and account links (20). The database stops at 500 a day whatever the API does. A hidden field drops simple bots.
 - Refused, with what to change: a link or HTML in the name, HTML or link codes in the message, more than 2 links.
 - Only suspected (`lead_filter.py`): throwaway mailboxes, rude words, names without letters, one character repeated. These are still saved
   and emailed, as "Message to check from the website", because losing a real seller is worse. 10 a day, so they leave room for real ones.
@@ -160,6 +160,20 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
 - The answer is the same for a new, repeated or dropped message that was emailed. An error names the status code of the email service,
   and never an address.
 - The notice by email is plain text, and warns that a stranger typed it.
+
+## Issue reports
+
+"Report an issue" at the bottom of every page in the app sends an email to the product owner. It is the one place where a person could
+paste a customer's details into free text, so:
+
+- Only signed-in members, with the CSRF token. No attachment, and any field that is not on the list is refused.
+- The facts about the browser are the path without its query, the version, the window size and the time. The server checks the shape of
+  each, so none can carry a name or an order number.
+- Email addresses, links, account numbers, runs of 7 or more digits and pasted table rows are replaced in the browser, where the person sees
+  the result before sending, and again on the server. There is no way to switch it off. `tests/fixtures/redaction.json` holds the cases
+  that both sides must pass. A name in a sentence cannot be recognised, so the form asks people to leave names out.
+- The sign-in address is added only when the person ticks the box, as the address to reply to.
+- No copy is saved and the text is never logged. An audit event holds the reference, the kind and the page.
 
 ## Gate S
 

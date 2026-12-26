@@ -1,0 +1,21 @@
+[
+  ["plain words stay", "The net payout looks wrong since Tuesday, please check.", "The net payout looks wrong since Tuesday, please check."],
+  ["amounts and dates stay", "On 2026-12-25 it said 12360.40, not 1,236.40 or -57.85.", "On 2026-12-25 it said 12360.40, not 1,236.40 or -57.85."],
+  ["large amounts with commas stay", "It shows AED 1,234,567.89 at 14:30.", "It shows AED 1,234,567.89 at 14:30."],
+  ["an email address", "Ask mona.k+shop@example.co.uk.", "Ask [email removed]."],
+  ["phone numbers", "Call +971 50 123 4567 or 0501234567 or (04) 123-4567.", "Call [number removed] or [number removed] or ([number removed]."],
+  ["an Amazon order", "Order 404-1234567-7654321 is missing", "Order [number removed] is missing"],
+  ["a Noon order", "Order NAEI50012345678 is missing", "Order NAEI[number removed] is missing"],
+  ["a settlement number from a spreadsheet", "Settlement 994810221.0 has a gap", "Settlement [number removed] has a gap"],
+  ["a tax number", "TRN 100234567800003", "TRN [number removed]"],
+  ["Arabic digits", "اتصل ٠٥٠١٢٣٤٥٦٧", "اتصل [number removed]"],
+  ["a bank account", "To AE07 0331 2345 6789 0123 456 today", "To [account number removed] today"],
+  ["a bank account without spaces", "To AE070331234567890123456.", "To [account number removed]."],
+  ["a link", "See https://app.ledgerpulse.org/analytics?order=404-1234567-7654321 now", "See [link removed] now"],
+  ["rows from a spreadsheet become one mark", "This row:\n994810221\tOrder\tMona\t50.00\n994810221\tOrder\tSara\t60.00\nis held", "This row:\n[table row removed]\nis held"],
+  ["rows from a CSV file", "994810221,2026-01-05,Mona Example,SKU-1,50.00\r\nwhy?", "[table row removed]\nwhy?"],
+  ["quoted rows with semicolons", "\"A1\";\"Mona\";\"B2\";\"50\"", "[table row removed]"],
+  ["a list in a sentence stays", "I tried Chrome, Safari, Edge, Firefox and a phone", "I tried Chrome, Safari, Edge, Firefox and a phone"],
+  ["counts in a sentence stay", "It has 5 orders, 2 refunds, 1 fee, 3 returns", "It has 5 orders, 2 refunds, 1 fee, 3 returns"],
+  ["a second pass changes nothing", "Ask [email removed], [number removed], [table row removed]", "Ask [email removed], [number removed], [table row removed]"]
+]

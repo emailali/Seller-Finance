@@ -154,6 +154,7 @@ def run() -> None:
         payouts(a, b)
         fees_and_products(a, b)
         exports(a, b)
+        issues(a)
         leads()
     finally:
         status, _ = a.call("DELETE", path)
@@ -731,6 +732,25 @@ def exports(a: Person, b: Person) -> None:
     check(
         "an owner can download all records", {"README.txt", "expenses.csv", "statement-lines.csv"} <= {*names}, status
     )
+
+
+def issues(a: Person) -> None:
+    """Sends nothing: every report on staging is an email to a real person."""
+    report = {
+        "reference": str(uuid.uuid4()),
+        "kind": "other",
+        "message": "Staging check",
+        "page": "/analytics",
+        "build": "unknown",
+        "viewport": "1280x800",
+        "occurred_at": "2026-12-26T00:00:00Z",
+    }
+    status, _ = Person().call("POST", "/v1/issues", report)
+    check("a stranger cannot report an issue", status == 401, status)
+    status, _ = a.call("POST", "/v1/issues", report | {"rows": "994810221,Order,Mona,50.00"})
+    check("a report with rows attached is refused", status == 422, status)
+    status, _ = a.call("POST", "/v1/issues", report | {"page": "/analytics?order=404-1234567-7654321"})
+    check("and one whose page address holds an order", status == 422, status)
 
 
 def leads() -> None:

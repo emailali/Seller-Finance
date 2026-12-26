@@ -4,6 +4,8 @@ import { HEADERS, REDIRECTS, REWRITES } from "./lib/site";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Render sets the first one. It names the version in an issue report.
+  env: { NEXT_PUBLIC_BUILD: process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? "" },
   redirects: async () => REDIRECTS,
   // The redirects do it in one step together with the address. In development there are none.
   skipTrailingSlashRedirect: REDIRECTS.length > 0,

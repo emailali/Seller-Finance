@@ -122,11 +122,14 @@ test("nothing of the app shows before sign-in, and a wrong password stays on the
   await signIn(user, "wrong");
   await screen.findByText("The email or password is not correct.");
   assert.ok(!screen.queryByRole("navigation"));
+  assert.ok(!screen.queryByRole("button", { name: /Report an issue/ }));
   assert.equal((screen.getByLabelText("Password") as HTMLInputElement).value, "");
   assert.equal((screen.getByLabelText("Email") as HTMLInputElement).value, "a@example.com");
   await user.type(screen.getByLabelText("Password"), "correct");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
   await workspace("Alpha Trading");
+  const footer = within(screen.getByRole("contentinfo"));
+  assert.ok(footer.getByRole("button", { name: "Report an issue with this page" }));
   assert.ok(!screen.queryByText("Sample data"));
 });
 
