@@ -80,6 +80,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+      - run: npx eslint --max-warnings 0 .
+      - run: npm audit --audit-level=high
+      - name: Build as on Render, with a rule for the scripts of every page
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: https://api.ledgerpulse.org
+      - name: Look for keys and server settings in the code and in what a browser gets
+        working-directory: .
+        run: python3 tests/security/find_secrets.py frontend/.next/static
 
   contract:
     name: Frontend contract against the live API

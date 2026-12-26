@@ -159,8 +159,9 @@ def test_a_store_that_is_down_is_asked_again(owner_browser, cleanup, store, raw_
     assert all(get(owner_browser, upload)["files"][0]["raw_deleted_at"] for upload in (first, second))
 
 
+@pytest.mark.parametrize("problem", [RawFilesUnavailable, ValueError])
 def test_one_file_that_cannot_be_deleted_does_not_block_the_others(
-    owner_browser, cleanup, store, raw_folder, owner, monkeypatch
+    owner_browser, cleanup, store, raw_folder, owner, monkeypatch, problem
 ):
     upload = start(owner_browser)
     for number in range(4):
@@ -173,7 +174,7 @@ def test_one_file_that_cannot_be_deleted_does_not_block_the_others(
 
     def fails_once(key):
         if key == first:
-            raise RawFilesUnavailable
+            raise problem
         delete(key)
 
     monkeypatch.setattr(store, "delete", fails_once)

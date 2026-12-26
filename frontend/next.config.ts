@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { securityHeaders } from "./lib/security-headers";
 import { HEADERS, REDIRECTS, REWRITES } from "./lib/site";
 
 const nextConfig: NextConfig = {
@@ -15,12 +16,9 @@ const nextConfig: NextConfig = {
       headers: [{ key: "X-Robots-Tag", value: "noindex" }],
     }, {
       source: "/:path*",
-      headers: [
-        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'" },
-        { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-      ],
+      headers: securityHeaders({
+        api: process.env.NEXT_PUBLIC_API_BASE_URL, isDevelopment: process.env.NODE_ENV === "development",
+      }),
     }];
   },
   cacheComponents: true,

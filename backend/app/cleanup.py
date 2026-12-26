@@ -95,7 +95,7 @@ class Cleanup:
                 after = file_id
                 try:
                     self._store.delete(storage_key)
-                except RawFilesUnavailable:
+                except (RawFilesUnavailable, ValueError):  # one odd key must not keep the files after it
                     logger.error("The raw file of upload file %s may still exist", file_id)
                     continue
                 with self._database.cleanup_transaction() as connection:

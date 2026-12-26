@@ -599,8 +599,6 @@ def _answer(request: Request, member: Member, write: Write, name: str, media_typ
             "Content-Disposition": f'attachment; filename="{name}"',
             "Content-Length": str(size),
             "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-            "X-Robots-Tag": "noindex",
         },
     )
 

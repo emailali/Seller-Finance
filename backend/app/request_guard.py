@@ -6,9 +6,9 @@ no session yet.
 
 import re
 
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.errors import answer
 
@@ -20,6 +20,31 @@ _FILE_ADDRESS = re.compile(r"/v1/uploads/[^/]+/files")
 
 # The one address that the public pages use. They have their own origin and need no sign-in, so they get nothing else.
 LEADS_ADDRESS = "/v1/leads"
+
+# On every answer, also an error or a refusal. The API sends data, so a browser has nothing to run, frame or guess.
+_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-site",
+    "X-Robots-Tag": "noindex",
+}
+_DEVELOPER_PAGES = ("/docs", "/redoc")  # they exist in development only, and load their scripts from elsewhere
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).update(_HEADERS)
+            await send(message)
+
+        is_plain = scope["type"] != "http" or scope["path"] in _DEVELOPER_PAGES
+        await self.app(scope, receive, send if is_plain else send_with_headers)
 
 
 class CorsMiddleware:

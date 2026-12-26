@@ -1,0 +1,27 @@
+name: Load test on staging
+
+# Started by hand: Actions > Load test on staging > Run workflow. Uses invented users and data only.
+# Run Check staging first: it creates the data that this reads.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-staging
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Many people at once
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CHECK_PASSWORD: ${{ secrets.STAGING_CHECK_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 tests/staging/load.py

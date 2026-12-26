@@ -33,7 +33,7 @@ from app.database import Database
 from app.errors import ErrorBody, install_error_handlers
 from app.identity import IdentityProvider, SupabaseIdentityProvider, build_identity_provider
 from app.raw_files import RawFileStore, SupabaseRawFiles, build_raw_file_store
-from app.request_guard import CorsMiddleware, RequestGuardMiddleware
+from app.request_guard import CorsMiddleware, RequestGuardMiddleware, SecurityHeadersMiddleware
 from app.sessions import CSRF_HEADER, Sessions
 from app.settings import Settings, load_settings
 from app.sign_in_limits import SignInLimits
@@ -43,10 +43,6 @@ def _build_sessions(settings: Settings, database: Database | None) -> Sessions |
     if not (database and settings.session_secret and settings.csrf_secret):
         return None  # only possible in development
     return Sessions(database, settings.session_secret, settings.csrf_secret, settings.session_hours)
-
-
-def _not_in_search_engines(response: Response) -> None:
-    response.headers["X-Robots-Tag"] = "noindex"
 
 
 def _never_cached(response: Response) -> None:
@@ -83,7 +79,6 @@ def create_app(
 
     app = FastAPI(
         title="Seller finance API",
-        dependencies=[Depends(_not_in_search_engines)],
         lifespan=lifespan,
         # The API description is for developers. It is off wherever other people can reach it.
         openapi_url="/openapi.json" if settings.is_development else None,
@@ -113,6 +108,7 @@ def create_app(
         site_origin=settings.public_site_origin,
         app_headers=["Content-Type", CSRF_HEADER, expenses.IDEMPOTENCY_HEADER],
     )
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(health.router)
     app.include_router(cleanup.router)
     for module in (

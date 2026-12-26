@@ -7,6 +7,7 @@ to see that its file is deleted after 24 hours. Deleted entries stay in the hist
 Never use it on production.
 """
 
+import base64
 import csv
 import hashlib
 import io
@@ -794,6 +795,24 @@ def search_engines() -> None:
         check(f"{page} of the app stays out of search", "noindex" in headers.get("x-robots-tag", ""), headers)
 
 
+def security_headers() -> None:
+    """The browser runs only the scripts of our own build, and never over plain http."""
+    for page in (f"{ORIGIN}/", f"{ORIGIN}/uploads", f"{ORIGIN}/analytics", f"{SITE}/", f"{SITE}/guides"):
+        _, headers, text = seen_by_google(page)
+        policy = headers.get("content-security-policy", "")
+        rules = next((rule for rule in policy.split(";") if rule.strip().startswith("script-src")), "")
+        inline = re.findall(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", text, re.S)
+        needed = {base64.b64encode(hashlib.sha256(script.encode()).digest()).decode() for script in inline}
+        missing = [code for code in needed if f"'sha256-{code}'" not in rules]
+        check(f"{page} runs only its own scripts", bool(inline) and "unsafe" not in rules and not missing, rules)
+        check("and cannot be put in a frame", "frame-ancestors 'none'" in policy, policy)
+        check("and is always asked over https", "max-age=" in headers.get("strict-transport-security", ""), headers)
+    for path in ("/health", "/v1/auth/me", "/nothing-here"):
+        _, headers, _ = seen_by_google(API + path)
+        right = "strict-transport-security" in headers and "default-src 'none'" in headers["content-security-policy"]
+        check(f"the API sends the same headers for {path}", right, headers)
+
+
 def signing_out(a: Person, b: Person) -> None:
     status, _ = a.call("POST", "/v1/auth/logout")
     check("signing out works", status == 204, status)
@@ -816,6 +835,7 @@ def main() -> int:
         check(f"stopped early: {reason}", False)
     if ORIGIN.startswith("https://"):  # a local run has no public pages
         search_engines()
+        security_headers()
     print(f"\n{failures} failed" if failures else "\nall checks passed")
     return 1 if failures else 0
 
