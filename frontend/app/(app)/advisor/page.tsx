@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: "Advisor & Review" };
 
 export default function AdvisorPage() {
   return (
-    <div className="max-w-3xl">
+    <div>
       <p className="mb-4 text-xs text-muted-foreground">
         For the dates and marketplace above. A flag changes no figure and goes away once its cause is gone.
       </p>

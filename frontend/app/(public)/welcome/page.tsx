@@ -52,7 +52,7 @@ const STEPS = [
 const TODAY = [
   "You upload files. We never ask for a marketplace password or an API key.",
   "Buyer names, phone numbers, emails and addresses are dropped while a file is read. They are never saved as records.",
-  "Every organization’s records are kept apart in the database itself, not only on the screen.",
+  "Every seller’s records are kept apart in the database itself, not only on the screen.",
   "On our test system, each uploaded file is deleted once its figures are saved, and after 24 hours at the latest.",
 ];
 const FIRST = [

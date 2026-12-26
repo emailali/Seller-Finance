@@ -57,10 +57,10 @@ export function SampleExplorer({ report, rows }: { report: SampleReport; rows: S
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-card text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
               <tr>
-                <th scope="col" className="num w-10 px-3 py-2 text-right font-normal">Row</th>
+                <th scope="col" className="num w-10 py-2 pr-2 pl-3 text-right font-normal">Row</th>
                 <th scope="col" className="px-2 py-2 font-normal">What the file says</th>
                 <th scope="col" className="px-2 py-2 font-normal max-sm:hidden">Product</th>
-                <th scope="col" className="px-3 py-2 text-right font-normal">Amount</th>
+                <th scope="col" className="py-2 pr-3 pl-2 text-right font-normal">Amount</th>
               </tr>
             </thead>
             <tbody>
@@ -75,14 +75,14 @@ export function SampleExplorer({ report, rows }: { report: SampleReport; rows: S
                       lit && view === "held" && "bg-status-estimated/12",
                     )}
                   >
-                    <td className={cn("num border-l-2 border-transparent px-3 py-1.5 text-right", lit && (view === "held" ? "border-status-estimated" : "border-primary"))}>
+                    <td className={cn("num border-l-2 border-transparent py-1.5 pr-2 pl-3 text-right", lit && (view === "held" ? "border-status-estimated" : "border-primary"))}>
                       {row.number}
                     </td>
-                    <td className="px-2 py-1.5 break-words">
+                    <td className="px-2 py-1.5 wrap-anywhere">
                       <span className="sr-only">{lit ? "Selected: " : ""}</span>{row.kind}, {row.label}
                     </td>
                     <td className="num px-2 py-1.5 max-sm:hidden">{row.product || "-"}</td>
-                    <td className="num px-3 py-1.5 text-right whitespace-nowrap">{row.amount.replace("-", "\u2212")}</td>
+                    <td className="num py-1.5 pr-3 pl-2 text-right whitespace-nowrap">{row.amount.replace("-", "\u2212")}</td>
                   </tr>
                 );
               })}

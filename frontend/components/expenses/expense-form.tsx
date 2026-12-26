@@ -213,7 +213,7 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
         <button
           type="button"
           onClick={() => change({ treatment: "excluded_inventory", treatmentChosen: true })}
-          className="block text-left text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          className="block min-h-6 text-left text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
         >
           This is stock I will sell
         </button>
@@ -225,7 +225,7 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
           aria-expanded={showDetails}
           aria-controls={`${id}-details`}
           onClick={() => setDetailsOpen((open) => !open)}
-          className="flex w-full items-center gap-1.5 rounded-md text-left text-xs text-muted-foreground hover:text-foreground"
+          className="flex min-h-6 w-full items-center gap-1.5 rounded-md text-left text-xs text-muted-foreground hover:text-foreground"
         >
           <ChevronDown className={cn("size-4 transition-transform", !showDetails && "-rotate-90")} aria-hidden />
           <span className="font-medium">Date, category, VAT and note</span>

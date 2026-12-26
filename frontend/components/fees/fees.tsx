@@ -90,7 +90,7 @@ function Names({ data }: { data: FeesPage }) {
       {data.names.length === 0 ? <Nothing>No fee on these statements.</Nothing> : (
         <DataTable
           label="Table of fees"
-          head={<><Head first>Fee</Head><Head isNumber from="small">Charged</Head><Head isNumber from="small">Given back</Head><Head isNumber>Total</Head></>}
+          head={<><Head first>Fee</Head><Head isNumber from="small">Charged</Head><Head isNumber from="small">Given back</Head><Head isNumber last>Total</Head></>}
         >
           {data.names.map((row) => (
             <tr key={`${row.group} ${row.marketplace} ${row.name} ${row.is_by_hand}`}>
@@ -129,7 +129,7 @@ function Refunds({ data }: { data: FeesPage }) {
       {data.refunded_products.length === 0 ? <Nothing>No refund on these statements.</Nothing> : (
         <DataTable
           label="Table of refunds"
-          head={<><Head first>Product</Head><Head isNumber from="small">Sold</Head><Head isNumber from="small">Fees given back</Head><Head isNumber>Refunded</Head></>}
+          head={<><Head first>Product</Head><Head isNumber from="small">Sold</Head><Head isNumber from="small">Fees given back</Head><Head isNumber last>Refunded</Head></>}
         >
           {data.refunded_products.map((row) => (
             <tr key={`${row.marketplace} ${row.account} ${row.sku}`}>
@@ -182,7 +182,7 @@ function Unusual({ data }: { data: FeesPage }) {
       ) : (
         <DataTable
           label="Table of unusual commissions"
-          head={<><Head first>Order and product</Head><Head isNumber from="medium">Sold</Head><Head isNumber from="small">Charged</Head><Head isNumber from="small">Usual</Head><Head isNumber>Difference</Head></>}
+          head={<><Head first>Order and product</Head><Head isNumber from="medium">Sold</Head><Head isNumber from="small">Charged</Head><Head isNumber from="small">Usual</Head><Head isNumber last>Difference</Head></>}
         >
           {data.unusual.map((row) => (
             <tr key={`${row.account_id} ${row.order_ref} ${row.sku}`}>
@@ -213,7 +213,7 @@ function Unusual({ data }: { data: FeesPage }) {
       )}
       <More shown={data.unusual.length} total={data.unusual_total} />
       <p className="border-t px-5 py-3 text-xs @max-xl:px-4">
-        <Link href="/analytics?orders=all" className="inline-flex items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
+        <Link href="/analytics?orders=all" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
           Look up an order in Analytics <ArrowRight className="size-3.5" aria-hidden />
         </Link>
       </p>

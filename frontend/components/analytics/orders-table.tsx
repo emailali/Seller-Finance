@@ -18,9 +18,9 @@ import type { OrderFilters, Orders } from "./use-orders";
 
 // The order, its money and its stage always show. What the other columns held moves under those as the card narrows.
 const FROM_SMALL = "@max-xl:hidden";
-const FROM_MEDIUM = "@max-3xl:hidden";
+const FROM_MEDIUM = "@max-4xl:hidden";
 const UNDER_SMALL = "@xl:hidden";
-const UNDER_MEDIUM = "@3xl:hidden";
+const UNDER_MEDIUM = "@4xl:hidden";
 
 interface OrdersTableProps {
   orders: Orders;

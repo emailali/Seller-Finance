@@ -73,6 +73,9 @@ export function SetPassword() {
             await sessionApi.requestPasswordLink(email);
           }}
         />
+        <Button asChild variant="link" className="mt-4 px-0 text-muted-foreground underline">
+          <Link href="/" prefetch={false}>Back to sign in</Link>
+        </Button>
       </Screen>
     );
   return (

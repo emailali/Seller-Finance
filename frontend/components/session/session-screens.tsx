@@ -94,7 +94,7 @@ export function SignIn({ ended, onSignIn, onForgot }: SignInProps) {
   return (
     <Screen
       title={ended ? "Please sign in again" : "Sign in"}
-      text={ended ? "Your session has ended. An entry you were typing is kept." : "Accounts are by invitation only."}
+      text={ended ? "Your session has ended. An expense you were typing is kept. Other changes that were not saved are lost." : "Accounts are by invitation only."}
     >
       <form
         method="post"
@@ -125,7 +125,7 @@ export function SignIn({ ended, onSignIn, onForgot }: SignInProps) {
           />
           {/* After the field, so that Tab goes from the email to the password. */}
           <Button
-            type="button" variant="link" className="mt-1.5 h-auto p-0 text-sm font-normal text-primary-ink underline"
+            type="button" variant="link" className="mt-1 h-auto min-h-6 p-0 text-sm font-normal text-primary-ink underline"
             onClick={() => setForgot(true)}
           >
             Forgot your password?

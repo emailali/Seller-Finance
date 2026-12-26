@@ -108,7 +108,7 @@ export function Overview() {
             <FlaskConical className="size-3.5" aria-hidden /> Sample data, not your real figures
           </p>
         ) : (
-          <Link href="/analytics" className="inline-flex items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
+          <Link href="/analytics" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
             Every step in Analytics <ArrowRight className="size-3.5" aria-hidden />
           </Link>
         )}

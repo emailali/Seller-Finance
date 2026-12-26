@@ -157,6 +157,12 @@ export class ApiError extends Error {
   }
 }
 
+/** For an answer without a reason, such as one from the network in front of the server while it restarts. */
+const withoutDetail = (status: number) =>
+  status >= 500
+    ? `The server could not answer just now (error ${status}). Wait a minute and try again.`
+    : `The server did not accept this (error ${status}). Reload the page and try again.`;
+
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
@@ -190,13 +196,13 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     });
     if (!response.ok) {
       const problem = await response.json().catch(() => null);
-      const detail = typeof problem?.detail === "string" ? problem.detail : response.statusText;
+      const detail = typeof problem?.detail === "string" ? problem.detail : withoutDetail(response.status);
       // A late answer to an old session must not end a newer one.
       if (response.status === 401 && sentToken && sentToken === csrfToken) {
         csrfToken = null;
         for (const listener of listeners) listener();
       }
-      throw new ApiError(detail || "The request failed.", response.status);
+      throw new ApiError(detail, response.status);
     }
     return response;
   }

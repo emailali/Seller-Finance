@@ -182,7 +182,7 @@ function PayoutRow({ row, canEdit, busy, onConfirm, onTakeBack }: {
       <RowHead>
         <Link
           href={`/uploads?result=${encodeURIComponent(row.upload_id)}`}
-          className="num font-medium break-all underline-offset-4 hover:text-primary-ink hover:underline"
+          className="num inline-block min-h-6 font-medium break-all underline-offset-4 hover:text-primary-ink hover:underline"
         >
           {row.payout_ref}
         </Link>
@@ -251,7 +251,7 @@ function Reserves({ data }: { data: PayoutPage }) {
     <Card aria-labelledby="reserves-title" className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 id="reserves-title" className="font-semibold">Reserves and Schedules</h2>
-        <Link href="/analytics" className="inline-flex items-center gap-1 text-xs font-medium text-primary-ink underline-offset-4 hover:underline">
+        <Link href="/analytics" className="inline-flex min-h-6 items-center gap-1 text-xs font-medium text-primary-ink underline-offset-4 hover:underline">
           Every step in Analytics <ArrowRight className="size-3.5" aria-hidden />
         </Link>
       </div>

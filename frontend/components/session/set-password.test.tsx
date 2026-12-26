@@ -112,6 +112,8 @@ test("without a token there is no form for a password", async () => {
   render(<SetPassword />);
   await screen.findByRole("heading", { name: "Get a new link" });
   assert.equal(screen.queryByLabelText("New password"), null);
+  // Someone who has a password already must not be stuck here.
+  assert.equal(screen.getByRole("link", { name: "Back to sign in" }).getAttribute("href"), "/");
 });
 
 test("the sign-in page keeps the address that was typed, and says when no link can be sent", async () => {

@@ -73,12 +73,18 @@ export function Analytics({ openOrders }: AnalyticsProps) {
   }, [isListReady]);
 
   const error = whole.error ?? (isNarrow ? part.error : null);
+  /** The orders failed for the same reason, most likely. */
+  function retryAll() {
+    if (whole.error) whole.retry();
+    if (part.error) part.retry();
+    if (orders.error) orders.retry();
+  }
   if (error)
     return (
       <Card role="alert" className="max-w-2xl">
         <h2 className="font-semibold">The figures could not be loaded</h2>
         <p className="mt-1 text-sm text-muted-foreground">{error}</p>
-        <Button variant="outline" className="mt-4" onClick={whole.error ? whole.retry : part.retry}>Try again</Button>
+        <Button variant="outline" className="mt-4" onClick={retryAll}>Try again</Button>
       </Card>
     );
   if (!whole.data && whole.loading)
@@ -145,7 +151,7 @@ export function Analytics({ openOrders }: AnalyticsProps) {
             ? <>Last report saved <span className="num">{savedAt.format(new Date(health.last_saved_at))}</span> UAE time</>
             : "No report saved yet"}
         </p>
-        <Link href="/uploads" className="inline-flex items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
+        <Link href="/uploads" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
           {health.uploads_waiting > 0
             ? `${formatCount(health.uploads_waiting)} ${health.uploads_waiting === 1 ? "upload" : "uploads"} not saved yet`
             : "Go to Uploads"}

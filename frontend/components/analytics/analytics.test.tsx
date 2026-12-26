@@ -280,6 +280,19 @@ test("a failure replaces the old figures, and can be tried again", async () => {
   await screen.findByRole("region", { name: "Net Payout" });
 });
 
+test("one try brings back the figures and the orders after both failed", async () => {
+  mocks.orders = async () => { throw new Error("The server did not answer."); };
+  answer = () => { throw new Error("The server did not answer."); };
+  show();
+  await screen.findByRole("alert");
+  mocks.orders = async (query) => checkOrders(ordersPage(query as OrdersQuery));
+  answer = report;
+  await press("Try again");
+  await screen.findByRole("region", { name: "Net Payout" });
+  await screen.findByRole("button", { name: /^Awaiting payout/ });
+  assert.equal(screen.queryByRole("alert"), null);
+});
+
 test("a figure that is not an exact string is refused", () => {
   const query = { from: "2026-12-01", to: "2026-12-24", marketplace: "all" } as const;
   const wrong = (change: (body: Data) => void) => {

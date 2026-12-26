@@ -80,7 +80,7 @@ export function LifecycleStrip({ strip, filters, onFilter }: LifecycleStripProps
                 type="button" aria-pressed={filters.match === row.match} onClick={() => pickMatch(row.match)}
                 disabled={row.items === 0 && filters.match !== row.match}
                 className={cn(
-                  "rounded-md outline-offset-2 enabled:hover:brightness-110 disabled:opacity-60",
+                  "inline-flex min-h-6 items-center rounded-md outline-offset-2 enabled:hover:brightness-110 disabled:opacity-60",
                   filters.match === row.match && "outline-2 outline-primary",
                 )}
               >

@@ -622,3 +622,12 @@ test("a file that was set aside and a list are named for what they are", async (
   assert.equal(records.getAllByText("Not stated").length, 1, "no amount is not zero");
   screen.getByText(/includes 3 records of an earlier list/);
 });
+
+test("files that cannot be used are a list inside the alert, and a long name can be read in full", async () => {
+  await open();
+  const long = `${"settlement-".repeat(12)}december.csv`;
+  await choose(new File(["x"], "photo.png"), new File([], "empty.csv"), new File(["a,b"], long));
+  const items = within(screen.getByRole("alert")).getAllByRole("listitem");
+  assert.deepEqual(items.map((item) => item.textContent!.split(":")[0]), ["photo.png", "empty.csv"]);
+  assert.equal(screen.getByText(long).title, long);
+});

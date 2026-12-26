@@ -17,13 +17,14 @@ export function GuidePage({ slug, intro, children }: { slug: GuideSlug; intro: R
     <div className="mx-auto max-w-3xl px-4 py-10 md:px-6 md:py-14">
       <JsonLd graph={[organization, breadcrumbs(trail), article(it)]} />
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-        <ol className="flex flex-wrap gap-x-2">
+        <ol className="flex flex-wrap items-center gap-x-2 leading-6">
           {trail.map(({ name, path }, index) => (
             <li key={path} className="flex gap-2">
-              {index > 0 && <span aria-hidden>/</span>}
               {index < trail.length - 1
-                ? <Link href={path} className="underline-offset-4 hover:text-foreground hover:underline">{name}</Link>
+                ? <Link href={path} className="inline-flex min-h-6 items-center underline-offset-4 hover:text-foreground hover:underline">{name}</Link>
                 : <span aria-current="page">{name}</span>}
+              {/* After the name, so that no line starts with it on a phone. */}
+              {index < trail.length - 1 && <span aria-hidden>/</span>}
             </li>
           ))}
         </ol>

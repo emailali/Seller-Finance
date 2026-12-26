@@ -81,9 +81,11 @@ export function FilePicker({ files, limits, onAdd, onRemove }: FilePickerProps) 
         />
       </label>
       {refused.length > 0 && (
-        <ul role="alert" className="mt-2 space-y-1 text-sm text-status-discrepancy-ink">
-          {refused.map((text) => <li key={text} className="wrap-anywhere">{text}</li>)}
-        </ul>
+        <div role="alert" className="mt-2 text-sm text-status-discrepancy-ink">
+          <ul className="space-y-1">
+            {refused.map((text) => <li key={text} className="wrap-anywhere">{text}</li>)}
+          </ul>
+        </div>
       )}
       {files.length > 0 && (
         <ul aria-label="Chosen files" className="mt-3 divide-y rounded-lg border">
@@ -91,7 +93,7 @@ export function FilePicker({ files, limits, onAdd, onRemove }: FilePickerProps) 
             <li key={key} className="flex items-center gap-3 px-3 py-2">
               <FileSpreadsheet className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm">{file.name}</p>
+                <p className="truncate text-sm" title={file.name}>{file.name}</p>
                 {error
                   ? <p className="text-xs text-status-discrepancy-ink">Not accepted: {error}</p>
                   : <p className="num text-xs text-muted-foreground">{formatBytes(file.size)}</p>}

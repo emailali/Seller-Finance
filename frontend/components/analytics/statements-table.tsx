@@ -18,10 +18,10 @@ import { cn } from "@/lib/utils";
 // Statement, net payout and the state of the check always show. As the card narrows, the other columns give way in
 // this order: bank and date, stated total and rows, then sales and check. What they held moves under the figures that stay.
 const FROM_SMALL = "@max-xl:hidden";
-const FROM_MEDIUM = "@max-3xl:hidden";
+const FROM_MEDIUM = "@max-4xl:hidden";
 const FROM_WIDE = "@max-5xl:hidden";
 const UNDER_SMALL = "@xl:hidden";
-const UNDER_MEDIUM = "@3xl:hidden";
+const UNDER_MEDIUM = "@4xl:hidden";
 const UNDER_WIDE = "@5xl:hidden";
 
 interface StatementsTableProps {

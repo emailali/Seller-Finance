@@ -32,7 +32,7 @@ export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
           <p className="text-xs text-muted-foreground">What keeps the figures of this range from being confirmed</p>
         </div>
         {compact && (
-          <Link href="/advisor" className="shrink-0 text-xs font-medium whitespace-nowrap text-primary-ink underline-offset-4 hover:underline">
+          <Link href="/advisor" className="inline-flex min-h-6 shrink-0 items-center text-xs font-medium whitespace-nowrap text-primary-ink underline-offset-4 hover:underline">
             View all
           </Link>
         )}
@@ -47,10 +47,10 @@ export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
       ) : shown.length === 0 ? (
         <p className="mt-4 text-sm text-muted-foreground">Nothing in this range needs your review.</p>
       ) : (
-        <ul className={cn("mt-3 grid gap-px overflow-hidden rounded-lg border bg-border", compact && "lg:grid-cols-2")}>
+        <ul className={cn("mt-3 grid gap-px overflow-hidden rounded-lg border bg-border", shown.length > 1 && "lg:grid-cols-2")}>
           {shown.map((flag) => <Row key={`${flag.kind} ${flag.check}`} flag={flag} />)}
           {/* Keeps the last cell of an odd list from showing the colour of the lines. */}
-          {compact && shown.length % 2 === 1 && <li aria-hidden className="bg-card max-lg:hidden" />}
+          {shown.length > 1 && shown.length % 2 === 1 && <li aria-hidden className="bg-card max-lg:hidden" />}
         </ul>
       )}
       {more > 0 && (
@@ -69,7 +69,7 @@ function Row({ flag }: { flag: AdvisorFlag }) {
         {action && (
           <Link
             href={action.href} aria-label={`${action.label}: ${title}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-sm text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
+            className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
           >
             {action.label} <ArrowRight className="size-3.5" aria-hidden />
           </Link>

@@ -166,3 +166,14 @@ test("a file that the person stopped is not reported as a server problem", async
   });
   await assert.rejects(client.addUploadFile("u", new Blob(["a"]), "csv", stop.signal), { name: "AbortError" });
 });
+
+test("an answer without a reason is explained, with its number", async () => {
+  const client = await signedIn();
+  // What a proxy sends while the server behind it restarts. HTTP/2 has no text next to the number.
+  fetchMock.mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502 }));
+  await assert.rejects(client.listExpenses(), new ApiError("The server could not answer just now (error 502). Wait a minute and try again.", 502));
+  answer(500, { detail: ["not", "a", "text"] });
+  await assert.rejects(client.listExpenses(), /could not answer just now \(error 500\)/);
+  answer(404);
+  await assert.rejects(client.listExpenses(), /did not accept this \(error 404\)/);
+});

@@ -47,7 +47,7 @@ export function DataHealth({ data, picked, onPick }: DataHealthProps) {
             </ul>
           )}
           {data.statements_total > rows.length && (
-            <p className="mt-auto pt-2 text-xs text-muted-foreground">
+            <p className="mt-2 text-xs text-muted-foreground">
               The {rows.length} with the most held rows, of <span className="num">{formatCount(data.statements_total)}</span>.
             </p>
           )}

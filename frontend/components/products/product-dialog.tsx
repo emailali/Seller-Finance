@@ -152,7 +152,7 @@ export function ProductDialog({ product, products, canChange, onClose, onChanged
             {others.length > 0 && (
               <div className="flex gap-2">
                 <Select value={other} onValueChange={setOther}>
-                  <SelectTrigger aria-label="Another code of this product" className="min-w-0 flex-1"><SelectValue placeholder="Another code of this product" /></SelectTrigger>
+                  <SelectTrigger aria-label="Another code of this product" className="min-w-0 flex-1"><SelectValue placeholder="Choose a code" /></SelectTrigger>
                   <SelectContent>
                     {others.map((code) => <SelectItem key={keyOf(code)} value={keyOf(code)}>{nameOf(code)}</SelectItem>)}
                   </SelectContent>

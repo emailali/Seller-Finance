@@ -237,7 +237,7 @@ function HeldRows({ rows }: { rows: OrderDetail["held_rows"] }) {
             ) : (
               <Link
                 href={`/uploads?result=${encodeURIComponent(row.upload_id)}`}
-                className="mt-1 inline-block text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
+                className="mt-1 inline-flex min-h-6 items-center text-xs font-medium text-primary-ink underline-offset-4 hover:underline"
               >
                 See it in its upload
               </Link>
