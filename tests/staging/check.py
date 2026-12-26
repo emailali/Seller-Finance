@@ -7,6 +7,7 @@ to see that its file is deleted after 24 hours. Deleted entries stay in the hist
 Never use it on production.
 """
 
+import csv
 import hashlib
 import io
 import json
@@ -87,7 +88,10 @@ class Person:
         except OSError as error:
             raise Stop(f"{API} does not answer: {error}") from None
         with response:
-            text = response.read().decode()
+            content = response.read()
+            if response.headers.get("Content-Type") == "application/zip":
+                return response.status, content
+            text = content.decode()
             self.set_cookie = response.headers.get("Set-Cookie") or ""
             try:
                 return response.status, json.loads(text) if text else None
@@ -148,6 +152,7 @@ def run() -> None:
         overview(a, b)
         payouts(a, b)
         fees_and_products(a, b)
+        exports(a, b)
         leads()
     finally:
         status, _ = a.call("DELETE", path)
@@ -699,6 +704,32 @@ def fees_and_products(a: Person, b: Person) -> None:
     check("B cannot take it back", status == 404, status)
     status, _ = a.call("POST", f"/v1/products/costs/{cost['id']}/take-back")
     check("A can take the cost back", status == 204, status)
+
+
+def exports(a: Person, b: Person) -> None:
+    span = "from=2020-01-01&to=2100-12-31"
+    _, formula = a.create(ENTRY | {"description": "=1+1", "note": "-1+1"}, str(uuid.uuid4()))
+    status, text = a.call("GET", f"/v1/exports/expenses?{span}")
+    check("expenses can be downloaded, with amounts as numbers", status == 200 and ",105.00,5.00," in text, status)
+    check("a text that starts like a formula cannot run", ',"\'=1+1",' in text and ',"=1+1"' not in text, text)
+    a.call("DELETE", f"{EXPENSES}/{formula['id']}")
+
+    def lines(person: Person) -> list[dict[str, str]]:
+        found, body = person.call("GET", f"/v1/exports/statement-lines?{span}")
+        return list(csv.DictReader(io.StringIO(body.lstrip("\ufeff"), newline=""))) if found == 200 else []
+
+    mine = lines(a)
+    counted = [row for row in mine if row["Counts in the figures"] == "Yes"]
+    total = sum((Decimal(row["Amount with VAT (AED)"]) for row in counted), Decimal(0))
+    net = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]["amount"]
+    check("the downloaded rows add up to the net payout", bool(counted) and total == Decimal(net), (total, net))
+    theirs = {row["Statement"] for row in lines(b)}
+    check("B's download has nothing of A", not theirs & {row["Statement"] for row in mine}, theirs)
+    status, content = a.call("GET", "/v1/exports/everything")
+    names = zipfile.ZipFile(io.BytesIO(content)).namelist() if status == 200 else []
+    check(
+        "an owner can download all records", {"README.txt", "expenses.csv", "statement-lines.csv"} <= {*names}, status
+    )
 
 
 def leads() -> None:

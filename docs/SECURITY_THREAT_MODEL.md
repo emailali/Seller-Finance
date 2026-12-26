@@ -79,7 +79,7 @@ not support prepared statements there.
 | Password guessing | Limits per email and address, per address, and per email (`backend/README.md`), plus those of Supabase. Kept in memory, so the API must run as one process until they move to a shared store |
 | Locking someone out on purpose | 50 wrong attempts from many addresses block one email for up to 15 minutes. Accepted, because no limit at all is worse |
 | Overload by uploads | Limits on size, number, time and files at once, listed in `SYSTEM_ARCHITECTURE.md` |
-| Overload by exports | Rate limits. **Not built yet** |
+| Overload by exports | 60 files an hour for each member, 120 for each organization and 6 ZIP files, two files prepared at the same time, and at most 500,000 rows in a file. Each file is written to the end before it is sent, so a slow download holds no database connection |
 | The raw-file bucket is made public by mistake | Checked before every file. The API then stores nothing |
 | A raw file is forgotten | The cleanup deletes it after 24 hours, looks through the bucket itself, and `/health/cleanup` reports a delay |
 | Someone creates their own organization | No API address does it. `backend/app/admin.py` needs access to the server |

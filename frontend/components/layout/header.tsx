@@ -11,6 +11,7 @@ import { isActive, NAV_LINKS } from "@/lib/navigation";
 import type { PeriodPreset } from "@/lib/period";
 import type { Marketplace } from "@/lib/types";
 import { CustomPeriod } from "./custom-period";
+import { ExportMenu } from "./export-menu";
 import { useFilters } from "./filters-provider";
 
 const PRESETS: { value: PeriodPreset; label: string }[] = [
@@ -67,8 +68,9 @@ export function Header({ onOpenMenu }: { onOpenMenu: () => void }) {
         {preset === "custom" && <CustomPeriod />}
         <Segmented
           label="Marketplace" value={marketplace} onValueChange={setMarketplace} options={MARKETPLACES}
-          className="max-sm:w-full sm:ml-auto"
+          className="max-sm:flex-1 sm:ml-auto"
         />
+        <ExportMenu />
       </div>
     </header>
   );

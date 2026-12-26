@@ -210,7 +210,9 @@ All approved by the product owner on 2026-12-23.
   the tests, structured data without invented prices or ratings, and no animation library on the public pages (309 KB instead of 471 KB).
   Facts about Noon, Amazon and VAT in the guides were checked against the linked pages on that day. Check them again when a guide changes,
   and set its `updated` date in `lib/guides.ts`
-- [ ] Day 27: exports with formula escaping
+- [x] Day 27: exports with formula escaping (`exports.py`). Six CSV files for the range on screen, and for owners a ZIP file with every saved
+  record, which is the export that D9 asks for when an account closes. The rows that count add up to Net Payout. 17 errors planted in the
+  code are all caught, four of them by tests that were added for them
 
 **Release**
 - [ ] Day 28: security review, full CSP, load test

@@ -116,6 +116,17 @@ export interface UploadsApi {
   cancelUpload(id: string): Promise<Upload>;
 }
 
+export const EXPORT_KINDS = ["statement-lines", "orders", "payouts", "products", "held-rows", "expenses"] as const;
+export type ExportKind = (typeof EXPORT_KINDS)[number];
+
+/** Files to download. There is no sample version, because the server writes them. */
+export interface ExportsApi {
+  /** A CSV file with the rows behind a page, for the same range. Expenses ignore the marketplace. */
+  exportTable(kind: ExportKind, query: ReportQuery): Promise<Blob>;
+  /** A ZIP file with every saved record. For owners only. */
+  exportEverything(): Promise<Blob>;
+}
+
 /** `status` is 0 when no answer arrived, so the server may or may not have done the work. */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -133,14 +144,14 @@ interface RequestOptions {
   key?: string;
 }
 
-export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi {
+export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi & ExportsApi {
   // Kept in memory only. After a page load, `me` asks for it again.
   let csrfToken: string | null = null;
   const listeners = new Set<() => void>();
 
-  async function request<T>(
-    path: string, check: (value: unknown) => T, { method = "GET", body, file, signal, key }: RequestOptions = {},
-  ): Promise<T> {
+  async function send(
+    path: string, { method = "GET", body, file, signal, key }: RequestOptions = {},
+  ): Promise<Response> {
     const sentToken = csrfToken;
     const headers: Record<string, string> = {};
     if (file) headers["Content-Type"] = "application/octet-stream";
@@ -165,7 +176,18 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       }
       throw new ApiError(detail || "The request failed.", response.status);
     }
+    return response;
+  }
+  async function request<T>(path: string, check: (value: unknown) => T, options?: RequestOptions): Promise<T> {
+    const response = await send(path, options);
     return check(response.status === 204 ? undefined : await response.json());
+  }
+  async function download(path: string, type: string): Promise<Blob> {
+    const file = await (await send(path)).blob().catch(() => {
+      throw new ApiError("The download stopped halfway. Please try again.", 0);
+    });
+    if (!file.type.startsWith(type)) throw new ApiError("The server did not send a file. Please try again.", 0);
+    return file;
   }
   const nothing = () => undefined;
   const range = ({ from, to, marketplace }: ReportQuery) => new URLSearchParams({ from, to, marketplace });
@@ -264,6 +286,9 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       request(`${upload(id)}/held-rows/reopen`, checkHeldRows, { method: "POST", body: { row_ids: rowIds } }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
+    exportTable: (kind, query) => download(`/v1/exports/${kind}?${range(query)}`, "text/csv"),
+    exportEverything: () => download("/v1/exports/everything", "application/zip"),
+
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
       request("/v1/auth/login", checkMe, { method: "POST", body: { email, password } }).then(remember),
@@ -304,3 +329,6 @@ export const sessionApi: SessionApi | null = httpApi;
 
 /** Null on sample data. */
 export const uploadsApi: UploadsApi | null = httpApi;
+
+/** Null on sample data. */
+export const exportsApi: ExportsApi | null = httpApi;

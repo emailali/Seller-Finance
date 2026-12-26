@@ -228,6 +228,8 @@ runtime by `frontend/lib/contract.ts`.
 | POST `/v1/products/costs/{id}/take-back` | 204 |
 | POST `/v1/leads` | Public, without a sign-in. 202 `{"received":true}` only once the email service took it, also for a repeated message. 503 says that it is saved and why it was not emailed. 422 names what to change in a message that looks like an advert. 429 after 5 an hour from one address or email, and 80 a day in all |
 | POST `/v1/products/join` | `{"account_id","sku","to"}`. `to` null separates the code again |
+| GET `/v1/exports/{kind}?from&to&marketplace` | A CSV file: `statement-lines`, `held-rows`, `orders`, `payouts`, `products` or `expenses`. The rows that count add up to the net payout of the same range. 422 rather than a shortened file, 429 with `Retry-After` |
+| GET `/v1/exports/everything` | Owners only. A ZIP file with every saved record of every date, also replaced and deleted ones |
 | GET, POST `/v1/expenses` | GET returns every live entry. Optional `from` and `to` narrow the actual totals only |
 | PUT, DELETE `/v1/expenses/{id}` | 409 while a live reversal exists. DELETE is soft and answers 204 |
 | POST `/v1/expenses/{id}/reverse` | Optional body `{"date"}`. Needs an `Idempotency-Key` |

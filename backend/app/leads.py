@@ -7,9 +7,7 @@ a function that can only add, and gives nothing back. Names, emails and notes ar
 import hashlib
 import json
 import logging
-import math
 import re
-import threading
 import time
 from collections.abc import Callable
 from typing import Annotated, Literal
@@ -25,6 +23,7 @@ from app.auth import Email
 from app.database import Database
 from app.errors import AppError
 from app.lead_filter import refusal, suspicion
+from app.limits import DAY_SECONDS, RecentCounts
 from app.requests import RequestBody, not_blank, storable
 from app.settings import Settings
 from app.sign_in_limits import client_address, network_of
@@ -34,11 +33,9 @@ logger = logging.getLogger(__name__)
 PER_ADDRESS = 5
 PER_EMAIL = 5
 WINDOW_SECONDS = 60 * 60
-DAY_SECONDS = 24 * 60 * 60
 # Resend's free plan takes 100 emails a day. Past that it would refuse the leads that matter too.
 PER_DAY = 80
 SUSPECTED_PER_DAY = 10
-_KEYS_KEPT = 10_000
 
 Region = Literal[
     "Dubai",
@@ -80,16 +77,12 @@ class LeadReceived(BaseModel):
 
 
 class LeadLimits:
-    """Counts in memory, like the sign-in limits, and with the same rule: one process."""
-
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._sent: dict[tuple[str, str], list[float]] = {}
+        self._counts = RecentCounts(clock)
 
     def count(self, address: str, email: str) -> None:
         """Every try counts, also one that is refused later on."""
-        self._take(
+        self._counts.take(
             {("address", network_of(address)): PER_ADDRESS, ("email", email): PER_EMAIL},
             WINDOW_SECONDS,
             "Too many messages from this connection or email address. Please try again in an hour.",
@@ -100,20 +93,7 @@ class LeadLimits:
         limits = {("day", "all"): PER_DAY}
         if suspected:
             limits["day", "suspected"] = SUSPECTED_PER_DAY
-        self._take(limits, DAY_SECONDS, "Too many messages today. Please copy yours and try again tomorrow.")
-
-    def _take(self, limits: dict[tuple[str, str], int], window: int, problem: str) -> None:
-        """One from each, or none and a 429."""
-        with self._lock:
-            now = self._clock()
-            if len(self._sent) >= _KEYS_KEPT:
-                self._sent = {key: times for key, times in self._sent.items() if times[-1] > now - DAY_SECONDS}
-            recent = {key: [moment for moment in self._sent.get(key, []) if moment > now - window] for key in limits}
-            waits = [recent[key][0] + window - now for key, limit in limits.items() if len(recent[key]) >= limit]
-            if waits:
-                raise AppError(problem, 429, {"Retry-After": str(max(1, math.ceil(max(waits))))})
-            for key, times in recent.items():
-                self._sent[key] = [*times, now]
+        self._counts.take(limits, DAY_SECONDS, "Too many messages today. Please copy yours and try again tomorrow.")
 
 
 class NotEmailed(Exception):

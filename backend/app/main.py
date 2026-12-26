@@ -13,6 +13,7 @@ from app import (
     cleanup,
     decisions,
     expenses,
+    exports,
     fees,
     flags,
     health,
@@ -93,6 +94,7 @@ def create_app(
     app.state.sessions = _build_sessions(settings, database)
     app.state.identity_provider = provider
     app.state.sign_in_limits = SignInLimits()
+    app.state.export_limits = exports.ExportLimits()
     app.state.lead_limits = leads.LeadLimits()
     app.state.lead_mail = leads.build_lead_mail(settings)
     app.state.raw_files = store
@@ -130,6 +132,7 @@ def create_app(
         fees,
         products,
         flags,
+        exports,
         leads,
     ):
         app.include_router(module.router, dependencies=[Depends(_never_cached)])

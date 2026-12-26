@@ -50,7 +50,7 @@ export class Browser {
       status: response.status,
       headers: response.headers,
       text,
-      json: text && JSON.parse(text),
+      json: /json/.test(response.headers.get("content-type") ?? "") && text ? JSON.parse(text) : text,
     };
     return response;
   }
