@@ -1,6 +1,7 @@
 # Implementation tracker
 
-Last updated 2026-12-24. Status: **Conditional Pass, demo and staging only.**
+Last updated 2026-12-26. Status: **the build is complete, staging only.** Real seller data waits for the reviewer's sign-off and the check of
+real exports. See `RELEASE_SIGN_OFF.md`.
 
 ## Complete
 
@@ -76,7 +77,7 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 
 ## Open decisions
 
-None block Day 27. These were chosen on Days 11 to 26 and in the hardening, and can still change:
+None blocks the release. These were chosen on Days 11 to 26 and in the hardening, and can still change:
 
 - A payout that differs from the bank by any amount is shown as a difference, and changes no other figure
 - A commission counts as unusual when its rate is at least 1 percentage point and AED 1.00 away from the usual rate of the same product,
@@ -216,9 +217,11 @@ All approved by the product owner on 2026-12-23.
   code are all caught, four of them by tests that were added for them
 
 **Release**
-- [ ] Day 28: security review, full CSP, load test
-- [ ] Day 29: Gate S in staging
-- [ ] Day 30: fixes, sign-off, production decision
+- [x] Day 28: security review, full CSP, load test (`SECURITY_REVIEW.md`)
+- [x] Day 29: Gate S in staging. 11 technical lines passed
+- [ ] Gate S, last line: the product owner's security reviewer signs off
+- [x] Day 30: fixes, and the sign-off document `RELEASE_SIGN_OFF.md`
+- [ ] Day 30, product owner: the production decision
 
 Days 13 and 14 use the headers of a demo workbook that the product owner sent on 2026-12-24, and Noon's own help pages. None of them
 has been compared with a real export yet.

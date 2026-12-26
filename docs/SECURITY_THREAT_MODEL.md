@@ -191,17 +191,18 @@ paste a customer's details into free text, so:
 
 ## Gate S
 
-No production seller data until every line passes in staging, with evidence.
+No production seller data until every line passes in staging, with evidence. The evidence of 2026-12-26 is in `SECURITY_REVIEW.md`.
+**Not passed yet:** the last line is open.
 
-- [ ] Two-tenant test on every table and endpoint: read, insert, update, delete and link across tenants all fail
-- [ ] The same test with the application's own checks turned off, so RLS alone must hold
-- [ ] `app_backend` shown to have no bypass, no ownership and no rights outside its schema
-- [ ] No tenant context returns no rows, and pooled connections never leak context under load
-- [ ] The Data API with a publishable key reaches nothing
-- [ ] Raw-file deletion proven in every case in `PRIVACY_POLICY_TECHNICAL.md`
-- [ ] No buyer PII in the database, logs or error reports after a synthetic file containing PII
-- [ ] CSRF, upload-limit and CSV tests pass
-- [ ] No secret in the built frontend or repository
-- [ ] Both financial test families pass
-- [ ] A backup restore was rehearsed
+- [x] Two-tenant test on every table and endpoint: read, insert, update, delete and link across tenants all fail
+- [x] The same test with the application's own checks turned off, so RLS alone must hold
+- [x] `app_backend` shown to have no bypass, no ownership and no rights outside its schema
+- [x] No tenant context returns no rows, and pooled connections never leak context under load
+- [x] The Data API with a publishable key reaches nothing
+- [x] Raw-file deletion proven in every case in `PRIVACY_POLICY_TECHNICAL.md`
+- [x] No buyer PII in the database, logs or error reports after a synthetic file containing PII
+- [x] CSRF, upload-limit and CSV tests pass
+- [x] No secret in the built frontend or repository
+- [x] Both financial test families pass
+- [x] A backup restore was rehearsed
 - [ ] The product owner's security reviewer signed off

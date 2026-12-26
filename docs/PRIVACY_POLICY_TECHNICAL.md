@@ -11,7 +11,7 @@ For engineers. It describes required behaviour and what exists today. It is not 
 | Raw files are deleted after 24 hours | Yes, tested. The cleanup runs every 5 minutes, so a file can wait a few minutes longer |
 | Raw files are deleted after processing | Yes, tested. At once, and the cleanup tries again if the store did not confirm it |
 | Expenses are stored on a server | Yes. Only a demo build keeps them in the browser |
-| Tenants are isolated | Built and tested, also on staging. Gate S is still open |
+| Tenants are isolated | Built and tested, also on staging. Of Gate S only the reviewer's sign-off is open |
 
 **Hard rule (approved).** No screen, document or message may say raw files are removed until the backend enforces it
 and the tests below pass. Until then, use planned wording.
@@ -52,8 +52,8 @@ It runs in the API, at the start and then every 5 minutes, and does three things
 3. **Looks at the bucket itself once an hour.** A file that no waiting upload knows is deleted after an hour. That covers a
    file that arrived after its own deletion, and one that a restored database backup has forgotten.
 
-`GET /health/cleanup` answers 503 when a file is more than an hour over its limit, or when no run has finished for an hour. An uptime
-monitor on that address is the alert of rule 6. **To do before Gate S:** set one up.
+`GET /health/cleanup` answers 503 when a file is more than an hour over its limit, or when no run has finished for an hour. The
+workflow **Monitor** asks it every three hours and opens an issue, which is the alert of rule 6.
 
 Known limit: the cleanup lives in the API. While the API is off, nothing is deleted. It catches up when it starts.
 

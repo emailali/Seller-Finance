@@ -10,4 +10,4 @@ Reconciles Amazon.ae and Noon sales, fees and payouts in AED.
 | `tests/` | Tests that cross services: tenant isolation, contract, end to end. See its README | Database, backend and contract tests written. CI in `.github/workflows/ci.yml` |
 | `docs/` | Source of truth. Read `IMPLEMENTATION_TRACKER.md` first | Written |
 
-**Demo and staging only.** No real seller data until Gate S passes. See `docs/SECURITY_THREAT_MODEL.md`.
+**Staging only.** No real seller data until Gate S passes. See `docs/RELEASE_SIGN_OFF.md`.
