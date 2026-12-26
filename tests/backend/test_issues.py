@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from app.errors import AppError
+from app.identity import Account
 from app.issues import PER_ORGANIZATION, PER_PERSON, IssueLimits
 from app.mail import ISSUES_PER_DAY, LEADS_PER_DAY, LINKS_PER_DAY
 from app.redaction import redact
@@ -80,13 +81,15 @@ def test_the_same_report_again_has_the_same_key(mailbox, owner_browser):
 
 
 def test_the_email_address_is_added_only_when_asked_for(mailbox, owner_browser, api, monkeypatch):
-    monkeypatch.setattr(api.state.identity_provider, "emails", lambda ids: {one: "member@example.com" for one in ids})
+    monkeypatch.setattr(
+        api.state.identity_provider, "accounts", lambda ids: {one: Account("member@example.com") for one in ids}
+    )
     assert owner_browser.post("/v1/issues", json=issue()).status_code == 202
     assert owner_browser.post("/v1/issues", json=issue(wants_answer=True)).status_code == 202
     without, with_address = (sent for sent, _ in mailbox.sent)
     assert "member@example.com" not in json.dumps(without)
     assert with_address["reply_to"] == "member@example.com"
-    monkeypatch.setattr(api.state.identity_provider, "emails", lambda ids: {})
+    monkeypatch.setattr(api.state.identity_provider, "accounts", lambda ids: {})
     response = owner_browser.post("/v1/issues", json=issue(wants_answer=True))
     assert (response.status_code, len(mailbox.sent)) == (503, 2)
     assert "send it without an answer" in response.json()["detail"]
@@ -94,6 +97,7 @@ def test_the_email_address_is_added_only_when_asked_for(mailbox, owner_browser, 
 
 def test_a_viewer_may_report_and_a_stranger_may_not(mailbox, browser, join):
     viewer = join("viewer")
+    mailbox.sent.clear()  # the viewer was told that they were added
     assert viewer.post("/v1/issues", json=issue()).status_code == 202
     assert browser().post("/v1/issues", json=issue()).status_code == 401
     assert len(mailbox.sent) == 1
@@ -101,6 +105,7 @@ def test_a_viewer_may_report_and_a_stranger_may_not(mailbox, browser, join):
 
 def test_without_a_workspace(mailbox, browser, join, owner_browser):
     viewer = join("viewer")
+    mailbox.sent.clear()
     assert owner_browser.delete(f"/v1/members/{viewer.user_id}").status_code == 204
     response = viewer.post("/v1/issues", json=issue())
     assert response.status_code in (401, 409)

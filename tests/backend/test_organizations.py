@@ -1,11 +1,14 @@
 """Organizations, members and roles, through the real API and a real database."""
 
+import shlex
 import uuid
 
 import pytest
 from app.errors import AppError
+from app.issues import REQUESTS_PER_PERSON
 from app.sessions import CurrentMember, CurrentOwner
 from psycopg import sql
+from test_leads import Mailbox
 
 
 def refused(response, status: int, text: str = "") -> None:
@@ -254,3 +257,76 @@ def test_error_in_an_endpoint_undoes_its_work(api, owner, owner_browser):
         "select count(*) from app.products where organization_id = %s", [owner_browser.organization_id]
     ).fetchone()[0]
     assert saved == 0
+
+
+# Someone who has an account and no organization asks for one
+
+
+@pytest.fixture
+def mailbox(api):
+    box = Mailbox(api)
+    yield box
+    api.state.mail = None
+
+
+@pytest.fixture
+def newcomer(browser):
+    person = browser()
+    person.sign_in("newcomer@example.com")
+    return person
+
+
+def request_organization(person, name="Mona's shop; rm -rf / $(id)"):
+    return person.post("/v1/organization-requests", json={"name": name})
+
+
+def test_a_request_reaches_the_product_owner_and_creates_nothing(owner, mailbox, newcomer):
+    before = owner.execute("select count(*) from app.organizations").fetchone()
+    response = request_organization(newcomer)
+    assert (response.status_code, response.json()) == (202, {"requested": True})
+    [(sent, _)] = mailbox.sent
+    assert (sent["to"], sent["reply_to"]) == (["owner@example.com"], "newcomer@example.com")
+    [command] = [line for line in sent["text"].splitlines() if line.startswith("python -m app.admin")]
+    assert shlex.split(command)[3:] == [
+        "create-organization",
+        "--name=Mona's shop; rm -rf / $(id)",
+        "--owner-email=newcomer@example.com",
+    ], "whoever pastes it into a shell runs one command and nothing that the person typed"
+    assert owner.execute("select count(*) from app.organizations").fetchone() == before
+    assert newcomer.get("/v1/auth/me").json()["organizations"] == []
+
+
+def test_a_name_stays_on_one_line(mailbox, newcomer):
+    assert request_organization(newcomer, "Shop\nEmail: someone@else.example").status_code == 202
+    assert "Business: Shop Email: someone@else.example\n" in mailbox.sent[0][0]["text"]
+    for name in ("", "   ", "x" * 121, "a\x00b", "a\x1bb"):
+        assert request_organization(newcomer, name).status_code == 422
+
+
+def test_who_may_ask_for_an_organization(mailbox, browser, owner_browser, newcomer):
+    refused(request_organization(owner_browser), 409, "already have a workspace")
+    refused(request_organization(browser()), 401)
+    response = newcomer.post("/v1/organization-requests", json={"name": "X"}, headers={"X-CSRF-Token": "wrong"})
+    refused(response, 403)
+    assert mailbox.sent == []
+
+
+def test_requests_have_a_limit(mailbox, newcomer, browser):
+    for _ in range(REQUESTS_PER_PERSON):
+        assert request_organization(newcomer).status_code == 202
+    refused(request_organization(newcomer), 429, "asked for a workspace already")
+    other = browser()
+    other.sign_in("other-newcomer@example.com")
+    assert request_organization(other).status_code == 202
+
+
+def test_a_request_that_does_not_go_out_is_not_called_sent(mailbox, newcomer, provider, api):
+    mailbox.status = 403
+    refused(request_organization(newcomer), 503, "was not sent")
+    provider.down, mailbox.status = True, 200
+    refused(request_organization(newcomer), 503)
+    assert len(mailbox.sent) == 1
+
+
+def test_a_request_without_an_email_service(newcomer):
+    refused(request_organization(newcomer), 503, "email is not set up")

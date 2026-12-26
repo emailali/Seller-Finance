@@ -1,6 +1,6 @@
 import {
   checkAddedMember, checkAnalytics, checkExpense, checkMembers, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
-  checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
+  checkMarketplaceAccounts, checkMe, checkOverview, checkPasswordSaved, checkUpload, checkUploadFile, checkUploadList, checkValidation,
   checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
 import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts } from "./contract-reports";
@@ -8,7 +8,7 @@ import type { Issue } from "./issues";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
+  AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
   Classification, HeldRows, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
   FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage,
@@ -83,8 +83,10 @@ export interface SessionApi {
   chooseOrganization(id: string): Promise<Me>;
   /** Resolves the same way whether or not there is an account. */
   requestPasswordLink(email: string): Promise<void>;
-  /** Signs the person out everywhere. */
-  setPassword(token: string, password: string): Promise<void>;
+  /** Signs the person out everywhere, and then in again here. */
+  setPassword(token: string, password: string): Promise<PasswordSaved>;
+  /** For someone without an organization. It creates nothing: it asks the product owner to. */
+  requestOrganization(name: string): Promise<void>;
   /** Calls `listener` when the server says that the session is over. Returns a function that stops it. */
   onSessionEnded(listener: () => void): () => void;
 }
@@ -137,6 +139,8 @@ export interface TeamApi {
   members(): Promise<TeamMember[]>;
   addMember(email: string, role: TeamMember["role"]): Promise<AddedMember>;
   removeMember(userId: string): Promise<void>;
+  /** Emails a new link to someone who has not used theirs. */
+  inviteAgain(userId: string): Promise<void>;
 }
 
 /** Problems that people report from the bottom of a page. */
@@ -310,12 +314,19 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
 
     members: () => request("/v1/members", checkMembers),
     addMember: (email, role) => request("/v1/members", checkAddedMember, { method: "POST", body: { email, role } }),
+    inviteAgain: (userId) =>
+      send(`/v1/members/${encodeURIComponent(userId)}/invitation`, { method: "POST" }).then(() => undefined),
     removeMember: (userId) => send(`/v1/members/${encodeURIComponent(userId)}`, { method: "DELETE" }).then(() => undefined),
 
     requestPasswordLink: (email) =>
       send("/v1/auth/password-link", { method: "POST", body: { email } }).then(() => undefined),
     setPassword: (token, password) =>
-      send("/v1/auth/password", { method: "POST", body: { token, password } }).then(() => undefined),
+      request("/v1/auth/password", checkPasswordSaved, { method: "POST", body: { token, password } }).then((saved) => {
+        if (saved.me) remember(saved.me);
+        return saved;
+      }),
+    requestOrganization: (name) =>
+      send("/v1/organization-requests", { method: "POST", body: { name } }).then(() => undefined),
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
       request("/v1/auth/login", checkMe, { method: "POST", body: { email, password } }).then(remember),

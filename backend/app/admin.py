@@ -21,7 +21,7 @@ from app.database import Database, set_context
 from app.errors import AppError, describe_problems
 from app.identity import Identity, IdentityProvider, IdentityUnavailable, PasswordLink, build_identity_provider
 from app.mail import NotEmailed, build_mail
-from app.passwords import send_invitation
+from app.passwords import send_invitation, send_notice
 from app.requests import RequestBody, not_blank, storable
 from app.settings import SettingsError, load_settings
 
@@ -39,7 +39,8 @@ def _checked(name: str, owner_email: str) -> NewOrganization:
     raise AppError(describe_problems(problems))
 
 
-Invite = Callable[[str, PasswordLink, str], None]
+# The email, the user, the link if they need one, and the name of the organization.
+Invite = Callable[[str, UUID, PasswordLink | None, str], None]
 
 
 def create_organization(
@@ -47,7 +48,7 @@ def create_organization(
 ) -> UUID:
     """The organization, its first owner and the audit event are saved together or not at all.
 
-    `invite` emails someone without an account, who then gets one. Without it the account must exist.
+    `invite` emails the owner. Someone without an account gets one. Without `invite` the account must exist.
     """
     asked = _checked(name, owner_email)
     try:
@@ -63,6 +64,11 @@ def create_organization(
         except IdentityUnavailable:
             raise AppError("Supabase Auth did not create the account. Nothing was created.") from None
         owner = Identity(link.user_id)
+    elif owner.pending and invite is not None:
+        try:
+            link = provider.password_link(asked.owner_email)
+        except IdentityUnavailable:
+            raise AppError("Supabase Auth did not answer. Nothing was created.") from None
     with database.user_transaction(owner.user_id) as connection:
         same = connection.execute(
             """select from app.organizations as organization
@@ -78,8 +84,8 @@ def create_organization(
         set_context(connection, owner.user_id, organization_id)
         # The actor is the owner, because the database accepts no other. `by` says who really did it.
         record(connection, organization_id, owner.user_id, "organization.created", details={"by": "admin_command"})
-    if link and invite:
-        invite(asked.owner_email, link, asked.name)
+    if invite:
+        invite(asked.owner_email, owner.user_id, link, asked.name)
     return organization_id
 
 
@@ -109,15 +115,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         database.open()
         mail = build_mail(settings)
 
-        def invite(email: str, link: PasswordLink, organization: str) -> None:
+        def invite(email: str, user_id: UUID, link: PasswordLink | None, organization: str) -> None:
             assert mail
             try:
-                send_invitation(mail, settings, email, link, organization)
-                print("The owner had no account. They got one, and an email to choose a password.")
+                if link:
+                    send_invitation(mail, settings, email, link, organization)
+                    print("The owner had no password yet. They got an email to choose one.")
+                else:
+                    send_notice(mail, settings, email, user_id, organization)
+                    print("The owner had an account. They got an email that the workspace is ready.")
             except NotEmailed as failure:
                 print(
-                    f"The owner has an account now, but no email: {failure.reason}. Ask them to choose"
-                    ' "Forgot your password?" on the sign-in page.'
+                    f"The owner got no email: {failure.reason}. Tell them to open the sign-in page. If they have no"
+                    ' password, "Forgot your password?" sends them a link.'
                 )
 
         try:

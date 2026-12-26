@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { AuthLinkCatcher } from "@/components/session/auth-link-catcher";
 import { Theme } from "@/components/theme";
 import { BRAND } from "@/lib/navigation";
 import { SITE_URL } from "@/lib/site";
@@ -22,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <body>
+        <AuthLinkCatcher />
         <Theme>{children}</Theme>
       </body>
     </html>

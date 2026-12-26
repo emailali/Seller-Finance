@@ -1,8 +1,9 @@
 """Runs the real API for the contract tests in frontend/contract-tests. Never deploy this file.
 
-It is the app from backend/app with a real, local database and the development sign-in. The additions are three
+It is the app from backend/app with a real, local database and the development sign-in. The additions are four
 addresses outside the API. /test/break and /test/repair take away and give back the API's right to read expenses, so
-that a request can fail with a genuine 500. /test/organization does what an administrator does with app/admin.py.
+that a request can fail with a genuine 500. /test/organization does what an administrator does with app/admin.py, and
+/test/link gives the token that an email would hold.
 """
 
 import os
@@ -46,6 +47,9 @@ def with_test_addresses(app: FastAPI, owner: psycopg.Connection) -> ASGIApp:
                 asked["email"][0],
             )
             await PlainTextResponse(str(organization_id))(scope, receive, send)
+        elif scope["type"] == "http" and scope["path"] == "/test/link":
+            link = app.state.identity_provider.password_link(parse_qs(scope["query_string"].decode())["email"][0])
+            await PlainTextResponse(link.token)(scope, receive, send)
         else:
             await app(scope, receive, send)
 

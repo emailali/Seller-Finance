@@ -3,7 +3,9 @@
 Emails and passwords pass through here. Neither is stored in the app schema or written to a log.
 """
 
+import base64
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -27,7 +29,16 @@ for _name in ("httpx2", "httpcore2"):
 
 @dataclass(frozen=True)
 class Identity:
+    """`pending` means that this person never opened a link that we or Supabase sent them, so they have no password."""
+
     user_id: UUID
+    pending: bool = False
+
+
+@dataclass(frozen=True)
+class Account:
+    email: str = field(repr=False)
+    pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,8 +75,8 @@ class IdentityProvider(Protocol):
         """The account with exactly this email, or None. Raises IdentityUnavailable."""
         ...
 
-    def emails(self, user_ids: Collection[UUID]) -> dict[UUID, str]:
-        """Current emails, to show and never to store. Leaves out what cannot be read in time. Does not raise."""
+    def accounts(self, user_ids: Collection[UUID]) -> dict[UUID, Account]:
+        """With current emails, to show and never to store. Leaves out what cannot be read in time. Does not raise."""
         ...
 
     def password_link(self, email: str) -> PasswordLink | None:
@@ -77,7 +88,10 @@ class IdentityProvider(Protocol):
         ...
 
     def set_password(self, token: str, password: SecretStr) -> PasswordSet | None:
-        """Uses the token up. None if it is wrong, old or used. Raises PasswordRefused and IdentityUnavailable."""
+        """Uses the token up. None if it is wrong, old or used. Raises PasswordRefused and IdentityUnavailable.
+
+        `token` is one of a `PasswordLink`, or the access token that a link of the provider's own emails ends in.
+        """
         ...
 
 
@@ -103,8 +117,8 @@ class DevelopmentIdentityProvider:
         self._emails[user_id] = email
         return Identity(user_id)
 
-    def emails(self, user_ids: Collection[UUID]) -> dict[UUID, str]:
-        return {user_id: self._emails[user_id] for user_id in user_ids if user_id in self._emails}
+    def accounts(self, user_ids: Collection[UUID]) -> dict[UUID, Account]:
+        return {user_id: Account(self._emails[user_id]) for user_id in user_ids if user_id in self._emails}
 
     def password_link(self, email: str) -> PasswordLink:
         token = secrets.token_hex(28)
@@ -122,10 +136,12 @@ class DevelopmentIdentityProvider:
 # Supabase tells these apart. The person who signs in is told the same for all of them.
 _REFUSED = {"invalid_credentials", "email_not_confirmed", "user_banned"}
 _USED_UP = {"otp_expired", "user_not_found", "user_banned"}
+_OVER = {"bad_jwt", "session_not_found", "session_expired", "no_authorization", "user_not_found", "user_banned"}
+_ACCESS_TOKEN = re.compile(r"[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
 _ERROR_CODE = re.compile(r"[a-z0-9_]{1,60}")
 _PAGE_SIZE = 100
 _MAX_PAGES = 20
-_EMAILS_SECONDS = 4.0
+_ACCOUNTS_SECONDS = 4.0
 
 
 class SupabaseIdentityProvider:
@@ -172,19 +188,19 @@ class SupabaseIdentityProvider:
                 users = response.json()["users"]
                 for user in users:
                     if (user.get("email") or "").lower() == email.lower():
-                        return Identity(UUID(user["id"]))
+                        return Identity(UUID(user["id"]), pending=_is_pending(user))
             if not users:
                 return None
         logger.error("Too many Supabase users match one search")
         raise IdentityUnavailable
 
-    def emails(self, user_ids: Collection[UUID]) -> dict[UUID, str]:
-        searches = {user_id: self._workers.submit(self._email, user_id) for user_id in user_ids}
-        done, late = wait(searches.values(), timeout=_EMAILS_SECONDS)
+    def accounts(self, user_ids: Collection[UUID]) -> dict[UUID, Account]:
+        searches = {user_id: self._workers.submit(self._account, user_id) for user_id in user_ids}
+        done, late = wait(searches.values(), timeout=_ACCOUNTS_SECONDS)
         for search in late:
             search.cancel()
         found = {user_id: search.result() for user_id, search in searches.items() if search in done}
-        return {user_id: email for user_id, email in found.items() if email}
+        return {user_id: account for user_id, account in found.items() if account}
 
     def password_link(self, email: str) -> PasswordLink | None:
         response = self._send("POST", "/admin/generate_link", json={"type": "recovery", "email": email})
@@ -202,27 +218,59 @@ class SupabaseIdentityProvider:
             return PasswordLink(UUID(body["id"]), str(body["hashed_token"]))
 
     def set_password(self, token: str, password: SecretStr) -> PasswordSet | None:
-        # "email" stands for both kinds of token. The answer also holds a session of Supabase, which is dropped.
-        response = self._send("POST", "/verify", json={"type": "email", "token_hash": token})
-        if response.status_code in (400, 403, 404) and _error_code(response) in _USED_UP:
+        is_access_token = _ACCESS_TOKEN.fullmatch(token) is not None
+        found = self._from_access_token(token) if is_access_token else self._from_link_token(token)
+        if found is None:
             return None
-        with _expecting_a_user(response):
-            user = response.json()["user"]
-            found = PasswordSet(UUID(user["id"]), str(user["email"]))
         response = self._send("PUT", f"/admin/users/{found.user_id}", json={"password": password.get_secret_value()})
         if response.status_code == 422 and _error_code(response) in {"weak_password", "validation_failed"}:
             raise PasswordRefused
         with _expecting_a_user(response):
             UUID(response.json()["id"])
+        if is_access_token:
+            self._end_access(token, found.user_id)
         return found
 
-    def _email(self, user_id: UUID) -> str | None:
+    def _from_link_token(self, token: str) -> PasswordSet | None:
+        # "email" stands for both kinds of token. The answer also holds a session of Supabase, which is dropped.
+        response = self._send("POST", "/verify", json={"type": "email", "token_hash": token})
+        if response.status_code in (400, 403, 404) and _error_code(response) in _USED_UP:
+            return None
+        with _expecting_a_user(response):
+            return _changed(response.json()["user"])
+
+    def _from_access_token(self, token: str) -> PasswordSet | None:
+        """The links in Supabase's own emails are used up when they are opened, and lead to us with an access token."""
+        response = self._send("GET", "/user", headers={"Authorization": f"Bearer {token}"})
+        if response.status_code in (401, 403, 404) and _error_code(response) in _OVER:
+            return None
+        with _expecting_a_user(response):
+            found = _changed(response.json())
+            if not _came_from_a_link(token):
+                logger.error("An access token that did not come from a link was offered for a password")
+                return None
+            return found
+
+    def _end_access(self, token: str, user_id: UUID) -> None:
+        """So that the same link cannot set a second password within its hour."""
+        try:
+            response = self._send(
+                "POST", "/logout", params={"scope": "global"}, headers={"Authorization": f"Bearer {token}"}
+            )
+        except IdentityUnavailable:
+            logger.error("The link of user %s may still work until it expires", user_id)
+            return
+        if response.status_code != 204 and _error_code(response) not in _OVER:
+            logger.error("The link of user %s may still work: %s", user_id, _error_code(response))
+
+    def _account(self, user_id: UUID) -> Account | None:
         try:
             response = self._send("GET", f"/admin/users/{user_id}")
             if response.status_code == 404:
                 return None  # the account was deleted
             with _expecting_a_user(response):
-                return str(response.json()["email"])
+                user = response.json()
+                return Account(str(user["email"]), pending=_is_pending(user)) if user["email"] else None
         except IdentityUnavailable:
             return None
 
@@ -233,6 +281,21 @@ class SupabaseIdentityProvider:
             # Only the type: the message can hold the address, and the address can hold an email.
             logger.error("Supabase Auth did not answer: %s", type(error).__name__)
             raise IdentityUnavailable from None
+
+
+def _changed(user: dict[str, Any]) -> PasswordSet:
+    return PasswordSet(UUID(user["id"]), str(user["email"]))
+
+
+def _is_pending(user: dict[str, Any]) -> bool:
+    return not user.get("email_confirmed_at")
+
+
+def _came_from_a_link(token: str) -> bool:
+    """Read only after Supabase accepted the token. One from a sign-in with a password must not change that password."""
+    claims = token.split(".")[1]
+    methods = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["amr"]
+    return bool(methods) and all(one["method"] in {"otp", "recovery", "invite", "magiclink"} for one in methods)
 
 
 def _error_code(response: httpx2.Response) -> str:

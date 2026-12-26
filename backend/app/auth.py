@@ -75,6 +75,21 @@ def identity_unavailable() -> AppError:
     return AppError("Sign-in is not available right now. Please try again in a moment.", 503)
 
 
+def enter(request: Request, response: Response, sessions: Sessions, user_id: UUID) -> Me:
+    """Signs a person in whose identity was just checked. The session that this browser had before ends."""
+    previous = sessions.find(request.cookies.get(COOKIE))
+    if previous is not None:
+        with previous.transaction() as connection:
+            end_session(connection, previous.id)
+    token, session = sessions.start(user_id)
+    if session.organization_id is not None:
+        with session.database.tenant_transaction(session.user_id, session.organization_id) as connection:
+            record(connection, session.organization_id, session.user_id, "auth.signed_in")
+    me = describe(session)
+    set_session_cookie(response, token, sessions.cookie_seconds())
+    return me
+
+
 def describe(session: Session) -> Me:
     with session.transaction() as connection:
         rows = connection.execute(
@@ -118,18 +133,7 @@ def login(
     if identity is None:
         raise AppError("The email or password is not correct.", 401)
     attempt.succeeded()
-
-    previous = sessions.find(request.cookies.get(COOKIE))
-    if previous is not None:
-        with previous.transaction() as connection:
-            end_session(connection, previous.id)
-
-    token, session = sessions.start(identity.user_id)
-    if session.organization_id is not None:
-        with session.database.tenant_transaction(session.user_id, session.organization_id) as connection:
-            record(connection, session.organization_id, session.user_id, "auth.signed_in")
-    set_session_cookie(response, token, sessions.cookie_seconds())
-    return describe(session)
+    return enter(request, response, sessions, identity.user_id)
 
 
 @router.get("/me")

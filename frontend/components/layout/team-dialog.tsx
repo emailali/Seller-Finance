@@ -17,10 +17,11 @@ const field =
   "h-9 w-full rounded-md border border-input bg-card px-2.5 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm";
 
 function added({ email, invitation }: AddedMember): string {
-  if (invitation === "sent") return `${email} was added. We emailed them a link to choose a password.`;
+  if (invitation === "link") return `${email} was added. We emailed them a link to choose a password.`;
+  if (invitation === "notice") return `${email} was added. They have an account, so we emailed them where to sign in.`;
   if (invitation === "not_sent")
     return `${email} was added, but the email did not go out. Ask them to choose “Forgot your password?” on the sign-in page.`;
-  return `${email} was added, and can sign in with the account they have.`;
+  return `${email} was added. This server sends no emails, so please tell them.`;
 }
 
 export function TeamDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -77,8 +78,21 @@ function Team() {
               <li key={member.user_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 text-sm">
                 <span className="min-w-0 flex-1 basis-40">
                   <span className="block break-all">{name}{isMe && " (you)"}</span>
-                  <span className="block text-xs text-muted-foreground">{ROLE_LABEL[member.role]}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {ROLE_LABEL[member.role]}{member.pending && ", has not chosen a password yet"}
+                  </span>
                 </span>
+                {isOwner && member.pending && removing !== member.user_id && (
+                  <Button
+                    variant="outline" size="sm" aria-disabled={busy} aria-label={`Send ${name} a new link`}
+                    onClick={() => void run(async () => {
+                      await teamApi!.inviteAgain(member.user_id);
+                      return `We emailed ${name} a new link. It works once, usually for one hour.`;
+                    })}
+                  >
+                    Send a new link
+                  </Button>
+                )}
                 {isOwner && !isMe && (removing === member.user_id ? (
                   <span className="flex gap-2">
                     <Button

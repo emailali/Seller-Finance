@@ -139,11 +139,11 @@ def test_an_owner_without_an_account_is_invited(owner, database, provider, email
     """The account and the organization exist before the email goes out, so its link always leads somewhere."""
     sent = []
 
-    def invite(to, link, organization):
+    def invite(to, user_id, link, organization):
         (workspaces,) = owner.execute(
-            "select count(*) from app.organization_members where user_id = %s", [link.user_id]
+            "select count(*) from app.organization_members where user_id = %s", [user_id]
         ).fetchone()
-        sent.append((to, provider.tokens[link.token], organization, workspaces))
+        sent.append((to, link and provider.tokens[link.token], organization, workspaces))
 
     provider.unknown = email
     with pytest.raises(AppError, match="Create the user in Supabase first"):
@@ -152,7 +152,10 @@ def test_an_owner_without_an_account_is_invited(owner, database, provider, email
     admin.create_organization(database, provider, "Example", email, invite)
     assert sent == [(email, email, "Example", 1)]
     admin.create_organization(database, provider, "Example", f"other-{email}", invite)
-    assert len(sent) == 1, "someone who has an account needs no link"
+    assert sent[1:] == [(f"other-{email}", None, "Example", 1)], "someone who has an account needs no link"
+    provider.pending.add(f"other-{email}")
+    admin.create_organization(database, provider, "Second", f"other-{email}", invite)
+    assert sent[2][1] == f"other-{email}", "except if they never chose a password"
 
 
 def test_no_organization_when_the_account_cannot_be_made(owner, database, provider, email, monkeypatch):

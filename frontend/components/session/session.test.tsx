@@ -25,6 +25,8 @@ class Server {
   organizations = [A];
   session: { active: string | null; token: string } | null = null;
   down = false;
+  refuseRequest = false;
+  requested: string[] = [];
   created: { organization: string | null; key: string | null; csrf: string | null; body: Record<string, unknown> }[] = [];
   private logins = 0;
 
@@ -35,7 +37,7 @@ class Server {
   me() {
     return {
       user: { id: "user-1" }, organizations: this.organizations,
-      active_organization_id: this.session!.active, csrf_token: this.session!.token,
+      active_organization_id: this.organizations.some(({ id }) => id === this.session!.active) ? this.session!.active : null, csrf_token: this.session!.token,
     };
   }
 
@@ -63,6 +65,11 @@ class Server {
     if (call === "POST /v1/auth/logout") {
       this.session = null;
       return new Response(null, { status: 204 });
+    }
+    if (call === "POST /v1/organization-requests") {
+      if (this.refuseRequest) return json(503, { detail: "Your request was not sent: the email service did not answer." });
+      this.requested.push(body.name);
+      return json(202, { requested: true });
     }
     const saved = {
       id: "e1", amount: "10.00", vat_amount: null, date: todayInUae(), category: "Rent", note: "",
@@ -172,7 +179,7 @@ test("a person in two organizations chooses one, and switching drops the data of
   server.organizations = [A, B];
   const user = open();
   await signIn(user);
-  await screen.findByText("Choose an organization");
+  await screen.findByText("Choose a workspace");
   await user.click(screen.getByRole("button", { name: /Alpha Trading/ }));
   await workspace("Alpha Trading");
   let drawer = await openDrawer(user);
@@ -233,15 +240,54 @@ test("a sign-out that did not reach the server is not shown as done", async () =
   await workspace("Alpha Trading");
 });
 
-test("an account without an organization and a server that is down are both explained", async () => {
-  server.organizations = [];
-  server.signIn(null);
+test("a server that is down is explained, and trying again goes on", async () => {
+  server.signIn();
   server.down = true;
   const user = open();
   await screen.findByText(/did not answer/);
   server.down = false;
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByText("No organization yet");
+  await workspace("Alpha Trading");
+});
+
+const NO_WORKSPACE = "You are signed in, but not in a workspace yet";
+
+test("an account without a workspace can look again, and gets in once an owner added it", async () => {
+  server.organizations = [];
+  server.signIn(null);
+  const user = open();
+  await screen.findByRole("heading", { name: NO_WORKSPACE });
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText("Nobody has added you yet.");
+  server.organizations = [B];
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await workspace("Beta Stores");
+  assert.equal(server.session!.active, B.id, "the server knows too, so every page has figures");
+});
+
+test("an account without a workspace can ask for one, and a request that fails keeps the name", async () => {
+  server.organizations = [];
+  server.signIn(null);
+  const user = open();
+  await user.type(await screen.findByLabelText("Name of your business"), "Mona Trading");
+  server.refuseRequest = true;
+  await user.click(screen.getByRole("button", { name: "Ask for a workspace" }));
+  await screen.findByText(/was not sent/);
+  assert.equal(screen.getByLabelText<HTMLInputElement>("Name of your business").value, "Mona Trading");
+  server.refuseRequest = false;
+  await user.click(screen.getByRole("button", { name: "Ask for a workspace" }));
+  await screen.findByText(/We have your request/);
+  assert.deepEqual(server.requested, ["Mona Trading"]);
+  assert.equal(screen.queryByLabelText("Name of your business"), null);
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByLabelText("Password");
+});
+
+test("someone who was removed from the workspace they used goes on in the only one left", async () => {
+  server.organizations = [B];
+  server.signIn("org-that-removed-them");
+  open();
+  await workspace("Beta Stores");
 });
 
 test("without reports the Overview shows real expenses and no other figure", async () => {

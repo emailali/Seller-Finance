@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 PER_PERSON = 5
 PER_ORGANIZATION = 10
+REQUESTS_PER_PERSON = 2
 WINDOW_SECONDS = 60 * 60
 
 IssueKind = Literal["wrong_figure", "upload", "not_working", "unclear", "other"]
@@ -71,11 +72,19 @@ class IssueLimits:
             WINDOW_SECONDS,
             "Too many reports in one hour. Please copy yours and try again later.",
         )
+        self._count_email("Too many reports today. Please copy yours and try again tomorrow.")
+
+    def count_organization_request(self, user_id: UUID) -> None:
+        """These share the day with the reports, because both go to the product owner."""
         self._counts.take(
-            {("day", "all"): ISSUES_PER_DAY},
+            {("organization-request", str(user_id)): REQUESTS_PER_PERSON},
             DAY_SECONDS,
-            "Too many reports today. Please copy yours and try again tomorrow.",
+            "You asked for a workspace already. We will answer by email.",
         )
+        self._count_email("Too many requests today. Please try again tomorrow.")
+
+    def _count_email(self, problem: str) -> None:
+        self._counts.take({("day", "all"): ISSUES_PER_DAY}, DAY_SECONDS, problem)
 
 
 router = APIRouter(prefix="/v1/issues", tags=["issues"])
@@ -95,7 +104,8 @@ def report_issue(
     limits.count(session.user_id, session.organization_id)
     answer_to = None
     if body.wants_answer:
-        answer_to = provider.emails([session.user_id]).get(session.user_id)
+        account = provider.accounts([session.user_id]).get(session.user_id)
+        answer_to = account.email if account else None
         if answer_to is None:
             raise AppError("Your email address cannot be read right now. Try again, or send it without an answer.", 503)
     mail: Mail | None = request.app.state.mail

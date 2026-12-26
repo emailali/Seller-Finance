@@ -8,7 +8,7 @@ import {
 import {
   EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
   type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OrderDetail, type OrderPage,
-  type OverviewResponse, type Preview, type TeamMember, type Upload,
+  type OverviewResponse, type PasswordSaved, type Preview, type TeamMember, type Upload,
   type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
 
@@ -177,12 +177,20 @@ export function checkMe(value: unknown): Me {
   return value as Me;
 }
 
+export function checkPasswordSaved(value: unknown): PasswordSaved {
+  const saved = object(value, "password");
+  if (saved.me !== null) checkMe(saved.me);
+  if (typeof saved.other_devices_signed_out !== "boolean") fail("password.other_devices_signed_out");
+  return value as PasswordSaved;
+}
+
 function checkMember(value: unknown): TeamMember {
   const member = object(value, "member");
   text(member.user_id, "member.user_id");
   if (member.email !== null) text(member.email, "member.email");
   oneOf(member.role, ROLES, "member.role");
   text(member.added_at, "member.added_at");
+  if (typeof member.pending !== "boolean") fail("member.pending");
   return value as TeamMember;
 }
 
@@ -190,7 +198,7 @@ export const checkMembers = (value: unknown): TeamMember[] => list(value, "membe
 
 export function checkAddedMember(value: unknown): AddedMember {
   const { invitation } = object(value, "member");
-  if (invitation !== null) oneOf(invitation, ["sent", "not_sent"], "member.invitation");
+  if (invitation !== null) oneOf(invitation, ["link", "notice", "not_sent"], "member.invitation");
   return checkMember(value) as AddedMember;
 }
 

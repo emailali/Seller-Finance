@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from app.admin import create_organization
 from app.database import Database
-from app.identity import Identity, IdentityUnavailable, PasswordLink, PasswordRefused, PasswordSet
+from app.identity import Account, Identity, IdentityUnavailable, PasswordLink, PasswordRefused, PasswordSet
 from app.main import create_app
 from app.raw_files import LocalRawFiles
 from app.settings import Settings, load_settings
@@ -83,6 +83,7 @@ class FakeIdentityProvider:
         self.asked: list[tuple[str, str | None]] = []
         self.tokens: dict[str, str] = {}
         self.passwords: dict[str, str] = {}
+        self.pending: set[str] = set()  # accounts that never opened a link
 
     def verify_password(self, email: str, password: SecretStr, client_ip: str | None = None) -> Identity | None:
         self.asked.append((email, client_ip))
@@ -97,10 +98,14 @@ class FakeIdentityProvider:
     def find_user(self, email: str) -> Identity | None:
         if self.down:
             raise IdentityUnavailable
-        return None if email == self.unknown else Identity(self.users.setdefault(email, uuid.uuid4()))
+        if email == self.unknown:
+            return None
+        return Identity(self.users.setdefault(email, uuid.uuid4()), pending=email in self.pending)
 
-    def emails(self, user_ids) -> dict[uuid.UUID, str]:
-        return {} if self.down else {id_: email for email, id_ in self.users.items() if id_ in user_ids}
+    def accounts(self, user_ids) -> dict[uuid.UUID, Account]:
+        if self.down:
+            return {}
+        return {id_: Account(email, email in self.pending) for email, id_ in self.users.items() if id_ in user_ids}
 
     def password_link(self, email: str) -> PasswordLink | None:
         identity = self.find_user(email)
@@ -110,6 +115,7 @@ class FakeIdentityProvider:
         if self.down:
             raise IdentityUnavailable
         self.unknown = ""
+        self.pending.add(email)
         return self._link(email, self.users.setdefault(email, uuid.uuid4()))
 
     def _link(self, email: str, user_id: uuid.UUID) -> PasswordLink:
@@ -123,6 +129,7 @@ class FakeIdentityProvider:
         email = self.tokens.pop(token, None)
         if email is None:
             return None
+        self.pending.discard(email)
         if password.get_secret_value() == "easy to guess":
             raise PasswordRefused
         self.passwords[email] = password.get_secret_value()

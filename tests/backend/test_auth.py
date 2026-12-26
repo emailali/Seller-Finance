@@ -4,7 +4,7 @@ import re
 import uuid
 
 import pytest
-from app.identity import DevelopmentIdentityProvider
+from app.identity import Account, DevelopmentIdentityProvider
 from app.main import create_app
 from app.sessions import COOKIE
 from app.settings import load_settings
@@ -22,6 +22,8 @@ CHANGES = [
     ("PUT", f"/v1/expenses/{uuid.uuid4()}", {}),
     ("POST", "/v1/members", {"email": "x@example.com", "role": "viewer"}),
     ("DELETE", f"/v1/members/{uuid.uuid4()}", None),
+    ("POST", f"/v1/members/{uuid.uuid4()}/invitation", None),
+    ("POST", "/v1/organization-requests", {"name": "X"}),
 ]
 
 
@@ -248,7 +250,7 @@ def test_development_provider_is_deterministic():
     assert first == provider.verify_password(EMAIL, SecretStr("local-password")) == provider.find_user(EMAIL)
     assert first != provider.find_user("other@example.com")
     assert provider.verify_password(EMAIL, SecretStr("wrong")) is None
-    assert provider.emails([first.user_id, uuid.uuid4()]) == {first.user_id: EMAIL}
+    assert provider.accounts([first.user_id, uuid.uuid4()]) == {first.user_id: Account(EMAIL)}
 
 
 def test_every_endpoint_needs_a_session(api):

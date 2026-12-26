@@ -137,10 +137,18 @@ export interface TeamMember {
   email: string | null;
   role: Organization["role"];
   added_at: string;
+  /** True for someone who never opened a link to choose a password. */
+  pending: boolean;
 }
 
-/** `invitation` is null for someone who had an account already. */
-export type AddedMember = TeamMember & { invitation: "sent" | "not_sent" | null };
+/** What the person got by email: a link to choose a password, or a notice if they have an account. Null if nothing is sent. */
+export type AddedMember = TeamMember & { invitation: "link" | "notice" | "not_sent" | null };
+
+/** The password is saved in any case. `me` is null if the person must sign in with it themselves. */
+export interface PasswordSaved {
+  me: Me | null;
+  other_devices_signed_out: boolean;
+}
 
 export interface Organization {
   id: string;

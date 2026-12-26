@@ -8,6 +8,15 @@ import { sessionApi, type SessionApi } from "@/lib/api";
 import type { Me, Organization } from "@/lib/types";
 import { ChooseOrganization, NoOrganization, ServerUnavailable, SignIn } from "./session-screens";
 
+const CHANNEL = "ledgerpulse.session";
+
+/** Every tab shares one session, so the others must look it up again. */
+export function tellOtherTabs() {
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.postMessage("changed");
+  channel.close();
+}
+
 interface Session {
   organization: Organization;
   organizations: Organization[];
@@ -37,6 +46,12 @@ interface SessionProviderProps {
   children: React.ReactNode;
 }
 
+/** Someone who was added after signing in, or removed from another organization, has nothing to choose either. */
+async function intoTheOnlyOne(client: SessionApi, me: Me | null): Promise<Me | null> {
+  if (me?.organizations.length !== 1 || me.active_organization_id === me.organizations[0].id) return me;
+  return client.chooseOrganization(me.organizations[0].id);
+}
+
 /** Shows the pages only to someone who is signed in and works in one organization. */
 export function SessionProvider(props: SessionProviderProps) {
   return sessionApi ? <LiveSession client={sessionApi} {...props} /> : props.children;
@@ -50,7 +65,7 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
 
   const lookUp = useCallback(async () => {
     const lookup = ++lookups.current;
-    const next = await client.me().then(
+    const next = await client.me().then((me) => intoTheOnlyOne(client, me)).then(
       (me): State => (me ? { status: "signed-in", me } : { status: "signed-out", ended: false }),
       (cause): State => ({ status: "unavailable", message: cause instanceof Error ? cause.message : "" }),
     );
@@ -63,7 +78,7 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
     void lookUp();
     const stop = client.onSessionEnded(() => setState({ status: "signed-out", ended: true }));
     // Every tab shares one session. Without this, a tab could show one organization and save into another.
-    const channel = new BroadcastChannel("ledgerpulse.session");
+    const channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = () => {
       setState({ status: "loading" });
       void lookUp();
@@ -112,7 +127,8 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
         onForgot={client.requestPasswordLink}
       />
     );
-  if (state.me.organizations.length === 0) return <NoOrganization onSignOut={signOut} />;
+  if (state.me.organizations.length === 0) 
+    return <NoOrganization onCheck={lookUp} onRequest={client.requestOrganization} onSignOut={signOut} />;
   if (!organization)
     return (
       <ChooseOrganization organizations={state.me.organizations} onChoose={chooseOrganization} onSignOut={signOut} />

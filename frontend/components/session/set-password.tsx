@@ -1,31 +1,49 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, sessionApi } from "@/lib/api";
+import { readAuthLink } from "@/lib/auth-link";
+import type { PasswordSaved } from "@/lib/types";
+import { tellOtherTabs } from "./session-provider";
 import { LinkForm, Problem, Screen, useAction } from "./session-screens";
 
 const SHORTEST = 12;
 
-/** The token is behind the # of the address, so no server and no other site ever sees it there. */
+const NO_LINK = {
+  used: "The link you opened is not complete, was used already or is too old. A link works once, usually for one hour.",
+  elsewhere: "The link you opened only works in the program that asked for it. Get one from here instead.",
+};
+
+/** Where every link to choose a password leads. What such a link can look like is in lib/auth-link.ts. */
 export function SetPassword() {
   const id = useId();
   const [token, setToken] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [isShown, setIsShown] = useState(false);
   const [step, setStep] = useState<"loading" | "choose" | "ask" | "done">("loading");
+  const [problem, setProblem] = useState<keyof typeof NO_LINK>("used");
+  const [saved, setSaved] = useState<PasswordSaved | null>(null);
+  const router = useRouter();
   const { busy, error, run } = useAction();
 
   useEffect(() => {
     const read = () => {
-      const found = window.location.hash.slice(1);
-      if (found) window.history.replaceState(null, "", window.location.pathname); // not in the history or a screenshot
-      setToken((before) => found || before);
-      setStep((before) => (found ? "choose" : before === "loading" ? "ask" : before));
+      const link = readAuthLink(window.location);
+      // Not in the history or a screenshot. Next.js keeps its own state there.
+      if (link) window.history.replaceState(window.history.state, "", window.location.pathname);
+      if (link && "token" in link) {
+        setToken(link.token);
+        setStep("choose");
+      } else {
+        if (link) setProblem(link.problem);
+        setStep((before) => (link || before === "loading" ? "ask" : before));
+      }
     };
     read();
     window.addEventListener("hashchange", read);
@@ -35,13 +53,20 @@ export function SetPassword() {
   if (step === "loading") return null;
   if (step === "done")
     return (
-      <Screen title="Your password is set" text="Every device was signed out. Sign in with your new password.">
-        <Button asChild className="mt-5 w-full"><Link href="/" prefetch={false}>Sign in</Link></Button>
+      <Screen
+        title="Your password is set"
+        text={saved?.other_devices_signed_out
+          ? "Every other device was signed out."
+          : "Other devices could not be signed out, and stay signed in until their session ends. Contact us if one of them is not yours."}
+      >
+        <Button asChild className="mt-5 w-full">
+          <Link href="/" prefetch={false}>{saved?.me ? "Open the app" : "Sign in with your new password"}</Link>
+        </Button>
       </Screen>
     );
   if (step === "ask" || !token)
     return (
-      <Screen title="Get a new link" text="The link you opened is not complete, was used already or is too old.">
+      <Screen title="Get a new link" text={NO_LINK[problem]}>
         <LinkForm
           onSend={async (email) => {
             if (!sessionApi) throw new Error("This version has no server.");
@@ -59,10 +84,17 @@ export function SetPassword() {
           void run(async () => {
             if (!sessionApi) throw new Error("This version has no server.");
             try {
-              await sessionApi.setPassword(token, password);
+              const result = await sessionApi.setPassword(token, password);
+              setSaved(result);
+              setPassword("");
+              tellOtherTabs();
               setStep("done");
+              if (result.me && result.other_devices_signed_out) router.replace("/");
             } catch (cause) {
-              if (cause instanceof ApiError && cause.status === 410) setStep("ask");
+              if (cause instanceof ApiError && cause.status === 410) {
+                setProblem("used");
+                setStep("ask");
+              }
               throw cause;
             }
           });
@@ -84,7 +116,7 @@ export function SetPassword() {
           </label>
         </div>
         <TactileButton type="submit" aria-disabled={busy} className="w-full hover:bg-primary-hover">
-          {busy ? "Saving…" : "Save password"}
+          {busy ? "Saving…" : "Save password and sign in"}
         </TactileButton>
         <Problem text={error} />
       </form>

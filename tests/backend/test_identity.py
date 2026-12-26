@@ -1,5 +1,6 @@
 """The Supabase provider against scripted answers. Their shapes come from the source of Supabase Auth."""
 
+import base64
 import json
 import logging
 import threading
@@ -8,6 +9,7 @@ import uuid
 import httpx2
 import pytest
 from app.identity import (
+    Account,
     Identity,
     IdentityUnavailable,
     PasswordRefused,
@@ -135,7 +137,10 @@ def test_any_other_answer_is_an_outage(supabase, caplog, answer):
 
 
 def page(*emails: str | None) -> httpx2.Response:
-    users = [{"id": str(uuid.uuid5(USER, email or "")), "email": email} for email in emails]
+    users = [
+        {"id": str(uuid.uuid5(USER, email or "")), "email": email, "email_confirmed_at": "2026-12-26"}
+        for email in emails
+    ]
     return httpx2.Response(200, json={"users": users, "aud": "authenticated"})
 
 
@@ -144,6 +149,12 @@ def test_only_the_exact_email_counts(supabase):
     provider = supabase(lambda request: pages[request.url.params["page"]])
     assert provider.find_user(EMAIL) == Identity(uuid.uuid5(USER, "Person@Example.com"))
     assert provider.requests[0].url.params["filter"] == EMAIL
+
+
+def test_an_account_whose_invitation_was_never_opened(supabase):
+    user = {"id": str(USER), "email": EMAIL, "invited_at": "2026-12-26", "email_confirmed_at": None}
+    provider = supabase(httpx2.Response(200, json={"users": [user]}))
+    assert provider.find_user(EMAIL) == Identity(USER, pending=True)
 
 
 def test_nobody_has_this_email(supabase):
@@ -161,32 +172,35 @@ def test_a_search_that_never_ends_is_stopped(supabase):
 # Emails of members
 
 
-def test_emails_leave_out_what_cannot_be_read(supabase):
-    known, deleted, broken, phone_only = (uuid.uuid4() for _ in range(4))
+def test_accounts_leave_out_what_cannot_be_read(supabase):
+    known, invited, deleted, broken, phone_only = (uuid.uuid4() for _ in range(5))
     answers = {
-        known: httpx2.Response(200, json={"id": str(known), "email": EMAIL}),
+        known: httpx2.Response(200, json={"id": str(known), "email": EMAIL, "email_confirmed_at": "2026-12-26"}),
+        invited: httpx2.Response(200, json={"id": str(invited), "email": "new@example.com"}),
         deleted: refusal(404, "user_not_found"),
         broken: refusal(500, "unexpected_failure"),
         phone_only: httpx2.Response(200, json={"id": str(phone_only), "email": ""}),
     }
     provider = supabase(lambda request: answers[uuid.UUID(request.url.path.rsplit("/", 1)[1])])
-    assert provider.emails(list(answers)) == {known: EMAIL}
-    assert provider.emails([]) == {}
+    found = provider.accounts(list(answers))
+    assert found == {known: Account(EMAIL), invited: Account("new@example.com", pending=True)}
+    assert EMAIL not in repr(found)
+    assert provider.accounts([]) == {}
 
 
 def test_a_slow_answer_does_not_hold_up_the_list(supabase, monkeypatch):
-    monkeypatch.setattr("app.identity._EMAILS_SECONDS", 0.2)
+    monkeypatch.setattr("app.identity._ACCOUNTS_SECONDS", 0.2)
     release = threading.Event()
     slow = uuid.uuid4()
 
     def answer(request):
         if request.url.path.endswith(str(slow)):
             release.wait(5)
-        return httpx2.Response(200, json={"email": EMAIL})
+        return httpx2.Response(200, json={"email": EMAIL, "email_confirmed_at": "2026-12-26"})
 
     fast = uuid.uuid4()
     try:
-        assert supabase(answer).emails([slow, fast]) == {fast: EMAIL}
+        assert supabase(answer).accounts([slow, fast]) == {fast: Account(EMAIL)}
     finally:
         release.set()
 
@@ -263,3 +277,63 @@ def test_a_password_that_supabase_refuses(supabase, caplog):
         provider.set_password(TOKEN, PASSWORD)
     assert TOKEN not in caplog.text
     assert PASSWORD.get_secret_value() not in caplog.text
+
+
+# Links of Supabase's own emails. They are used up when they open, and end in an access token.
+
+
+def access_token(*methods: str) -> str:
+    claims = json.dumps({"sub": str(USER), "amr": [{"method": method, "timestamp": 1} for method in methods]})
+    return ".".join(base64.urlsafe_b64encode(part.encode()).rstrip(b"=").decode() for part in ("{}", claims, "x"))
+
+
+def supabase_with_a_session(request):
+    if request.url.path.endswith("/logout"):
+        return httpx2.Response(204)
+    return httpx2.Response(200, json={"id": str(USER), "email": EMAIL})
+
+
+def test_a_password_from_an_access_token(supabase):
+    token = access_token("otp")
+    provider = supabase(supabase_with_a_session)
+    changed = provider.set_password(token, PASSWORD)
+    assert (changed.user_id, changed.email) == (USER, EMAIL)
+    who, update, end = provider.requests
+    assert (who.method, who.url.path, who.headers["Authorization"]) == ("GET", "/auth/v1/user", f"Bearer {token}")
+    assert (update.method, update.url.path) == ("PUT", f"/auth/v1/admin/users/{USER}")
+    assert "Authorization" not in update.headers, "the person's token must not stand in for ours"
+    assert (end.url.path, end.url.query, end.headers["Authorization"]) == (
+        "/auth/v1/logout",
+        b"scope=global",
+        f"Bearer {token}",
+    )
+
+
+@pytest.mark.parametrize("methods", [("password",), ("otp", "password"), ()])
+def test_only_a_token_from_a_link_sets_a_password(supabase, methods):
+    provider = supabase(supabase_with_a_session)
+    assert provider.set_password(access_token(*methods), PASSWORD) is None
+    assert [request.method for request in provider.requests] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(403, "bad_jwt"), (403, "session_not_found"), (401, "no_authorization"), (403, "user_banned")]
+)
+def test_an_access_token_that_is_over(supabase, status, code):
+    provider = supabase(refusal(status, code))
+    assert provider.set_password(access_token("otp"), PASSWORD) is None
+    assert len(provider.requests) == 1
+
+
+def test_trouble_with_an_access_token(supabase, caplog):
+    token = access_token("otp")
+    for answer in (refusal(500, "unexpected_failure"), httpx2.Response(200, json={"id": "no"})):
+        with pytest.raises(IdentityUnavailable):
+            supabase(answer).set_password(token, PASSWORD)
+
+    def cannot_end(request):
+        return refusal(500, "x") if request.url.path.endswith("/logout") else supabase_with_a_session(request)
+
+    assert supabase(cannot_end).set_password(token, PASSWORD), "the password is saved by then"
+    assert "may still work" in caplog.text
+    assert token not in caplog.text
