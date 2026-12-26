@@ -1,0 +1,32 @@
+name: Gate S on staging
+
+# Started by hand only. Checks the rights of every role in the hosted database, then rehearses a restore: a backup of staging goes into
+# a throwaway database on this runner. The backup is never uploaded, and the log shows table names, counts and checksums only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrate-staging
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Database rights and restore
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: The schema is as approved
+        run: ./database/migrate.sh verify
+      - name: What the API and the Data API can reach
+        run: psql "$MIGRATION_DATABASE_URL" -X -q -f database/checks/gate_s.sql
+      - name: Rehearse a restore
+        run: ./database/rehearse_restore.sh

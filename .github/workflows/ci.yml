@@ -58,6 +58,8 @@ jobs:
         run: python -m pytest tests/db
       - name: Test the backend
         run: python -m pytest tests/backend
+      - name: Check the rights of every role, and rehearse a restore with the rows that the tests left
+        run: psql "$MIGRATION_DATABASE_URL" -X -q -f database/checks/gate_s.sql && ./database/rehearse_restore.sh
 
   frontend:
     name: Frontend tests and types

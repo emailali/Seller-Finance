@@ -72,6 +72,24 @@ Then, once per environment:
 - Once there is data, write a new forward migration instead, and take a backup before you apply it.
 - `app_backend` is shared by the whole cluster. Dropping it fails if another database there still uses it.
 
+## Back up and restore
+
+`./rehearse_restore.sh` takes a backup of `MIGRATION_DATABASE_URL`, restores it into a throwaway PostgreSQL and compares every table by count
+and checksum. Then it checks the schema, and that a member of the copy sees their own organization only. It changes nothing at the source,
+and deletes the backup at the end. The workflow **Gate S on staging** runs it on the hosted database.
+
+For a real restore, into a new and empty project:
+
+1. Create the role: run `migrations/20261223000100_schema_and_roles.sql`, then `drop schema app cascade`. A backup holds no roles.
+2. `pg_restore --no-owner --exit-on-error --single-transaction` with a backup made by
+   `pg_dump --format=custom --no-owner --schema=app --schema=app_migrations --schema=outreach`.
+3. `./migrate.sh up`, `./migrate.sh verify`, and `psql -f checks/gate_s.sql`.
+4. Give `app_backend` a new password, and put it in `DATABASE_URL` of the API.
+5. Accounts and passwords live in Supabase's `auth` schema, which only Supabase's own backups hold. Restore those in the dashboard. The ids of
+   the people must stay the same, because the members point to them.
+
+Supabase makes [daily backups on paid plans](https://supabase.com/docs/guides/platform/backups) and none on the free one.
+
 ## Try it locally
 
 ```bash
