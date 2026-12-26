@@ -6,10 +6,11 @@ Emails and passwords pass through here. Neither is stored in the app schema or w
 import hmac
 import logging
 import re
+import secrets
 from collections.abc import Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID, uuid5
 
@@ -27,6 +28,24 @@ for _name in ("httpx2", "httpcore2"):
 @dataclass(frozen=True)
 class Identity:
     user_id: UUID
+
+
+@dataclass(frozen=True)
+class PasswordLink:
+    """`token` works once and for a short time. Whoever has it can set the password, so it goes only into the email."""
+
+    user_id: UUID
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class PasswordSet:
+    user_id: UUID
+    email: str = field(repr=False)
+
+
+class PasswordRefused(Exception):
+    """The provider finds the password too weak."""
 
 
 class IdentityUnavailable(Exception):
@@ -49,6 +68,18 @@ class IdentityProvider(Protocol):
         """Current emails, to show and never to store. Leaves out what cannot be read in time. Does not raise."""
         ...
 
+    def password_link(self, email: str) -> PasswordLink | None:
+        """For an account that exists. None if there is none. Raises IdentityUnavailable."""
+        ...
+
+    def invite(self, email: str) -> PasswordLink:
+        """Creates an account without a password. Raises IdentityUnavailable."""
+        ...
+
+    def set_password(self, token: str, password: SecretStr) -> PasswordSet | None:
+        """Uses the token up. None if it is wrong, old or used. Raises PasswordRefused and IdentityUnavailable."""
+        ...
+
 
 class DevelopmentIdentityProvider:
     """Accepts any email with one shared password. Settings refuse that password outside development.
@@ -61,6 +92,7 @@ class DevelopmentIdentityProvider:
     def __init__(self, password: SecretStr) -> None:
         self._password = password
         self._emails: dict[UUID, str] = {}  # since the last start, because an id cannot be turned back into an email
+        self._tokens: dict[str, str] = {}
 
     def verify_password(self, email: str, password: SecretStr, client_ip: str | None = None) -> Identity | None:
         correct = hmac.compare_digest(password.get_secret_value().encode(), self._password.get_secret_value().encode())
@@ -74,9 +106,22 @@ class DevelopmentIdentityProvider:
     def emails(self, user_ids: Collection[UUID]) -> dict[UUID, str]:
         return {user_id: self._emails[user_id] for user_id in user_ids if user_id in self._emails}
 
+    def password_link(self, email: str) -> PasswordLink:
+        token = secrets.token_hex(28)
+        self._tokens[token] = email
+        return PasswordLink(self.find_user(email).user_id, token)
+
+    invite = password_link
+
+    def set_password(self, token: str, password: SecretStr) -> PasswordSet | None:
+        """The shared password stays the one that works."""
+        email = self._tokens.pop(token, None)
+        return PasswordSet(self.find_user(email).user_id, email) if email else None
+
 
 # Supabase tells these apart. The person who signs in is told the same for all of them.
 _REFUSED = {"invalid_credentials", "email_not_confirmed", "user_banned"}
+_USED_UP = {"otp_expired", "user_not_found", "user_banned"}
 _ERROR_CODE = re.compile(r"[a-z0-9_]{1,60}")
 _PAGE_SIZE = 100
 _MAX_PAGES = 20
@@ -140,6 +185,36 @@ class SupabaseIdentityProvider:
             search.cancel()
         found = {user_id: search.result() for user_id, search in searches.items() if search in done}
         return {user_id: email for user_id, email in found.items() if email}
+
+    def password_link(self, email: str) -> PasswordLink | None:
+        response = self._send("POST", "/admin/generate_link", json={"type": "recovery", "email": email})
+        if response.status_code == 404 and _error_code(response) == "user_not_found":
+            return None
+        return self._link(response)
+
+    def invite(self, email: str) -> PasswordLink:
+        # This sends no email. Supabase only creates the account and the token.
+        return self._link(self._send("POST", "/admin/generate_link", json={"type": "invite", "email": email}))
+
+    def _link(self, response: httpx2.Response) -> PasswordLink:
+        with _expecting_a_user(response):
+            body = response.json()
+            return PasswordLink(UUID(body["id"]), str(body["hashed_token"]))
+
+    def set_password(self, token: str, password: SecretStr) -> PasswordSet | None:
+        # "email" stands for both kinds of token. The answer also holds a session of Supabase, which is dropped.
+        response = self._send("POST", "/verify", json={"type": "email", "token_hash": token})
+        if response.status_code in (400, 403, 404) and _error_code(response) in _USED_UP:
+            return None
+        with _expecting_a_user(response):
+            user = response.json()["user"]
+            found = PasswordSet(UUID(user["id"]), str(user["email"]))
+        response = self._send("PUT", f"/admin/users/{found.user_id}", json={"password": password.get_secret_value()})
+        if response.status_code == 422 and _error_code(response) in {"weak_password", "validation_failed"}:
+            raise PasswordRefused
+        with _expecting_a_user(response):
+            UUID(response.json()["id"])
+        return found
 
     def _email(self, user_id: UUID) -> str | None:
         try:

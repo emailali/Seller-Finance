@@ -2,7 +2,7 @@
 
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { Card } from "@/components/shared/card";
 import { TactileButton } from "@/components/shared/tactile-button";
@@ -17,7 +17,7 @@ export const ROLE_LABEL: Record<Organization["role"], string> = {
   owner: "Owner", accountant: "Accountant", viewer: "Viewer, read only",
 };
 
-function Screen({ title, text, children }: { title: string; text: string; children: React.ReactNode }) {
+export function Screen({ title, text, children }: { title: string; text: string; children: React.ReactNode }) {
   return (
     <main className="grid min-h-dvh place-items-center p-4">
       <div className="w-full max-w-sm">
@@ -36,7 +36,7 @@ function Screen({ title, text, children }: { title: string; text: string; childr
 }
 
 /** Runs one action at a time and keeps the reason if it fails. */
-function useAction() {
+export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function run(action: () => Promise<void>) {
@@ -55,7 +55,7 @@ function useAction() {
 }
 
 /** Always in the page, so that a screen reader announces the text when it appears. */
-function Problem({ text }: { text: string | null }) {
+export function Problem({ text }: { text: string | null }) {
   return (
     <div role="alert" className="mt-4 empty:hidden">
       {text && (
@@ -72,14 +72,25 @@ interface SignInProps {
   /** True when a session ended while someone was working. */
   ended: boolean;
   onSignIn: (email: string, password: string) => Promise<void>;
+  onForgot: (email: string) => Promise<void>;
 }
 
-export function SignIn({ ended, onSignIn }: SignInProps) {
+export function SignIn({ ended, onSignIn, onForgot }: SignInProps) {
+  const [forgot, setForgot] = useState(false);
   const id = useId();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const { busy, error, run } = useAction();
 
+  if (forgot)
+    return (
+      <Screen title="Set a new password" text="We email you a link to choose one. Your old password works until then.">
+        <LinkForm email={email} onSend={onForgot} />
+        <Button variant="link" className="mt-4 px-0 text-muted-foreground underline" onClick={() => setForgot(false)}>
+          Back to sign in
+        </Button>
+      </Screen>
+    );
   return (
     <Screen
       title={ended ? "Please sign in again" : "Sign in"}
@@ -112,6 +123,13 @@ export function SignIn({ ended, onSignIn }: SignInProps) {
             id={`${id}-password`} name="password" type="password" autoComplete="current-password" required
             value={password} onChange={(event) => setPassword(event.target.value)}
           />
+          {/* After the field, so that Tab goes from the email to the password. */}
+          <Button
+            type="button" variant="link" className="mt-1.5 h-auto p-0 text-sm font-normal text-primary-ink underline"
+            onClick={() => setForgot(true)}
+          >
+            Forgot your password?
+          </Button>
         </div>
         <TactileButton type="submit" aria-disabled={busy} className="w-full hover:bg-primary-hover">
           {busy ? "Signing in…" : "Sign in"}
@@ -125,6 +143,48 @@ export function SignIn({ ended, onSignIn }: SignInProps) {
         </Link>
       </p>
     </Screen>
+  );
+}
+
+/** Asks for a link by email. It never says whether the address has an account. */
+export function LinkForm({ email: typed = "", onSend }: { email?: string; onSend: (email: string) => Promise<void> }) {
+  const id = useId();
+  const [email, setEmail] = useState(typed);
+  const [requested, setRequested] = useState(false);
+  const done = useRef<HTMLParagraphElement>(null);
+  const { busy, error, run } = useAction();
+  useEffect(() => { if (requested) done.current?.focus(); }, [requested]);
+
+  if (requested)
+    return (
+      <p ref={done} tabIndex={-1} className="mt-5 text-sm outline-none">
+        If <span className="font-medium break-all">{email}</span> has an account, a link is on its way. It works once, usually
+        for one hour. Nothing there after a few minutes? Look in your spam folder.
+      </p>
+    );
+  return (
+    <form
+      method="post" className="mt-5 space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => {
+          await onSend(email);
+          setRequested(true);
+        });
+      }}
+    >
+      <div>
+        <Label htmlFor={`${id}-email`} className="mb-1.5">Email</Label>
+        <Input
+          id={`${id}-email`} name="email" type="email" autoComplete="username" required autoFocus
+          value={email} onChange={(event) => setEmail(event.target.value)}
+        />
+      </div>
+      <TactileButton type="submit" aria-disabled={busy} className="w-full hover:bg-primary-hover">
+        {busy ? "Asking…" : "Email me a link"}
+      </TactileButton>
+      <Problem text={error} />
+    </form>
   );
 }
 

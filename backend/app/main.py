@@ -25,6 +25,7 @@ from app import (
     marketplace_accounts,
     organizations,
     overview,
+    passwords,
     payouts,
     products,
     uploads,
@@ -94,6 +95,7 @@ def create_app(
     app.state.export_limits = exports.ExportLimits()
     app.state.lead_limits = leads.LeadLimits()
     app.state.issue_limits = issues.IssueLimits()
+    app.state.link_limits = passwords.LinkLimits()
     app.state.mail = build_mail(settings)
     app.state.raw_files = store
     app.state.cleanup = cleanup.Cleanup(database, store) if database else None
@@ -116,6 +118,7 @@ def create_app(
     app.include_router(cleanup.router)
     for module in (
         auth,
+        passwords,
         organizations,
         expenses,
         marketplace_accounts,

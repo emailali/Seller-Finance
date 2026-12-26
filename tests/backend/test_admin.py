@@ -4,7 +4,8 @@ import uuid
 
 import pytest
 from app import admin
-from app.identity import DevelopmentIdentityProvider
+from app.errors import AppError
+from app.identity import DevelopmentIdentityProvider, IdentityUnavailable
 from app.settings import load_settings
 from pydantic import SecretStr
 
@@ -132,3 +133,34 @@ def test_set_up_problems_are_named_without_secrets(run, email):
     assert "SESSION_SECRET is required" in run(*arguments, APP_ENV="staging")[2]
     code, _, err = run(*arguments, DATABASE_URL="postgresql://app_backend:pass-word@127.0.0.1:1/postgres")
     assert (code, "database refused or did not answer" in err, "pass-word" in err) == (1, True, False)
+
+
+def test_an_owner_without_an_account_is_invited(owner, database, provider, email):
+    """The account and the organization exist before the email goes out, so its link always leads somewhere."""
+    sent = []
+
+    def invite(to, link, organization):
+        (workspaces,) = owner.execute(
+            "select count(*) from app.organization_members where user_id = %s", [link.user_id]
+        ).fetchone()
+        sent.append((to, provider.tokens[link.token], organization, workspaces))
+
+    provider.unknown = email
+    with pytest.raises(AppError, match="Create the user in Supabase first"):
+        admin.create_organization(database, provider, "Example", email)
+    assert provider.users == {}
+    admin.create_organization(database, provider, "Example", email, invite)
+    assert sent == [(email, email, "Example", 1)]
+    admin.create_organization(database, provider, "Example", f"other-{email}", invite)
+    assert len(sent) == 1, "someone who has an account needs no link"
+
+
+def test_no_organization_when_the_account_cannot_be_made(owner, database, provider, email, monkeypatch):
+    def refuse(_):
+        raise IdentityUnavailable
+
+    provider.unknown = email
+    monkeypatch.setattr(provider, "invite", refuse)
+    with pytest.raises(AppError, match="Nothing was created"):
+        admin.create_organization(database, provider, email, email, lambda *_: None)
+    assert owner.execute("select count(*) from app.organizations where name = %s", [email]).fetchone() == (0,)

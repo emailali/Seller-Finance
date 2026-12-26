@@ -15,6 +15,7 @@ Uploaded files are opened and described, but no figures are read from them yet, 
 | `app/sessions.py` | Sessions, CSRF token, and the `CurrentSession`, `CurrentMember` and `CurrentOwner` guards |
 | `app/identity.py` | Supabase Auth: passwords, finding a person, member emails. Also a stand-in for local work |
 | `app/sign_in_limits.py` | Limits on password guessing |
+| `app/passwords.py` | Links to choose a password, and invitations |
 | `app/admin.py` | The command that creates an organization |
 | `app/auth.py`, `app/organizations.py`, `app/expenses.py`, `app/uploads.py` | Endpoints |
 | `app/inspection.py`, `app/inspect_worker.py` | Open an uploaded file in a locked-down process |
@@ -47,7 +48,7 @@ need those two.
 
 ## Create an organization
 
-No API address does this (D14). Create the user in Supabase first, then run this where the settings of the API are set:
+No API address does this (D14). Run this where the settings of the API are set:
 
 ```bash
 python -m app.admin create-organization --name "Example Trading" --owner-email owner@example.com
@@ -55,6 +56,9 @@ python -m app.admin create-organization --name "Example Trading" --owner-email o
 
 It shows the environment and asks before it creates anything. An organization cannot be deleted afterwards. Add `--yes` to skip
 the question. If the owner has no other organization, it opens at their next sign-in.
+
+An owner without an account gets one, and an email with a link to choose a password. That needs `RESEND_API_KEY` and `LEADS_TO`.
+Without them, create the user in Supabase first.
 
 ## Sign-in
 
@@ -72,12 +76,14 @@ the question. If the owner has no other organization, it opens at their next sig
 | Endpoint | Who | Does |
 | --- | --- | --- |
 | `POST /v1/auth/login` | Anyone | Takes `email` and `password`. Sets the cookie and returns the same as `me` |
+| `POST /v1/auth/password-link` | Anyone | Takes `email`, and emails a link to choose a password if it has an account. Always answers 202 |
+| `POST /v1/auth/password` | Anyone with a link | Takes `token` and `password`, and ends every session of the person. 410 if the link is used or old |
 | `GET /v1/auth/me` | Signed in | `user`, `organizations` with roles, `active_organization_id`, `csrf_token` |
 | `PUT /v1/auth/organization` | Signed in | Takes `organization_id`. The session works there from now on |
 | `POST /v1/auth/logout` | Signed in | Ends this session |
 | `POST /v1/auth/logout-everywhere` | Signed in | Ends every session of the user |
 | `GET /v1/members` | Member | Active members with their current `email`, or `null` if Supabase does not answer |
-| `POST /v1/members` | Owner | Takes `email` and `role`. Answers 404 if nobody has an account with this email |
+| `POST /v1/members` | Owner | Takes `email` and `role`. Someone without an account gets one and an invitation by email |
 | `DELETE /v1/members/{user_id}` | Owner | Removes the person at once |
 | `GET /v1/expenses` | Member | `expenses`, newest first, and `totals`. Takes optional `from` and `to` dates |
 | `POST /v1/expenses` | Owner, accountant | Creates an entry. Needs an `Idempotency-Key` header |

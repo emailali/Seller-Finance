@@ -155,6 +155,7 @@ def run() -> None:
         fees_and_products(a, b)
         exports(a, b)
         issues(a)
+        password_links()
         leads()
     finally:
         status, _ = a.call("DELETE", path)
@@ -753,6 +754,15 @@ def issues(a: Person) -> None:
     check("and one whose page address holds an order", status == 422, status)
 
 
+def password_links() -> None:
+    """Asks for an address without an account, so no email goes out."""
+    nobody = {"email": f"nobody-{uuid.uuid4().hex[:8]}@{DOMAIN}"}
+    status, body = Person().call("POST", "/v1/auth/password-link", nobody)
+    check("asking for a password link does not tell who has an account", (status, body) == (202, {"requested": True}))
+    status, _ = Person().call("POST", "/v1/auth/password", {"token": "0" * 56, "password": "a much longer password"})
+    check("a made-up link sets no password", status == 410, status)
+
+
 def leads() -> None:
     """Saves nothing: a lead on staging is a real person who wrote."""
     lead = {"name": "Staging check", "email": "check@example.com", "region": "Dubai", "source": "check"}
@@ -821,7 +831,8 @@ def security_headers() -> None:
         _, headers, text = seen_by_google(page)
         policy = headers.get("content-security-policy", "")
         rules = next((rule for rule in policy.split(";") if rule.strip().startswith("script-src")), "")
-        inline = re.findall(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", text, re.S)
+        # Structured data is in script elements too. A browser never runs those.
+        inline = re.findall(r"<script(?![^>]*(?:\ssrc=|/ld\+json))[^>]*>(.*?)</script>", text, re.S)
         needed = {base64.b64encode(hashlib.sha256(script.encode()).digest()).decode() for script in inline}
         missing = [code for code in needed if f"'sha256-{code}'" not in rules]
         check(f"{page} runs only its own scripts", bool(inline) and "unsafe" not in rules and not missing, rules)

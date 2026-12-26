@@ -6,7 +6,7 @@ type Rewrite = { source: string; destination: string; has: Redirect["has"] };
 type Visitor = Pick<Redirect, "has" | "missing">;
 
 /** The pages behind the sign-in, next to the Overview at `/`. */
-const APP_PAGES = ["advisor", "analytics", "fees", "payouts", "products", "uploads"];
+const APP_PAGES = ["advisor", "analytics", "fees", "payouts", "products", "set-password", "uploads"];
 
 /**
  * One server answers for the public pages (`site`) and the app (`app`). With two addresses, each page is found at one of them.

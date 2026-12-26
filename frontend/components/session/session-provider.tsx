@@ -15,6 +15,7 @@ interface Session {
   signOut: () => Promise<void>;
   /** Half-typed entries by workspace, so a session that ends in the middle of one does not lose it. */
   drafts: Map<string, ExpenseDraft>;
+  userId: string;
   /** This person in this organization. */
   workspace: string;
 }
@@ -97,7 +98,7 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
   const session = useMemo<Session | null>(
     () =>
       me && organization
-        ? { organization, organizations: me.organizations, chooseOrganization, signOut, drafts, workspace }
+        ? { organization, organizations: me.organizations, chooseOrganization, signOut, drafts, workspace, userId: me.user.id }
         : null,
     [me, organization, chooseOrganization, signOut, drafts, workspace],
   );
@@ -105,7 +106,12 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
   if (state.status === "loading") return fallback;
   if (state.status === "unavailable") return <ServerUnavailable message={state.message} onRetry={lookUp} />;
   if (state.status === "signed-out")
-    return <SignIn ended={state.ended} onSignIn={async (email, password) => enter(await client.signIn(email, password))} />;
+    return (
+      <SignIn
+        ended={state.ended} onSignIn={async (email, password) => enter(await client.signIn(email, password))}
+        onForgot={client.requestPasswordLink}
+      />
+    );
   if (state.me.organizations.length === 0) return <NoOrganization onSignOut={signOut} />;
   if (!organization)
     return (

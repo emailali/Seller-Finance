@@ -13,7 +13,9 @@ fails there. They live in `frontend/` because they need its packages. The only a
 browser would send, and a way to take away the API's right to read expenses, which causes a genuine 500.
 
 `staging/check.py` checks a deployed API with invented users. The workflow **Check staging** runs it by hand, see
-`docs/STAGING_SETUP.md`.
+`docs/STAGING_SETUP.md`. `staging/load.py` puts load on it, and `staging/monitor.py` is the look that **Monitor** takes every three hours.
+
+`security/find_secrets.py` looks for keys in the repository, its history and the built frontend.
 
 CI is set up to run the others on every push.
 

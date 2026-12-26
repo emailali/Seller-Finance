@@ -7,7 +7,7 @@ It uses the same settings and the same restricted database role as the API.
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -19,7 +19,9 @@ from app.audit import record
 from app.auth import Email
 from app.database import Database, set_context
 from app.errors import AppError, describe_problems
-from app.identity import IdentityProvider, IdentityUnavailable, build_identity_provider
+from app.identity import Identity, IdentityProvider, IdentityUnavailable, PasswordLink, build_identity_provider
+from app.mail import NotEmailed, build_mail
+from app.passwords import send_invitation
 from app.requests import RequestBody, not_blank, storable
 from app.settings import SettingsError, load_settings
 
@@ -37,15 +39,30 @@ def _checked(name: str, owner_email: str) -> NewOrganization:
     raise AppError(describe_problems(problems))
 
 
-def create_organization(database: Database, provider: IdentityProvider, name: str, owner_email: str) -> UUID:
-    """The organization, its first owner and the audit event are saved together or not at all."""
+Invite = Callable[[str, PasswordLink, str], None]
+
+
+def create_organization(
+    database: Database, provider: IdentityProvider, name: str, owner_email: str, invite: Invite | None = None
+) -> UUID:
+    """The organization, its first owner and the audit event are saved together or not at all.
+
+    `invite` emails someone without an account, who then gets one. Without it the account must exist.
+    """
     asked = _checked(name, owner_email)
     try:
         owner = provider.find_user(asked.owner_email)
     except IdentityUnavailable:
         raise AppError("Supabase Auth did not answer. Nothing was created.") from None
+    link: PasswordLink | None = None
     if owner is None:
-        raise AppError("No account has this email. Create the user in Supabase first. Nothing was created.")
+        if invite is None:
+            raise AppError("No account has this email. Create the user in Supabase first. Nothing was created.")
+        try:
+            link = provider.invite(asked.owner_email)
+        except IdentityUnavailable:
+            raise AppError("Supabase Auth did not create the account. Nothing was created.") from None
+        owner = Identity(link.user_id)
     with database.user_transaction(owner.user_id) as connection:
         same = connection.execute(
             """select from app.organizations as organization
@@ -61,6 +78,8 @@ def create_organization(database: Database, provider: IdentityProvider, name: st
         set_context(connection, owner.user_id, organization_id)
         # The actor is the owner, because the database accepts no other. `by` says who really did it.
         record(connection, organization_id, owner.user_id, "organization.created", details={"by": "admin_command"})
+    if link and invite:
+        invite(asked.owner_email, link, asked.name)
     return organization_id
 
 
@@ -69,7 +88,7 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create-organization", help="create an organization with its first owner")
     create.add_argument("--name", required=True, help="the name that its members see")
-    create.add_argument("--owner-email", required=True, help="an existing user in Supabase Auth")
+    create.add_argument("--owner-email", required=True, help="gets an invitation if they have no account yet")
     create.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     return parser.parse_args(argv)
 
@@ -88,10 +107,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise AppError("Stopped. Nothing was created.")
         database = Database(settings.database_url, max_size=1)
         database.open()
+        mail = build_mail(settings)
+
+        def invite(email: str, link: PasswordLink, organization: str) -> None:
+            assert mail
+            try:
+                send_invitation(mail, settings, email, link, organization)
+                print("The owner had no account. They got one, and an email to choose a password.")
+            except NotEmailed as failure:
+                print(
+                    f"The owner has an account now, but no email: {failure.reason}. Ask them to choose"
+                    ' "Forgot your password?" on the sign-in page.'
+                )
+
         try:
-            organization_id = create_organization(database, provider, asked.name, asked.owner_email)
+            organization_id = create_organization(
+                database, provider, asked.name, asked.owner_email, invite if mail else None
+            )
         finally:
             database.close()
+            if mail:
+                mail.close()
     except (AppError, SettingsError) as error:
         print(error, file=sys.stderr)
         return 1

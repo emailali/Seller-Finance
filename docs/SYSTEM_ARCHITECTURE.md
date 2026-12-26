@@ -217,6 +217,9 @@ runtime by `frontend/lib/contract.ts`.
 
 | Method and path | Notes |
 | --- | --- |
+| POST `/v1/auth/password-link` | Public. `{"email"}`. 202 `{"requested":true}` whether or not there is an account. 503 while no email can be sent, 429 after 5 an hour from one address or 3 for one email |
+| POST `/v1/auth/password` | Public. `{"token","password"}`. 204, and every session of the person ends. 410 for a used or old link, 422 for a password under 12 characters or one that is easy to guess |
+| POST `/v1/members` | Owners. `{"email","role"}`. `invitation` is `sent`, `not_sent`, or null if the person had an account already |
 | GET `/v1/overview?from&to&marketplace` | A figure has `lowest`, `highest` and `amount`, which is null while only the range is known |
 | GET `/v1/advisor/flags?marketplace&from&to` | Codes and numbers only. Both dates or none. The frontend has the words and the links |
 | GET `/v1/payouts?from&to&marketplace` | One row for each account and payout number |

@@ -170,14 +170,15 @@ All approved by the product owner on 2026-12-23.
 - [ ] Before the first real seller: compare the headers and labels of real Amazon.ae and Noon exports with `backend/app/reports.py`.
   The nine questions are under "Open checks on a live export".
   The product owner made this a gate on 2026-12-24
-- [ ] Before Gate S: a `Strict-Transport-Security` header on both addresses
-- [ ] Before Gate S: an uptime monitor on `/health/cleanup`, so that somebody hears about a late deletion
+- [x] A `Strict-Transport-Security` header on both addresses (Day 28)
+- [x] An uptime monitor on `/health/cleanup`: the workflow **Monitor**, every three hours
 - [x] A file left open on staging is gone after 24 hours. The one of 2026-12-24 12:03 UTC was no longer waiting at 12:36 the next day, and at
   13:15 `/health/cleanup` confirmed that no file of any organization was stored more than an hour past its limit
 - [ ] Before production: `app.ledgerpulse.org` and `api.ledgerpulse.org` now belong to staging. Choose addresses for production, which
   shares nothing with staging
-- [ ] Before the first invited customer (no day yet): a page to set and reset a password, and an email sender. Until then, accounts and
-  their passwords are made in the Supabase dashboard
+- [x] Before the first invited customer: a page to set and reset a password, invitations by email, and a list of team members in the app
+  (`passwords.py`)
+- [x] "Report an issue" at the bottom of every page of the app (`issues.py`), asked for on 2026-12-26
 
 **Ingestion**
 - [x] Day 11: upload contract (C12), streaming upload, limits

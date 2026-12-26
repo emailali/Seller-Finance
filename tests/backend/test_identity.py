@@ -7,7 +7,13 @@ import uuid
 
 import httpx2
 import pytest
-from app.identity import Identity, IdentityUnavailable, SupabaseIdentityProvider, build_identity_provider
+from app.identity import (
+    Identity,
+    IdentityUnavailable,
+    PasswordRefused,
+    SupabaseIdentityProvider,
+    build_identity_provider,
+)
 from app.settings import load_settings
 from pydantic import SecretStr
 
@@ -195,3 +201,65 @@ def test_provider_follows_the_settings(environment):
     provider = build_identity_provider(load_settings(env_file=None))
     assert isinstance(provider, SupabaseIdentityProvider)
     provider.close()
+
+
+# Links to set a password. The answers are those of Supabase Auth v2.189.0, seen on 2026-12-26.
+
+TOKEN = "ab" * 28
+
+
+def link(user_id: object = USER) -> httpx2.Response:
+    return httpx2.Response(200, json={"id": str(user_id), "email": EMAIL, "hashed_token": TOKEN, "email_otp": "123456"})
+
+
+@pytest.mark.parametrize(("method", "kind"), [("password_link", "recovery"), ("invite", "invite")])
+def test_a_link(supabase, method, kind):
+    provider = supabase(link())
+    made = getattr(provider, method)(EMAIL)
+    assert (made.user_id, made.token) == (USER, TOKEN)
+    assert TOKEN not in repr(made)
+    [request] = provider.requests
+    assert (request.method, request.url.path) == ("POST", "/auth/v1/admin/generate_link")
+    assert json.loads(request.content) == {"type": kind, "email": EMAIL}
+
+
+def test_no_link_without_an_account_and_none_during_an_outage(supabase, caplog):
+    assert supabase(refusal(404, "user_not_found")).password_link(EMAIL) is None
+    for answer in (refusal(422, "email_exists"), refusal(500, "unexpected_failure"), httpx2.Response(200, json={})):
+        for method in ("password_link", "invite"):
+            with pytest.raises(IdentityUnavailable):
+                getattr(supabase(answer), method)(EMAIL)
+    assert EMAIL not in caplog.text
+
+
+def test_a_new_password(supabase):
+    def answer(request):
+        return signed_in() if request.url.path.endswith("/verify") else httpx2.Response(200, json={"id": str(USER)})
+
+    provider = supabase(answer)
+    changed = provider.set_password(TOKEN, PASSWORD)
+    assert (changed.user_id, changed.email) == (USER, EMAIL)
+    assert EMAIL not in repr(changed)
+    verify, update = provider.requests
+    assert json.loads(verify.content) == {"type": "email", "token_hash": TOKEN}
+    assert (update.method, update.url.path) == ("PUT", f"/auth/v1/admin/users/{USER}")
+    assert json.loads(update.content) == {"password": PASSWORD.get_secret_value()}
+
+
+def test_a_token_that_is_used_up_changes_nothing(supabase):
+    provider = supabase(refusal(403, "otp_expired"))
+    assert provider.set_password(TOKEN, PASSWORD) is None
+    assert len(provider.requests) == 1
+
+
+def test_a_password_that_supabase_refuses(supabase, caplog):
+    provider = supabase(
+        lambda request: signed_in() if request.url.path.endswith("/verify") else refusal(422, "weak_password")
+    )
+    with pytest.raises(PasswordRefused):
+        provider.set_password(TOKEN, PASSWORD)
+    provider = supabase(lambda request: signed_in() if request.url.path.endswith("/verify") else refusal(500, "x"))
+    with pytest.raises(IdentityUnavailable):
+        provider.set_password(TOKEN, PASSWORD)
+    assert TOKEN not in caplog.text
+    assert PASSWORD.get_secret_value() not in caplog.text

@@ -83,10 +83,11 @@ not support prepared statements there.
 | The raw-file bucket is made public by mistake | Checked before every file. The API then stores nothing |
 | A raw file is forgotten | The cleanup deletes it after 24 hours, looks through the bucket itself, and `/health/cleanup` reports a delay |
 | Someone creates their own organization | No API address does it. `backend/app/admin.py` needs access to the server |
-| Checking who has an account | Sign-in never tells. An owner can learn it when adding a member, and owners are known customers |
-| Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` ends all of the user's sessions |
+| Checking who has an account | Sign-in and the password link never tell. The link is made after the answer, so its time does not tell either. An owner can learn it when adding a member, and owners are known customers |
+| Stolen cookie or lost laptop | Sign-out ends the session on the server, and `logout-everywhere` or a new password ends all of the user's sessions |
+| A stolen or guessed password link | See "Password links" |
 | A role check is forgotten | `CurrentMember` refuses every change by a viewer, and so does the database |
-| Compromised dependency | Lockfiles, `npm ci`, `npm audit` in CI |
+| Compromised dependency | Lockfiles and `npm ci`. Known holes stop CI, and a workflow looks for new ones in npm and Python packages every Monday |
 
 ## CSRF for cookie mutations
 
@@ -160,6 +161,19 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
 - The answer is the same for a new, repeated or dropped message that was emailed. An error names the status code of the email service,
   and never an address.
 - The notice by email is plain text, and warns that a stranger typed it.
+
+## Password links
+
+`backend/app/passwords.py`. The same link serves someone who forgot a password and someone who was invited.
+
+- Supabase Auth makes and checks the token. It works once and expires, after one hour unless the project says otherwise.
+- The token stands behind the `#` of the address, so no server or log on the way sees it. The page takes it out of the address bar at once.
+- Opening the link uses nothing up. Only a saved password does, so a mail program that opens links in advance does no harm.
+- The address in the email is the first entry of `ALLOWED_ORIGINS`, never something from the request.
+- A new password needs 12 characters and ends every session of the person, who also gets an email about it.
+- Each hour: 5 requests from one address, 3 for one email, 10 tries of a token from one address, and 10 invitations by one organization.
+  20 of these emails go out a day.
+- An invitation shows the name of the workspace, in plain text. Only an owner can send one.
 
 ## Issue reports
 

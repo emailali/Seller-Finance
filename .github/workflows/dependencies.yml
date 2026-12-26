@@ -1,0 +1,29 @@
+name: Known holes in dependencies
+
+# A hole can be found in a package long after the last push, so CI alone would miss it.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: npm and Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: npm --prefix frontend audit --package-lock-only
+      - name: The packages that the API runs with
+        if: always()
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r backend/requirements.txt --no-deps --disable-pip

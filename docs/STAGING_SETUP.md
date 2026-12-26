@@ -33,8 +33,8 @@ This is only the staging choice. The location for real seller data needs its own
    Always-on ones start at [$7 a month each](https://render.com/hosting/nodejs). The API needs a paid one, because the
    [shell](https://render.com/docs/ssh) that runs the administrator command is not part of the free plan.
 
-An email sender is not needed for staging. Invitations by email will need one, because the built-in sender
-[only writes to the project's own team](https://supabase.com/docs/guides/auth/auth-smtp), two messages an hour.
+Invitations and password links go out through Resend, like the leads. Supabase needs no email sender of its own, whose built-in one
+[only writes to the project's own team](https://supabase.com/docs/guides/auth/auth-smtp).
 
 ## What to enter, and where
 
@@ -109,6 +109,24 @@ The sign-in code, its limits and the administrator command are built and tested 
 6. Done on 2026-12-24, 37 of 37 passed: run the workflow **Check staging**. It signs in as all three, saves and deletes an invented expense, and tries to cross from one
    organization to the other. It can run again after every deploy.
 
+## A new customer
+
+1. In the Render shell of the API, in the `backend` folder: `python -m app.admin create-organization --name "Their shop" --owner-email <their email>`.
+   It asks before it creates anything. An owner without an account gets one, and an email with a link to choose a password.
+2. If the link ran out, they choose **Forgot your password?** on the sign-in page.
+3. They add their own people under the account menu > **Team members**. New ones get an invitation too.
+
+Sign-ups stay off in Supabase. No customer before Gate S has passed.
+
+## What watches the service
+
+- **Monitor** runs every three hours on GitHub. It asks whether the API is ready, whether raw files are deleted in time, and whether search
+  engines may still read the public pages. A problem opens an issue in the repository, which GitHub emails to everyone who watches it.
+- **Known holes in dependencies** runs every Monday.
+- GitHub [turns scheduled workflows off](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) in public
+  repositories after 60 days without activity, and can start them late. For a faster alarm, point an uptime service at
+  `https://api.ledgerpulse.org/health/cleanup` as well. It answers 503 when a deletion is late.
+
 ## Leads from the public page
 
 - **Read them:** Supabase > Table Editor, schema `outreach`, table `leads`. The API can add a lead and cannot read one.
@@ -174,4 +192,3 @@ real rating. The data helps machines understand the page and changes nothing abo
 - **Check staging** passed: cookie, expenses, versions, reversal, the separation of two organizations, the viewer role, a removed
   member, CSRF and sign-out.
 - **Not seen yet:** the signed-in pages of the live app in a browser. The same screens were checked against a local backend.
-- **Open, small:** no `Strict-Transport-Security` header yet. Add it before Gate S.

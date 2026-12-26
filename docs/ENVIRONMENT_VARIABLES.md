@@ -45,7 +45,7 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `DATABASE_URL` | Must connect as `app_backend`, with `sslmode` set to `require` or stricter outside development | Yes | **Yes** |
 | `SESSION_SECRET` | Protects the session. At least 32 characters | Yes | **Yes** |
 | `CSRF_SECRET` | Signs CSRF tokens. At least 32 characters, and different from the session secret | Yes | **Yes** |
-| `ALLOWED_ORIGINS` | Exact frontend origins, separated by commas. `https` only outside development | Yes | No |
+| `ALLOWED_ORIGINS` | Exact frontend origins, separated by commas. `https` only outside development. The first one is the address in links that are emailed | Yes | No |
 | `PUBLIC_SITE_ORIGIN` | Origin of the public pages. It may send the interest form, without a cookie, and nothing else. Default `https://ledgerpulse.org` | No | No |
 | `SESSION_HOURS` | How long a sign-in lasts, 1 to 168. Default 12 | No | No |
 | `DEV_LOGIN_PASSWORD` | Lets any email sign in with this password. Refused outside development and together with `SUPABASE_URL` | No | **Yes** |
@@ -53,9 +53,9 @@ Read by `backend/app/settings.py`. *Required* means in staging and production. D
 | `SUPABASE_URL` | Project address alone, such as `https://abc.supabase.co` | Yes | No |
 | `SUPABASE_SECRET_KEY` | Checks passwords, finds people and reads member emails. Must start with `sb_secret_`. Bypasses RLS | Yes | **Yes** |
 | `CLIENT_IP_HEADER` | Header in which the proxy names the visitor, for the sign-in limits. `X-Forwarded-For` is refused, because visitors can write it themselves | Yes | No |
-| `RESEND_API_KEY` | Emails a notice of each lead through [Resend](https://resend.com/docs/api-reference/emails/send-email). Goes together with `LEADS_TO`. Without both, the form saves a message and shows an error | For the public form | **Yes** |
-| `LEADS_TO` | Who gets the notice. It is never shown on a page or written to a log | No | Private |
-| `LEADS_FROM` | Sender of the notice. The default is Resend's test sender, which only reaches the address of the Resend account itself | No | No |
+| `RESEND_API_KEY` | Sends all email through [Resend](https://resend.com/docs/api-reference/emails/send-email): leads, issue reports, invitations and password links. Goes together with `LEADS_TO`. Without both, each of them shows an error | For email | **Yes** |
+| `LEADS_TO` | Who gets leads and issue reports. It is never shown on a page or written to a log | No | Private |
+| `LEADS_FROM` | Sender of every email. The default is Resend's test sender, which only reaches the address of the Resend account itself | No | No |
 
 Supabase is [replacing `anon` and `service_role` keys](https://supabase.com/docs/guides/api/api-keys) with publishable and
 secret keys and plans to deprecate the old ones in early 2027, so new work uses the new kind. The frontend needs neither,

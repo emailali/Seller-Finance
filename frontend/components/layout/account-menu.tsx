@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, ChevronsUpDown, LogOut } from "lucide-react";
+import { ArrowLeftRight, ChevronsUpDown, LogOut, Users } from "lucide-react";
 import { useState } from "react";
 import { useSession } from "@/components/session/session-provider";
 import { ROLE_LABEL } from "@/components/session/session-screens";
@@ -10,10 +10,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { navItemClass } from "./sidebar-nav";
+import { TeamDialog } from "./team-dialog";
 
 export function AccountMenu() {
   const session = useSession();
   const [error, setError] = useState<string | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
   const name = session?.organization.name ?? "My workspace";
   const others = session?.organizations.filter(({ id }) => id !== session.organization.id) ?? [];
 
@@ -51,13 +53,13 @@ export function AccountMenu() {
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem disabled>Workspace settings</DropdownMenuItem>
-          <DropdownMenuItem disabled>Team members</DropdownMenuItem>
+          <DropdownMenuItem disabled={!session} onSelect={() => setTeamOpen(true)}><Users /> Team members</DropdownMenuItem>
           <DropdownMenuItem disabled={!session} onSelect={() => session && run(session.signOut)}>
             <LogOut /> Sign out
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {session && <TeamDialog open={teamOpen} onOpenChange={setTeamOpen} />}
     </>
   );
 }

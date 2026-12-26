@@ -3,6 +3,11 @@ name: Check staging
 # Started by hand: Actions > Check staging > Run workflow. Uses invented users and data only.
 on:
   workflow_dispatch:
+    inputs:
+      send_report:
+        description: Also send one test report to the product owner's inbox
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,3 +29,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tests/staging/check.py
+      - if: inputs.send_report
+        run: python3 tests/staging/send_report.py

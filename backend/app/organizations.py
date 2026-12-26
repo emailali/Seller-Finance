@@ -1,17 +1,19 @@
 """Managing the members of an organization. Only an administrator creates one, with app/admin.py."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from psycopg.errors import CheckViolation
 from pydantic import BaseModel
 
 from app.audit import record
 from app.auth import Email, get_identity_provider, identity_unavailable
 from app.errors import AppError
-from app.identity import IdentityProvider, IdentityUnavailable
+from app.identity import IdentityProvider, IdentityUnavailable, PasswordLink
+from app.mail import Mail, NotEmailed
+from app.passwords import LinkLimits, send_invitation
 from app.requests import RequestBody
 from app.sessions import CurrentMember, CurrentOwner, Role
 
@@ -26,6 +28,12 @@ class MemberOut(BaseModel):
     email: str | None  # null if it cannot be read right now, or if the account was deleted
     role: Role
     added_at: datetime
+
+
+class AddedMember(MemberOut):
+    """`invitation` is null for someone who had an account already. They can sign in at once."""
+
+    invitation: Literal["sent", "not_sent"] | None = None
 
 
 router = APIRouter(prefix="/v1", tags=["organizations"])
@@ -52,16 +60,29 @@ def list_members(
 
 @router.post("/members", status_code=201)
 def add_member(
-    body: NewMember, owner: CurrentOwner, provider: Annotated[IdentityProvider, Depends(get_identity_provider)]
-) -> MemberOut:
-    """Adds someone who has an account. Someone who was removed can come back."""
+    body: NewMember,
+    request: Request,
+    owner: CurrentOwner,
+    provider: Annotated[IdentityProvider, Depends(get_identity_provider)],
+) -> AddedMember:
+    """Someone without an account gets one, and an email to choose a password. Someone who was removed can come back."""
+    mail: Mail | None = request.app.state.mail
+    link: PasswordLink | None = None
     try:
         identity = provider.find_user(body.email)
+        if identity is None:
+            if mail is None:
+                raise AppError(
+                    "No account has this email yet. Contact us to set one up, then add the person again.", 404
+                )
+            limits: LinkLimits = request.app.state.link_limits
+            limits.count_invitation(owner.organization_id)
+            link = provider.invite(body.email)
     except IdentityUnavailable:
         raise identity_unavailable() from None
-    if identity is None:
-        raise AppError("No account has this email yet. Contact us to set one up, then add the person again.", 404)
-    user_id = identity.user_id
+    person = link or identity
+    assert person
+    user_id = person.user_id
     with owner.transaction() as connection:
         row = connection.execute(
             """insert into app.organization_members as member (organization_id, user_id, role) values (%s, %s, %s)
@@ -80,7 +101,17 @@ def add_member(
             entity=("user", user_id),
             details={"role": body.role},
         )
-    return MemberOut(user_id=user_id, email=body.email, role=body.role, added_at=row[0])
+        name = connection.execute(
+            "select name from app.organizations where id = %s", [owner.organization_id]
+        ).fetchone()
+    added = AddedMember(user_id=user_id, email=body.email, role=body.role, added_at=row[0])
+    if mail is not None and link is not None:
+        try:
+            send_invitation(mail, request.app.state.settings, body.email, link, name[0] if name else "")
+            added.invitation = "sent"
+        except NotEmailed:  # the person is a member, and can ask for a link on the sign-in page
+            added.invitation = "not_sent"
+    return added
 
 
 @router.delete("/members/{user_id}", status_code=204)

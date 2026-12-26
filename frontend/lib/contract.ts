@@ -6,9 +6,9 @@ import {
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
 } from "./codes.ts";
 import {
-  EXPENSE_CATEGORIES, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
+  EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
   type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OrderDetail, type OrderPage,
-  type OverviewResponse, type Preview, type Upload,
+  type OverviewResponse, type Preview, type TeamMember, type Upload,
   type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
 
@@ -175,6 +175,23 @@ export function checkMe(value: unknown): Me {
   if (body.active_organization_id !== null) text(body.active_organization_id, "active_organization_id");
   text(body.csrf_token, "csrf_token");
   return value as Me;
+}
+
+function checkMember(value: unknown): TeamMember {
+  const member = object(value, "member");
+  text(member.user_id, "member.user_id");
+  if (member.email !== null) text(member.email, "member.email");
+  oneOf(member.role, ROLES, "member.role");
+  text(member.added_at, "member.added_at");
+  return value as TeamMember;
+}
+
+export const checkMembers = (value: unknown): TeamMember[] => list(value, "members").map(checkMember);
+
+export function checkAddedMember(value: unknown): AddedMember {
+  const { invitation } = object(value, "member");
+  if (invitation !== null) oneOf(invitation, ["sent", "not_sent"], "member.invitation");
+  return checkMember(value) as AddedMember;
 }
 
 export function checkUploadFile(value: unknown): UploadFile {

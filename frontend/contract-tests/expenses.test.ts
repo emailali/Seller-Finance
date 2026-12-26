@@ -221,7 +221,6 @@ test("an unexpected failure gives a reference and no detail of the cause", async
 /** Has no caller in the frontend yet, so `contract.ts` has nothing to check. Move a line out when it gets one. */
 const NOT_IN_THE_FRONTEND = [
   "GET /health", "GET /ready", "GET /health/cleanup", "POST /v1/auth/logout-everywhere",
-  "GET /v1/members", "POST /v1/members", "DELETE /v1/members/{id}",
 ];
 test("no endpoint was added without a decision about its contract test", async () => {
   const { paths } = await (await fetch(`${API_URL}/openapi.json`)).json();
@@ -241,6 +240,7 @@ test("no endpoint was added without a decision about its contract test", async (
     "POST /v1/leads", "GET /v1/payouts", "POST /v1/payouts/confirm", "POST /v1/payouts/take-back", "GET /v1/fees",
     "GET /v1/products", "POST /v1/products/costs", "POST /v1/products/costs/{id}/take-back", "POST /v1/products/join",
     "GET /v1/exports/{id}", "GET /v1/exports/everything", "POST /v1/issues",
+    "GET /v1/members", "POST /v1/members", "DELETE /v1/members/{id}", "POST /v1/auth/password-link", "POST /v1/auth/password",
   ];
   assert.deepEqual(described.sort(), known.sort());
 });

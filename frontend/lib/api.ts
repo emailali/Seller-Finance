@@ -1,5 +1,5 @@
 import {
-  checkAnalytics, checkExpense, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
+  checkAddedMember, checkAnalytics, checkExpense, checkMembers, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkUpload, checkUploadFile, checkUploadList, checkValidation,
   checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
@@ -8,9 +8,9 @@ import type { Issue } from "./issues";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
+  AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
-  Classification, HeldRows, OrderDetail, OrderMatch, OrderPage, OrderStage,
+  Classification, HeldRows, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
   FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage,
 } from "./types";
 
@@ -81,6 +81,10 @@ export interface SessionApi {
   signIn(email: string, password: string): Promise<Me>;
   signOut(): Promise<void>;
   chooseOrganization(id: string): Promise<Me>;
+  /** Resolves the same way whether or not there is an account. */
+  requestPasswordLink(email: string): Promise<void>;
+  /** Signs the person out everywhere. */
+  setPassword(token: string, password: string): Promise<void>;
   /** Calls `listener` when the server says that the session is over. Returns a function that stops it. */
   onSessionEnded(listener: () => void): () => void;
 }
@@ -128,6 +132,13 @@ export interface ExportsApi {
   exportEverything(): Promise<Blob>;
 }
 
+/** The people of one workspace. Only an owner can change them. */
+export interface TeamApi {
+  members(): Promise<TeamMember[]>;
+  addMember(email: string, role: TeamMember["role"]): Promise<AddedMember>;
+  removeMember(userId: string): Promise<void>;
+}
+
 /** Problems that people report from the bottom of a page. */
 export interface IssuesApi {
   /** Resolves only when the email service took the report. */
@@ -151,7 +162,7 @@ interface RequestOptions {
   key?: string;
 }
 
-export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi & ExportsApi & IssuesApi {
+export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & UploadsApi & ExportsApi & IssuesApi & TeamApi {
   // Kept in memory only. After a page load, `me` asks for it again.
   let csrfToken: string | null = null;
   const listeners = new Set<() => void>();
@@ -297,6 +308,14 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     exportEverything: () => download("/v1/exports/everything", "application/zip"),
     reportIssue: (issue) => send("/v1/issues", { method: "POST", body: issue }).then(() => undefined),
 
+    members: () => request("/v1/members", checkMembers),
+    addMember: (email, role) => request("/v1/members", checkAddedMember, { method: "POST", body: { email, role } }),
+    removeMember: (userId) => send(`/v1/members/${encodeURIComponent(userId)}`, { method: "DELETE" }).then(() => undefined),
+
+    requestPasswordLink: (email) =>
+      send("/v1/auth/password-link", { method: "POST", body: { email } }).then(() => undefined),
+    setPassword: (token, password) =>
+      send("/v1/auth/password", { method: "POST", body: { token, password } }).then(() => undefined),
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
       request("/v1/auth/login", checkMe, { method: "POST", body: { email, password } }).then(remember),
@@ -341,3 +360,4 @@ export const uploadsApi: UploadsApi | null = httpApi;
 /** Null on sample data. */
 export const exportsApi: ExportsApi | null = httpApi;
 export const issuesApi: IssuesApi | null = httpApi;
+export const teamApi: TeamApi | null = httpApi;

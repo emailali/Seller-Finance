@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     def is_development(self) -> bool:
         return self.app_env == "development"
 
+    @property
+    def app_origin(self) -> str:
+        """The address of the app, for links in emails. The first of ALLOWED_ORIGINS."""
+        return self.allowed_origins[0] if self.allowed_origins else "http://localhost:3000"
+
     @field_validator("database_url")
     @classmethod
     def _uses_the_restricted_role(cls, value: SecretStr | None) -> SecretStr | None:

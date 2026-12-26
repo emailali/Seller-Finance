@@ -131,6 +131,17 @@ export interface ExpenseList {
 
 export type Role = "owner" | "accountant" | "viewer";
 
+/** Someone in this workspace. The email is null when it cannot be read right now. */
+export interface TeamMember {
+  user_id: string;
+  email: string | null;
+  role: Organization["role"];
+  added_at: string;
+}
+
+/** `invitation` is null for someone who had an account already. */
+export type AddedMember = TeamMember & { invitation: "sent" | "not_sent" | null };
+
 export interface Organization {
   id: string;
   name: string;
