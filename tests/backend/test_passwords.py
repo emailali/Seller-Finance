@@ -107,6 +107,10 @@ def test_a_wrong_password_does_not_use_the_link_up(mailbox, browser, password):
     assert choose(browser(), token).status_code == 200
 
 
+def test_an_access_token_of_supabase_is_not_too_long(mailbox, browser):
+    assert choose(browser(), "e30." + "x" * 1200 + ".sig").status_code == 410
+
+
 def test_a_password_that_the_provider_refuses(mailbox, browser):
     ask(browser())
     response = choose(browser(), token_in(mailbox), "easy to guess")
@@ -233,6 +237,18 @@ def test_who_may_ask_for_a_second_link(mailbox, owner_browser, join, browser, ne
     assert [sent for sent, _ in mailbox.sent[before:] if sent["to"] == ["unknown@example.com"]] == []
 
 
+def test_no_second_link_for_someone_who_was_removed(mailbox, owner_browser):
+    user_id = invite(owner_browser).json()["user_id"]
+    owner_browser.delete(f"/v1/members/{user_id}")
+    assert again(owner_browser, user_id).status_code == 404
+
+
+def test_second_links_count_as_invitations(mailbox, owner_browser):
+    user_id = invite(owner_browser).json()["user_id"]
+    answers = [again(owner_browser, user_id).status_code for _ in range(INVITATIONS_PER_ORGANIZATION)]
+    assert answers == [204] * (INVITATIONS_PER_ORGANIZATION - 1) + [429]
+
+
 def test_trouble_with_a_second_link(mailbox, owner_browser, provider, api):
     user_id = invite(owner_browser).json()["user_id"]
     mailbox.status = 403
@@ -259,6 +275,10 @@ def test_a_password_that_is_saved_during_trouble_does_not_look_like_a_bad_link(
     assert (response.status_code, response.json()) == (200, {"me": None, "other_devices_signed_out": True})
     assert COOKIE not in person.cookies
     assert sign_in(person) == 200
+
+    ask(browser())
+    assert choose(owner_browser, token_in(mailbox)).json()["me"] is None
+    assert COOKIE not in owner_browser.cookies, "the session it names has ended"
 
 
 def test_the_link_signs_out_who_was_here_before(mailbox, browser, owner_browser):

@@ -169,11 +169,17 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
 - Supabase Auth makes and checks the token. It works once and expires, after one hour unless the project says otherwise.
 - The token stands behind the `#` of the address, so no server or log on the way sees it. The page takes it out of the address bar at once.
 - Opening the link uses nothing up. Only a saved password does, so a mail program that opens links in advance does no harm.
+- Links from Supabase's own emails end in an access token, which the page takes too. It counts only if Supabase accepts it and it came from a
+  link: one from a sign-in with a password cannot change that password. It is ended once it was used.
+- A saved password signs this browser in. So whoever opens a link that a stranger made for the stranger's own account ends up in that
+  account, which has nothing of theirs in it. The link has to be opened and a password typed for that.
 - The address in the email is the first entry of `ALLOWED_ORIGINS`, never something from the request.
 - A new password needs 12 characters and ends every session of the person, who also gets an email about it.
 - Each hour: 5 requests from one address, 3 for one email, 10 tries of a token from one address, and 10 invitations by one organization.
   20 of these emails go out a day.
-- An invitation shows the name of the workspace, in plain text. Only an owner can send one.
+- An invitation shows the name of the workspace, in plain text. Only an owner can send one, or send a new link to a member who never used one.
+- Someone who is signed in and belongs to no workspace can ask for one, twice a day. That emails the product owner and creates nothing. The
+  name in the command of that email is quoted, so that it cannot add another command.
 
 ## Issue reports
 

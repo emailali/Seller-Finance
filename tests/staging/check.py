@@ -156,6 +156,7 @@ def run() -> None:
         exports(a, b)
         issues(a)
         password_links()
+        invitations(a, b)
         leads()
     finally:
         status, _ = a.call("DELETE", path)
@@ -761,6 +762,25 @@ def password_links() -> None:
     check("asking for a password link does not tell who has an account", (status, body) == (202, {"requested": True}))
     status, _ = Person().call("POST", "/v1/auth/password", {"token": "0" * 56, "password": "a much longer password"})
     check("a made-up link sets no password", status == 410, status)
+    # The shape of what a link of Supabase's own emails ends in.
+    token = f"{'e30'}.{'e30'}.{uuid.uuid4().hex}"
+    status, _ = Person().call("POST", "/v1/auth/password", {"token": token, "password": "a much longer password"})
+    check("a made-up access token sets no password", status == 410, status)
+    status, _ = Person().call("POST", "/v1/organization-requests", {"name": "Nobody"})
+    check("only someone who is signed in can ask for a workspace", status == 401, status)
+
+
+def invitations(a: Person, b: Person) -> None:
+    """Sends nothing: every call is refused before an email."""
+    _, body = a.call("GET", "/v1/members")
+    me = next(one["user_id"] for one in body if one["email"] == OWNER_A)
+    check("a member who has a password is not shown as waiting", not any(one["pending"] for one in body))
+    status, _ = a.call("POST", f"/v1/members/{me}/invitation")
+    check("a member who has a password gets no new invitation", status == 409, status)
+    status, _ = b.call("POST", f"/v1/members/{me}/invitation")
+    check("an owner cannot invite a member of another organization", status == 404, status)
+    status, _ = a.call("POST", "/v1/organization-requests", {"name": "A second one"})
+    check("someone with a workspace cannot ask for another", status == 409, status)
 
 
 def leads() -> None:

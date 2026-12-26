@@ -39,7 +39,7 @@ def test_first_owner(owner, owner_browser, provider):
 def test_nobody_creates_an_organization_through_the_api(owner, browser, owner_browser, join):
     """Organizations are set up by hand (D14), so the address does not exist for any role."""
     newcomer = browser()
-    newcomer.sign_in("newcomer@example.com")
+    newcomer.sign_in("new'comer@example.com")
     before = owner.execute("select count(*) from app.organizations").fetchone()
     for person in (newcomer, owner_browser, join("accountant"), join("viewer")):
         refused(person.post("/v1/organizations", json={"name": "Mine"}), 404)
@@ -272,7 +272,7 @@ def mailbox(api):
 @pytest.fixture
 def newcomer(browser):
     person = browser()
-    person.sign_in("newcomer@example.com")
+    person.sign_in("new'comer@example.com")
     return person
 
 
@@ -285,12 +285,12 @@ def test_a_request_reaches_the_product_owner_and_creates_nothing(owner, mailbox,
     response = request_organization(newcomer)
     assert (response.status_code, response.json()) == (202, {"requested": True})
     [(sent, _)] = mailbox.sent
-    assert (sent["to"], sent["reply_to"]) == (["owner@example.com"], "newcomer@example.com")
+    assert (sent["to"], sent["reply_to"]) == (["owner@example.com"], "new'comer@example.com")
     [command] = [line for line in sent["text"].splitlines() if line.startswith("python -m app.admin")]
     assert shlex.split(command)[3:] == [
         "create-organization",
         "--name=Mona's shop; rm -rf / $(id)",
-        "--owner-email=newcomer@example.com",
+        "--owner-email=new'comer@example.com",
     ], "whoever pastes it into a shell runs one command and nothing that the person typed"
     assert owner.execute("select count(*) from app.organizations").fetchone() == before
     assert newcomer.get("/v1/auth/me").json()["organizations"] == []

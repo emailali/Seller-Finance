@@ -34,7 +34,8 @@ This is only the staging choice. The location for real seller data needs its own
    [shell](https://render.com/docs/ssh) that runs the administrator command is not part of the free plan.
 
 Invitations and password links go out through Resend, like the leads. Supabase needs no email sender of its own, whose built-in one
-[only writes to the project's own team](https://supabase.com/docs/guides/auth/auth-smtp).
+[only writes to the project's own team](https://supabase.com/docs/guides/auth/auth-smtp). Its settings for addresses are under
+"Links from Supabase itself".
 
 ## What to enter, and where
 
@@ -113,10 +114,31 @@ The sign-in code, its limits and the administrator command are built and tested 
 
 1. In the Render shell of the API, in the `backend` folder: `python -m app.admin create-organization --name "Their shop" --owner-email <their email>`.
    It asks before it creates anything. An owner without an account gets one, and an email with a link to choose a password.
-2. If the link ran out, they choose **Forgot your password?** on the sign-in page.
-3. They add their own people under the account menu > **Team members**. New ones get an invitation too.
+2. The link opens `https://app.ledgerpulse.org/set-password`. The new password signs them in and opens their workspace.
+3. If the link ran out, they choose **Forgot your password?** on the sign-in page.
+4. They add their own people under the account menu > **Team members**. New ones get an invitation too. Until someone has chosen a password,
+   the list says so and offers **Send a new link**.
+
+Always invite like this and not from the Supabase dashboard. An invitation from there creates an account that belongs to no workspace. The
+person can still choose a password, and then sees a page to ask for a workspace. That request arrives by email at `LEADS_TO`, with the command
+to run. Once the workspace exists, **Check again** opens it for them.
 
 Sign-ups stay off in Supabase. No customer before Gate S has passed.
+
+## Links from Supabase itself
+
+The app sends its own links, so this matters only for an email that is sent from the Supabase dashboard, such as **Invite user** or **Send
+password recovery**. Without these settings such a link leads to the wrong address, [`http://localhost:3000` in a new
+project](https://supabase.com/docs/guides/auth/redirect-urls).
+
+1. **Authentication > URL Configuration**
+   - Site URL: `https://app.ledgerpulse.org`
+   - Redirect URLs: `https://app.ledgerpulse.org/set-password`
+2. **Authentication > Emails**, in the templates **Invite user** and **Reset password**: replace the address of the link,
+   `{{ .ConfirmationURL }}`, with `{{ .SiteURL }}/set-password#{{ .TokenHash }}`.
+
+The app works without the second step. But a mail program that opens links in advance
+[uses up a link of the first kind](https://supabase.com/docs/guides/auth/auth-email-templates#email-prefetching), and none of the second.
 
 ## What watches the service
 

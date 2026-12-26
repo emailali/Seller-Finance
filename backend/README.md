@@ -77,13 +77,15 @@ Without them, create the user in Supabase first.
 | --- | --- | --- |
 | `POST /v1/auth/login` | Anyone | Takes `email` and `password`. Sets the cookie and returns the same as `me` |
 | `POST /v1/auth/password-link` | Anyone | Takes `email`, and emails a link to choose a password if it has an account. Always answers 202 |
-| `POST /v1/auth/password` | Anyone with a link | Takes `token` and `password`, and ends every session of the person. 410 if the link is used or old |
+| `POST /v1/auth/password` | Anyone with a link | Takes `token` and `password`, ends every other session of the person and signs this browser in. 410 if the link is used or old |
 | `GET /v1/auth/me` | Signed in | `user`, `organizations` with roles, `active_organization_id`, `csrf_token` |
 | `PUT /v1/auth/organization` | Signed in | Takes `organization_id`. The session works there from now on |
 | `POST /v1/auth/logout` | Signed in | Ends this session |
 | `POST /v1/auth/logout-everywhere` | Signed in | Ends every session of the user |
 | `GET /v1/members` | Member | Active members with their current `email`, or `null` if Supabase does not answer |
-| `POST /v1/members` | Owner | Takes `email` and `role`. Someone without an account gets one and an invitation by email |
+| `POST /v1/members` | Owner | Takes `email` and `role`. Someone without an account gets one and an invitation by email, and everyone else a notice |
+| `POST /v1/members/{user_id}/invitation` | Owner | Emails a new link to a member who has not chosen a password yet |
+| `POST /v1/organization-requests` | Signed in, without an organization | Takes `name`, and asks the product owner by email for a workspace |
 | `DELETE /v1/members/{user_id}` | Owner | Removes the person at once |
 | `GET /v1/expenses` | Member | `expenses`, newest first, and `totals`. Takes optional `from` and `to` dates |
 | `POST /v1/expenses` | Owner, accountant | Creates an entry. Needs an `Idempotency-Key` header |
