@@ -49,7 +49,7 @@ def test_backend_cannot_hard_delete(as_a, table, command):
         "drop policy tenant_isolation on app.expenses",
         "alter table app.expenses disable trigger user",
         "insert into app.organizations (name) values ('Mine')",
-        "update app.organizations set name = 'Mine'",
+        "update app.organizations set id = gen_random_uuid()",
         "update app.organization_members set user_id = gen_random_uuid()",
         "update app.sessions set user_id = gen_random_uuid()",
         "update app.sessions set expires_at = now() + interval '7 days'",

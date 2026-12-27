@@ -46,17 +46,27 @@ test("from an invitation to working in the workspace, in one go", async () => {
   await owner.refused(503, /Emails cannot be sent/, (api) => api.inviteAgain(user_id));
 });
 
-test("someone without a workspace asks for one, and is in once an owner added them", async () => {
+/** What an invitation from the Supabase dashboard comes to: an account that nobody added anywhere. */
+test("an account that was added nowhere: password, own workspace, sign out, sign in again, no way into another shop", async () => {
+  const stranger = await newOwner("Gamma");
+  const theirs = (await stranger.run((api) => api.me()))!.active_organization_id!;
   const email = newEmail();
+  const token = await (await fetch(`${API_URL}/test/link?email=${encodeURIComponent(email)}`)).text();
   const person = new Browser();
-  assert.deepEqual((await person.signIn(email)).organizations, []);
-  await person.refused(503, /^Your request was not sent: email is not set up/, (api) => api.requestOrganization("Mona Trading"));
-  await person.refused(422, /^Name/, (api) => api.requestOrganization(" "));
-  const owner = await newOwner();
-  await owner.run((api) => api.addMember(email, "viewer"));
-  const me = await person.run((api) => api.me());
-  assert.deepEqual([me?.organizations.length, me?.active_organization_id], [1, null]);
-  await person.run((api) => api.chooseOrganization(me!.organizations[0].id));
-  assert.equal((await person.run((api) => api.members())).length, 2);
-  await person.refused(409, /already have a workspace/, (api) => api.requestOrganization("Mona Trading"));
+  const { me } = await person.run((api) => api.setPassword(token, "a much longer password"));
+  assert.deepEqual(me!.organizations.map(({ name, role }) => [name, role]), [["My workspace", "owner"]]);
+  const own = me!.active_organization_id!;
+  await person.run((api) => api.renameOrganization("  Mona   Trading "));
+  await person.run((api) => api.addMarketplaceAccount("amazon_ae", "First account"));
+  await person.run((api) => api.signOut());
+  assert.equal(await person.run((api) => api.me()), null);
+
+  const again = await person.signIn(email);
+  assert.deepEqual([again.active_organization_id, again.organizations], [own, [{ id: own, name: "Mona Trading", role: "owner" }]]);
+  assert.equal((await person.run((api) => api.listMarketplaceAccounts())).length, 1);
+  assert.deepEqual(await person.run((api) => api.openOrganization()), again, "asking for one again changes nothing");
+  await person.refused(404, /not found/, (api) => api.chooseOrganization(theirs));
+  assert.deepEqual(await stranger.run((api) => api.listMarketplaceAccounts()), []);
+  await person.refused(422, /^Name/, (api) => api.renameOrganization(" "));
+  await (await join(stranger, "viewer")).refused(403, /Your role can view/, (api) => api.renameOrganization("Mine"));
 });

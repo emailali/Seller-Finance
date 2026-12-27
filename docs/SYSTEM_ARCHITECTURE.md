@@ -221,7 +221,8 @@ runtime by `frontend/lib/contract.ts`.
 | POST `/v1/auth/password` | Public. `{"token","password"}`. 200 `{"me","other_devices_signed_out"}`: every other session ends, and this browser is signed in. `me` is null if that sign-in failed. The token is ours or an access token from one of Supabase's own links. 410 for a used or old link, 422 for a password under 12 characters or one that is easy to guess |
 | POST `/v1/members` | Owners. `{"email","role"}`. `invitation` is `link` (they choose a password), `notice` (they have an account), `not_sent`, or null if the server has no email |
 | POST `/v1/members/{user_id}/invitation` | Owners. A new link for a member who never used one. 204. 409 if they did, 404 for someone else's member |
-| POST `/v1/organization-requests` | For someone signed in who belongs to no workspace. `{"name"}`. 202 `{"requested":true}` once the email to the product owner is out. Creates nothing. 409 with a workspace, 429 after 2 a day |
+| POST `/v1/auth/organization` | For a session that has no workspace left. Gives the person an empty one of their own and answers like `me`. With a workspace it changes nothing. A sign-in and a new password do the same by themselves (D31) |
+| PUT `/v1/organization` | Owners. `{"name"}`. 204. Renames the workspace |
 | GET `/v1/overview?from&to&marketplace` | A figure has `lowest`, `highest` and `amount`, which is null while only the range is known |
 | GET `/v1/advisor/flags?marketplace&from&to` | Codes and numbers only. Both dates or none. The frontend has the words and the links |
 | GET `/v1/payouts?from&to&marketplace` | One row for each account and payout number |

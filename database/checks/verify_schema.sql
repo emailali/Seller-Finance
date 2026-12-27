@@ -74,11 +74,12 @@ select pg_temp.expect_none('app_backend cannot delete or truncate anything', arr
 select pg_temp.expect_none('append-only tables cannot be updated', array(
   select name from app_tables where name in ('expense_revisions', 'audit_events')
     and has_any_column_privilege('app_backend', oid, 'UPDATE')));
-select pg_temp.expect_none('organizations are read-only, and only the role and removal of a member can change', array(
+select pg_temp.expect_none('only the name of an organization and the role and removal of a member can change', array(
   select a.attrelid::regclass || '.' || a.attname from pg_attribute a
   where a.attnum > 0 and (
     (a.attrelid = 'app.organizations'::regclass
-      and has_column_privilege('app_backend', a.attrelid, a.attnum, 'INSERT, UPDATE'))
+      and (has_column_privilege('app_backend', a.attrelid, a.attnum, 'INSERT')
+        or a.attname <> 'name' and has_column_privilege('app_backend', a.attrelid, a.attnum, 'UPDATE')))
     or (a.attrelid = 'app.organization_members'::regclass and a.attname not in ('role', 'removed_at')
       and has_column_privilege('app_backend', a.attrelid, a.attnum, 'UPDATE')))));
 select pg_temp.expect_none('a viewer cannot write to any tenant table except audit_events', array(

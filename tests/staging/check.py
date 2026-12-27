@@ -1,7 +1,8 @@
 """Checks a deployed API with invented data: sign-in, two separate organizations, roles, expenses, uploads and sign-out.
 
 It needs only Python, and three users who all have the password in CHECK_PASSWORD. The first two each own exactly one
-organization. The third belongs to none, and joins the first organization during the check. See docs/STAGING_SETUP.md.
+organization. The third has only the one that a first sign-in gives, and joins the first during the check.
+See docs/STAGING_SETUP.md.
 It deletes what it creates, except one saved statement, which each new check replaces, and one upload that is left open
 to see that its file is deleted after 24 hours. Deleted entries stay in the history, as they do for everyone.
 Never use it on production.
@@ -216,6 +217,19 @@ def separation(a: Person, b: Person, organization_a: str, path: str) -> None:
 
 
 def viewer(a: Person, path: str) -> None:
+    alone = Person()
+    me = alone.sign_in(VIEWER)
+    own = me["active_organization_id"]
+    check(
+        "someone who was added nowhere has a workspace of their own",
+        [o["id"] for o in me["organizations"]] == [own],
+        me,
+    )
+    check("and sees nothing of A there", path.rsplit("/", 1)[1] not in alone.listed()[0])
+    _, again = alone.call("POST", "/v1/auth/organization")
+    check("asking for another workspace gives none", again["organizations"] == me["organizations"], again)
+    status, _ = alone.call("PUT", "/v1/organization", {"name": "Check C"})
+    check("an owner can name their workspace", status == 204, status)
     status, member = a.call("POST", "/v1/members", {"email": VIEWER, "role": "viewer"})
     if status != 201:
         check("a viewer can be added", False, (status, member))
@@ -223,7 +237,10 @@ def viewer(a: Person, path: str) -> None:
     try:
         person = Person()
         me = person.sign_in(VIEWER)
-        check("the viewer joins the organization of A only", [o["role"] for o in me["organizations"]] == ["viewer"], me)
+        joined = {o["id"]: o["role"] for o in me["organizations"]}
+        check("the viewer joins the organization of A only", joined.pop(own, "") == "owner" and len(joined) == 1, me)
+        status, me = person.call("PUT", "/v1/auth/organization", {"organization_id": next(iter(joined))})
+        check("and is a viewer there", (status, list(joined.values())) == (200, ["viewer"]), me)
         check("the viewer sees the entry", path.rsplit("/", 1)[1] in person.listed()[0])
         status, _ = person.create(ENTRY, str(uuid.uuid4()))
         check("the viewer cannot add an entry", status == 403, status)
@@ -236,6 +253,8 @@ def viewer(a: Person, path: str) -> None:
         check("the viewer is removed", status == 204, status)
     status, _ = person.call("GET", EXPENSES)
     check("a removed member is out at once", status == 401, status)
+    me = Person().sign_in(VIEWER)
+    check("and keeps only their own workspace", [o["id"] for o in me["organizations"]] == [own], me)
 
 
 def uploads(a: Person, b: Person) -> None:
@@ -766,8 +785,8 @@ def password_links() -> None:
     token = f"{'e30'}.{'e30'}.{uuid.uuid4().hex}"
     status, _ = Person().call("POST", "/v1/auth/password", {"token": token, "password": "a much longer password"})
     check("a made-up access token sets no password", status == 410, status)
-    status, _ = Person().call("POST", "/v1/organization-requests", {"name": "Nobody"})
-    check("only someone who is signed in can ask for a workspace", status == 401, status)
+    status, _ = Person().call("POST", "/v1/auth/organization")
+    check("only someone who is signed in gets a workspace", status == 401, status)
 
 
 def invitations(a: Person, b: Person) -> None:
@@ -779,8 +798,6 @@ def invitations(a: Person, b: Person) -> None:
     check("a member who has a password gets no new invitation", status == 409, status)
     status, _ = b.call("POST", f"/v1/members/{me}/invitation")
     check("an owner cannot invite a member of another organization", status == 404, status)
-    status, _ = a.call("POST", "/v1/organization-requests", {"name": "A second one"})
-    check("someone with a workspace cannot ask for another", status == 409, status)
 
 
 def leads() -> None:

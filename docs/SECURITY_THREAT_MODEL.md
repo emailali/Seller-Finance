@@ -178,8 +178,10 @@ The only endpoint that writes without a sign-in. A stolen `app_backend` connecti
 - Each hour: 5 requests from one address, 3 for one email, 10 tries of a token from one address, and 10 invitations by one organization.
   20 of these emails go out a day.
 - An invitation shows the name of the workspace, in plain text. Only an owner can send one, or send a new link to a member who never used one.
-- Someone who is signed in and belongs to no workspace can ask for one, twice a day. That emails the product owner and creates nothing. The
-  name in the command of that email is quoted, so that it cannot add another command.
+- An account without a workspace gets an empty one at its first sign-in, and is the owner of that one only. It is made by
+  `app.create_organization`, which takes the person from the checked session and no id from outside. Row-level security treats it like every
+  other. A lock lets only one be made when two sign-ins meet. Its name says nothing about the person.
+- So everyone with an account can store files. Sign-ups must stay off in Supabase, or strangers can too. They would still see nothing of others.
 
 ## Issue reports
 

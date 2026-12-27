@@ -85,8 +85,10 @@ export interface SessionApi {
   requestPasswordLink(email: string): Promise<void>;
   /** Signs the person out everywhere, and then in again here. */
   setPassword(token: string, password: string): Promise<PasswordSaved>;
-  /** For someone without an organization. It creates nothing: it asks the product owner to. */
-  requestOrganization(name: string): Promise<void>;
+  /** For someone without an organization. The server gives them an empty one of their own. */
+  openOrganization(): Promise<Me>;
+  /** The one that the session works in. Only an owner may. */
+  renameOrganization(name: string): Promise<void>;
   /** Calls `listener` when the server says that the session is over. Returns a function that stops it. */
   onSessionEnded(listener: () => void): () => void;
 }
@@ -331,8 +333,8 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
         if (saved.me) remember(saved.me);
         return saved;
       }),
-    requestOrganization: (name) =>
-      send("/v1/organization-requests", { method: "POST", body: { name } }).then(() => undefined),
+    openOrganization: () => request("/v1/auth/organization", checkMe, { method: "POST" }).then(remember),
+    renameOrganization: (name) => send("/v1/organization", { method: "PUT", body: { name } }).then(() => undefined),
     me: () => request("/v1/auth/me", checkMe).then(remember).catch(orNullOn(401)),
     signIn: (email, password) =>
       request("/v1/auth/login", checkMe, { method: "POST", body: { email, password } }).then(remember),

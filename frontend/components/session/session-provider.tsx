@@ -6,7 +6,7 @@ import {
 import type { ExpenseDraft } from "@/components/expenses/expense-provider";
 import { sessionApi, type SessionApi } from "@/lib/api";
 import type { Me, Organization } from "@/lib/types";
-import { ChooseOrganization, NoOrganization, ServerUnavailable, SignIn } from "./session-screens";
+import { ChooseOrganization, ServerUnavailable, SignIn } from "./session-screens";
 
 const CHANNEL = "ledgerpulse.session";
 
@@ -21,6 +21,8 @@ interface Session {
   organization: Organization;
   organizations: Organization[];
   chooseOrganization: (id: string) => Promise<void>;
+  /** Only an owner may. */
+  renameOrganization: (name: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** Half-typed entries by workspace, so a session that ends in the middle of one does not lose it. */
   drafts: Map<string, ExpenseDraft>;
@@ -46,8 +48,12 @@ interface SessionProviderProps {
   children: React.ReactNode;
 }
 
-/** Someone who was added after signing in, or removed from another organization, has nothing to choose either. */
+/**
+ * Someone who was added after signing in, or removed from another organization, has nothing to choose either. Whoever has
+ * none left gets one of their own. A sign-in does the same on the server, so this is only for a session that goes on.
+ */
 async function intoTheOnlyOne(client: SessionApi, me: Me | null): Promise<Me | null> {
+  if (me?.organizations.length === 0) return client.openOrganization();
   if (me?.organizations.length !== 1 || me.active_organization_id === me.organizations[0].id) return me;
   return client.chooseOrganization(me.organizations[0].id);
 }
@@ -99,6 +105,14 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
     async (id: string) => enter(await client.chooseOrganization(id)),
     [client, enter],
   );
+  const renameOrganization = useCallback(
+    async (name: string) => {
+      await client.renameOrganization(name);
+      const me = await client.me();
+      if (me) setState({ status: "signed-in", me });
+    },
+    [client],
+  );
   const signOut = useCallback(async () => {
     await client.signOut();
     lookups.current++;
@@ -113,9 +127,9 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
   const session = useMemo<Session | null>(
     () =>
       me && organization
-        ? { organization, organizations: me.organizations, chooseOrganization, signOut, drafts, workspace, userId: me.user.id }
+        ? { organization, organizations: me.organizations, chooseOrganization, renameOrganization, signOut, drafts, workspace, userId: me.user.id }
         : null,
-    [me, organization, chooseOrganization, signOut, drafts, workspace],
+    [me, organization, chooseOrganization, renameOrganization, signOut, drafts, workspace],
   );
 
   if (state.status === "loading") return fallback;
@@ -127,8 +141,6 @@ function LiveSession({ client, fallback, children }: SessionProviderProps & { cl
         onForgot={client.requestPasswordLink}
       />
     );
-  if (state.me.organizations.length === 0) 
-    return <NoOrganization onCheck={lookUp} onRequest={client.requestOrganization} onSignOut={signOut} />;
   if (!organization)
     return (
       <ChooseOrganization organizations={state.me.organizations} onChoose={chooseOrganization} onSignOut={signOut} />

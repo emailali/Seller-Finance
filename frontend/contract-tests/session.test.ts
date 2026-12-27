@@ -12,7 +12,9 @@ test("sign-in, page load and sign-out", async () => {
 
   const signedIn = await person.signIn(newEmail());
   assert.deepEqual(Object.keys(signedIn).sort(), ME);
-  assert.deepEqual([signedIn.organizations, signedIn.active_organization_id], [[], null]);
+  const [own] = signedIn.organizations;
+  assert.deepEqual([signedIn.organizations.length, own.name, own.role], [1, "My workspace", "owner"]);
+  assert.equal(signedIn.active_organization_id, own.id, "nobody is signed in with nowhere to go");
   const cookie = person.last.headers.getSetCookie();
   assert.equal(cookie.length, 1);
   assert.match(cookie[0], /^__Host-session=[^;]+; HttpOnly; Max-Age=43200; Path=\/; SameSite=lax; Secure$/);
@@ -74,7 +76,10 @@ test("choosing between organizations", async () => {
 
 test("no organization chosen", async () => {
   const person = new Browser();
-  await person.signIn(newEmail());
+  const email = newEmail();
+  await newOrganization("Alpha", email);
+  await newOrganization("Beta", email);
+  await person.signIn(email);
   await person.refused(409, /Choose an organization/, (api) => api.listExpenses());
 });
 

@@ -29,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 PER_PERSON = 5
 PER_ORGANIZATION = 10
-REQUESTS_PER_PERSON = 2
 WINDOW_SECONDS = 60 * 60
 
 IssueKind = Literal["wrong_figure", "upload", "not_working", "unclear", "other"]
@@ -72,19 +71,11 @@ class IssueLimits:
             WINDOW_SECONDS,
             "Too many reports in one hour. Please copy yours and try again later.",
         )
-        self._count_email("Too many reports today. Please copy yours and try again tomorrow.")
-
-    def count_organization_request(self, user_id: UUID) -> None:
-        """These share the day with the reports, because both go to the product owner."""
         self._counts.take(
-            {("organization-request", str(user_id)): REQUESTS_PER_PERSON},
+            {("day", "all"): ISSUES_PER_DAY},
             DAY_SECONDS,
-            "You asked for a workspace already. We will answer by email.",
+            "Too many reports today. Please copy yours and try again tomorrow.",
         )
-        self._count_email("Too many requests today. Please try again tomorrow.")
-
-    def _count_email(self, problem: str) -> None:
-        self._counts.take({("day", "all"): ISSUES_PER_DAY}, DAY_SECONDS, problem)
 
 
 router = APIRouter(prefix="/v1/issues", tags=["issues"])

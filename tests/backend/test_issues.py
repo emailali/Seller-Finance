@@ -103,15 +103,17 @@ def test_a_viewer_may_report_and_a_stranger_may_not(mailbox, browser, join):
     assert len(mailbox.sent) == 1
 
 
-def test_without_a_workspace(mailbox, browser, join, owner_browser):
+def test_without_a_chosen_workspace(mailbox, browser, join, owner_browser, new_organization):
     viewer = join("viewer")
     mailbox.sent.clear()
     assert owner_browser.delete(f"/v1/members/{viewer.user_id}").status_code == 204
     response = viewer.post("/v1/issues", json=issue())
     assert response.status_code in (401, 409)
-    newcomer = browser()
-    newcomer.sign_in("newcomer@example.com")
-    assert newcomer.post("/v1/issues", json=issue()).status_code == 409
+    for name in ("First", "Second"):
+        new_organization(name, "both@example.com")
+    undecided = browser()
+    undecided.sign_in("both@example.com")
+    assert undecided.post("/v1/issues", json=issue()).status_code == 409
     assert not mailbox.sent
 
 

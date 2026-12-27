@@ -130,6 +130,24 @@ def test_organization_needs_a_user_and_a_name(backend, org_a):
         backend.execute("select app.create_organization('  ')")
 
 
+def test_only_an_owner_renames_and_only_their_own(owner, backend, tenant, org_b):
+    def rename(name="Renamed") -> int:
+        return backend.execute("update app.organizations set name = %s", [name]).rowcount
+
+    for role in ("accountant", "viewer"):
+        set_context(backend, add_member(owner, tenant.org, role=role), tenant.org)
+        assert rename() == 0
+    for user, org in ((tenant.user, org_b.org), (tenant.user, None), (None, tenant.org)):
+        set_context(backend, user, org)
+        assert rename() == 0
+    set_context(backend, tenant.user, tenant.org)
+    with pytest.raises(errors.CheckViolation), backend.transaction():
+        rename("  ")
+    assert rename() == 1
+    set_context(backend, tenant.user, tenant.org)
+    assert backend.execute("select name from app.organizations").fetchall() == [("Renamed",)]
+
+
 # Managing members
 
 

@@ -35,7 +35,6 @@ WITHOUT_A_WORKSPACE = {
     ("POST", "/v1/auth/password-link"),
     ("POST", "/v1/auth/password"),
     ("POST", "/v1/leads"),
-    ("POST", "/v1/organization-requests"),
 }
 
 
@@ -83,6 +82,8 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
     return {
         ("GET", "/v1/auth/me"): [("/v1/auth/me", {})],
         ("PUT", "/v1/auth/organization"): [("/v1/auth/organization", {"json": {"organization_id": shop.id}})],
+        ("POST", "/v1/auth/organization"): [("/v1/auth/organization", {"headers": {"X-Organization-Id": shop.id}})],
+        ("PUT", "/v1/organization"): [("/v1/organization", {"json": {"name": "x", "organization_id": shop.id}})],
         ("GET", "/v1/members"): [("/v1/members", {})],
         ("POST", "/v1/members"): [
             (

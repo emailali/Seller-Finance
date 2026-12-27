@@ -1,14 +1,14 @@
 """Organizations, members and roles, through the real API and a real database."""
 
-import shlex
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from app.errors import AppError
-from app.issues import REQUESTS_PER_PERSON
-from app.sessions import CurrentMember, CurrentOwner
+from app.sessions import STARTER_NAME, CurrentMember, CurrentOwner
 from psycopg import sql
-from test_leads import Mailbox
+from psycopg_pool import PoolTimeout
 
 
 def refused(response, status: int, text: str = "") -> None:
@@ -36,15 +36,16 @@ def test_first_owner(owner, owner_browser, provider):
     assert events(owner, organization["id"]) == ["organization.created", "auth.signed_in"]
 
 
-def test_nobody_creates_an_organization_through_the_api(owner, browser, owner_browser, join):
-    """Organizations are set up by hand (D14), so the address does not exist for any role."""
+def test_nobody_creates_a_second_organization_through_the_api(owner, browser, owner_browser, join):
+    """Only someone without one gets one (D31)."""
     newcomer = browser()
-    newcomer.sign_in("new'comer@example.com")
+    own = newcomer.sign_in("newcomer@example.com")["organizations"]
     before = owner.execute("select count(*) from app.organizations").fetchone()
     for person in (newcomer, owner_browser, join("accountant"), join("viewer")):
         refused(person.post("/v1/organizations", json={"name": "Mine"}), 404)
+        assert person.post("/v1/auth/organization").status_code == 200
     assert owner.execute("select count(*) from app.organizations").fetchone() == before
-    assert newcomer.get("/v1/auth/me").json()["organizations"] == []
+    assert newcomer.get("/v1/auth/me").json()["organizations"] == own
 
 
 def test_member_signs_straight_in_to_their_only_organization(owner_browser, join):
@@ -68,7 +69,7 @@ def test_member_of_two_organizations_chooses(browser, owner_browser, join, new_o
 
 def test_cannot_choose_an_organization_of_others(browser, owner_browser):
     stranger = browser()
-    stranger.sign_in("stranger@example.com")
+    own = stranger.sign_in("stranger@example.com")["active_organization_id"]
     answers = [
         stranger.put("/v1/auth/organization", json={"organization_id": organization_id})
         for organization_id in (owner_browser.organization_id, str(uuid.uuid4()))
@@ -76,7 +77,7 @@ def test_cannot_choose_an_organization_of_others(browser, owner_browser):
     for response in answers:
         refused(response, 404)
     assert answers[0].json() == answers[1].json()
-    assert stranger.get("/v1/auth/me").json()["active_organization_id"] is None
+    assert stranger.get("/v1/auth/me").json()["active_organization_id"] == own
 
 
 def test_organization_id_from_the_client_is_ignored(browser, owner_browser, new_organization):
@@ -114,9 +115,10 @@ def test_removed_member_is_out_at_once(owner, browser, owner_browser, join):
     assert person.get("/v1/members").status_code == 200
     assert owner_browser.delete(f"/v1/members/{person.user_id}").status_code == 204
     refused(person.get("/v1/members"), 401)
-    # Signing in still works, because the account exists, but the organization is gone.
+    # Signing in still works, because the account exists. It leads to an empty organization of their own.
     again = browser()
-    assert again.sign_in("accountant@example.com")["organizations"] == []
+    [own] = again.sign_in("accountant@example.com")["organizations"]
+    assert (own["name"], own["role"]) == (STARTER_NAME, "owner") and own["id"] != owner_browser.organization_id
     refused(again.put("/v1/auth/organization", json={"organization_id": owner_browser.organization_id}), 404)
     assert len(owner_browser.get("/v1/members").json()) == 1
     assert events(owner, owner_browser.organization_id)[-1] == "member.removed"
@@ -259,74 +261,112 @@ def test_error_in_an_endpoint_undoes_its_work(api, owner, owner_browser):
     assert saved == 0
 
 
-# Someone who has an account and no organization asks for one
+# Someone who has an account and no organization gets one of their own
 
 
-@pytest.fixture
-def mailbox(api):
-    box = Mailbox(api)
-    yield box
-    api.state.mail = None
+def organizations_of(owner, user_id) -> list:
+    return owner.execute(
+        """select organization.id, organization.name, member.role from app.organization_members as member
+           join app.organizations as organization on organization.id = member.organization_id
+           where member.user_id = %s and member.removed_at is null""",
+        [user_id],
+    ).fetchall()
 
 
-@pytest.fixture
-def newcomer(browser):
+def test_the_first_sign_in_opens_an_organization_of_their_own(owner, browser, provider):
+    me = browser().sign_in("newcomer@example.com")
+    [mine] = me["organizations"]
+    assert (mine["name"], mine["role"], me["active_organization_id"]) == (STARTER_NAME, "owner", mine["id"])
+    assert events(owner, mine["id"]) == ["organization.created", "auth.signed_in"]
+    [(details,)] = owner.execute(
+        "select details from app.audit_events where organization_id = %s and event_type = 'organization.created'",
+        [mine["id"]],
+    )
+    assert details == {"by": "first_sign_in"}
+    for _ in range(2):
+        assert browser().sign_in("newcomer@example.com")["organizations"] == [mine], "every later one opens the same"
+    assert len(organizations_of(owner, provider.users["newcomer@example.com"])) == 1
+
+
+def test_two_first_sign_ins_at_once_make_one_organization(owner, browser, provider):
+    """Another transaction holds the lock until both wait for it, so neither of them has seen an organization."""
+    user_id = provider.find_user("newcomer@example.com").user_id
+    people = [browser() for _ in range(2)]
+    waiting = "select count(*) from pg_locks where locktype = 'advisory' and not granted"
+    with ThreadPoolExecutor(len(people)) as pool:
+        with owner.transaction():
+            owner.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"starter:{user_id}"])
+            answers = [pool.submit(person.sign_in, "newcomer@example.com") for person in people]
+            deadline = time.monotonic() + 5
+            while owner.execute(waiting).fetchone() != (2,):
+                assert time.monotonic() < deadline, "both sign-ins should wait here"
+                time.sleep(0.02)
+        organizations = {answer.result()["active_organization_id"] for answer in answers}
+    assert organizations == {str(id_) for id_, *_ in organizations_of(owner, user_id)}
+    assert len(organizations) == 1
+
+
+def test_whoever_was_added_somewhere_gets_no_organization_of_their_own(owner, join, provider, owner_browser):
+    me = join("viewer").get("/v1/auth/me").json()
+    assert [item["id"] for item in me["organizations"]] == [owner_browser.organization_id]
+    assert len(organizations_of(owner, provider.users["viewer@example.com"])) == 1
+
+
+def test_someone_with_their_own_organization_can_be_added_to_another(browser, owner_browser, join):
     person = browser()
-    person.sign_in("new'comer@example.com")
-    return person
+    own = person.sign_in("newcomer@example.com")["active_organization_id"]
+    again = join("accountant", "newcomer@example.com")
+    me = again.get("/v1/auth/me").json()
+    assert (len(me["organizations"]), me["active_organization_id"]) == (2, None)
+    for chosen, members in ((owner_browser.organization_id, 2), (own, 1)):
+        assert again.put("/v1/auth/organization", json={"organization_id": chosen}).status_code == 200
+        assert len(again.get("/v1/members").json()) == members
 
 
-def request_organization(person, name="Mona's shop; rm -rf / $(id)"):
-    return person.post("/v1/organization-requests", json={"name": name})
+def test_nobody_is_signed_in_when_the_organization_cannot_be_made(owner, browser, provider, monkeypatch):
+    def fail(*_, **__):
+        raise PoolTimeout
+
+    monkeypatch.setattr("app.sessions.record", fail)
+    person = browser()
+    response = person.post(
+        "/v1/auth/login", json={"email": "newcomer@example.com", "password": "correct newcomer@example.com"}
+    )
+    assert (response.status_code, person.cookies.get("__Host-session")) == (503, None)
+    user_id = provider.users["newcomer@example.com"]
+    assert organizations_of(owner, user_id) == []
+    assert owner.execute("select count(*) from app.sessions where user_id = %s", [user_id]).fetchone() == (0,)
 
 
-def test_a_request_reaches_the_product_owner_and_creates_nothing(owner, mailbox, newcomer):
-    before = owner.execute("select count(*) from app.organizations").fetchone()
-    response = request_organization(newcomer)
-    assert (response.status_code, response.json()) == (202, {"requested": True})
-    [(sent, _)] = mailbox.sent
-    assert (sent["to"], sent["reply_to"]) == (["owner@example.com"], "new'comer@example.com")
-    [command] = [line for line in sent["text"].splitlines() if line.startswith("python -m app.admin")]
-    assert shlex.split(command)[3:] == [
-        "create-organization",
-        "--name=Mona's shop; rm -rf / $(id)",
-        "--owner-email=new'comer@example.com",
-    ], "whoever pastes it into a shell runs one command and nothing that the person typed"
-    assert owner.execute("select count(*) from app.organizations").fetchone() == before
-    assert newcomer.get("/v1/auth/me").json()["organizations"] == []
+def test_a_session_from_before_opens_one_too(owner, browser, provider):
+    """Someone who was stuck without an organization while this was deployed."""
+    person = browser()
+    person.sign_in("newcomer@example.com")
+    user_id = provider.users["newcomer@example.com"]
+    with owner.transaction():
+        owner.execute("alter table app.organization_members disable trigger user")
+        owner.execute("update app.sessions set organization_id = null where user_id = %s", [user_id])
+        owner.execute("update app.organization_members set removed_at = now() where user_id = %s", [user_id])
+        owner.execute("alter table app.organization_members enable trigger user")
+    assert person.get("/v1/auth/me").json()["organizations"] == []
+    refused(person.get("/v1/members"), 409)
+    refused(person.post("/v1/auth/organization", headers={"X-CSRF-Token": "wrong"}), 403)
+    for _ in range(2):
+        me = person.post("/v1/auth/organization").json()
+        assert [item["id"] for item in me["organizations"]] == [me["active_organization_id"]]
+        assert person.get("/v1/members").status_code == 200
+    assert len(organizations_of(owner, user_id)) == 1
 
 
-def test_a_name_stays_on_one_line(mailbox, newcomer):
-    assert request_organization(newcomer, "Shop\nEmail: someone@else.example").status_code == 202
-    assert "Business: Shop Email: someone@else.example\n" in mailbox.sent[0][0]["text"]
+# The name
+
+
+def test_an_owner_renames_the_organization(owner, owner_browser, join):
+    assert owner_browser.put("/v1/organization", json={"name": " Mona's \n shop "}).status_code == 204
+    assert owner_browser.get("/v1/auth/me").json()["organizations"][0]["name"] == "Mona's shop"
+    assert events(owner, owner_browser.organization_id)[-1] == "organization.renamed"
     for name in ("", "   ", "x" * 121, "a\x00b", "a\x1bb"):
-        assert request_organization(newcomer, name).status_code == 422
-
-
-def test_who_may_ask_for_an_organization(mailbox, browser, owner_browser, newcomer):
-    refused(request_organization(owner_browser), 409, "already have a workspace")
-    refused(request_organization(browser()), 401)
-    response = newcomer.post("/v1/organization-requests", json={"name": "X"}, headers={"X-CSRF-Token": "wrong"})
-    refused(response, 403)
-    assert mailbox.sent == []
-
-
-def test_requests_have_a_limit(mailbox, newcomer, browser):
-    for _ in range(REQUESTS_PER_PERSON):
-        assert request_organization(newcomer).status_code == 202
-    refused(request_organization(newcomer), 429, "asked for a workspace already")
-    other = browser()
-    other.sign_in("other-newcomer@example.com")
-    assert request_organization(other).status_code == 202
-
-
-def test_a_request_that_does_not_go_out_is_not_called_sent(mailbox, newcomer, provider, api):
-    mailbox.status = 403
-    refused(request_organization(newcomer), 503, "was not sent")
-    provider.down, mailbox.status = True, 200
-    refused(request_organization(newcomer), 503)
-    assert len(mailbox.sent) == 1
-
-
-def test_a_request_without_an_email_service(newcomer):
-    refused(request_organization(newcomer), 503, "email is not set up")
+        refused(owner_browser.put("/v1/organization", json={"name": name}), 422)
+    for role in ("accountant", "viewer"):
+        refused(join(role).put("/v1/organization", json={"name": "Mine"}), 403)
+    assert owner_browser.get("/v1/auth/me").json()["organizations"][0]["name"] == "Mona's shop"

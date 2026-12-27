@@ -48,7 +48,10 @@ need those two.
 
 ## Create an organization
 
-No API address does this (D14). Run this where the settings of the API are set:
+Someone with an account and no organization gets an empty one called "My workspace" at their first sign-in, as its owner (D31). Being added
+under Team members makes a person a member at once, so whoever was invited by a team gets none of their own.
+
+To prepare one with a name for a customer, run this where the settings of the API are set:
 
 ```bash
 python -m app.admin create-organization --name "Example Trading" --owner-email owner@example.com
@@ -85,7 +88,8 @@ Without them, create the user in Supabase first.
 | `GET /v1/members` | Member | Active members with their current `email`, or `null` if Supabase does not answer |
 | `POST /v1/members` | Owner | Takes `email` and `role`. Someone without an account gets one and an invitation by email, and everyone else a notice |
 | `POST /v1/members/{user_id}/invitation` | Owner | Emails a new link to a member who has not chosen a password yet |
-| `POST /v1/organization-requests` | Signed in, without an organization | Takes `name`, and asks the product owner by email for a workspace |
+| `PUT /v1/organization` | Owner | Takes `name`, and renames the organization |
+| `POST /v1/auth/organization` | Signed in | Opens an empty organization for someone who has none left. Changes nothing for everyone else |
 | `DELETE /v1/members/{user_id}` | Owner | Removes the person at once |
 | `GET /v1/expenses` | Member | `expenses`, newest first, and `totals`. Takes optional `from` and `to` dates |
 | `POST /v1/expenses` | Owner, accountant | Creates an entry. Needs an `Idempotency-Key` header |

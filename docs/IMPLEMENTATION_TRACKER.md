@@ -130,7 +130,7 @@ All approved by the product owner on 2026-12-23.
 | D11 | Roles: owner, accountant, viewer |
 | D12 | The 30-day plan below |
 | D13 | Tenant policies also require an active membership for `app.user_id`. Background jobs act as a member |
-| D14 | Organizations are invite-only in v1, set up by hand after payment. Supabase sign-ups stay off, and Stripe waits for Phase 2 |
+| D14 | Accounts are invite-only in v1. Organizations are set up by hand after payment, or since D31 at a first sign-in. Supabase sign-ups stay off, and Stripe waits for Phase 2 |
 | D15 | The member list shows emails read from Supabase Auth at display time. No `app` table stores them |
 | D16 | A sign-in lasts 12 hours. `SESSION_HOURS` changes it, up to 7 days |
 | D17 | Supabase Auth checks the email and password, and the backend issues its own session cookie |
@@ -147,6 +147,7 @@ All approved by the product owner on 2026-12-23.
 | D28 | Since 2026-12-25 the product is called LedgerPulse. The old working name belongs to a US company, so it is used nowhere, and "seller ledger" only means the thing that the guides explain. FeeDiff names the check of a report's rows against the payout, and is never part of the product's name. The repository and the services keep `seller-finance` in their names |
 | D29 | On 2026-12-25 the product owner replaced the three lines under the main button of the public page. They say that other sellers cannot see a report, and not that nobody can: whoever runs the database can read what is saved in it |
 | D30 | Since 2026-12-25 the public pages are at ledgerpulse.org and the app stays at app.ledgerpulse.org. The public address may send the interest form to the API and nothing else, so it is not in `ALLOWED_ORIGINS` |
+| D31 | On 2026-12-27 the product owner asked that an account from the Supabase dashboard works alone. Whoever signs in and is a member nowhere becomes the owner of an empty organization, made in the same transaction as the session. The backend does it and not a trigger on `auth.users`, because that would run before the person was added to a team. The way in is still the invitation, so sign-ups must stay off in Supabase |
 
 ## Days 1 to 30
 

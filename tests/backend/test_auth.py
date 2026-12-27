@@ -23,7 +23,8 @@ CHANGES = [
     ("POST", "/v1/members", {"email": "x@example.com", "role": "viewer"}),
     ("DELETE", f"/v1/members/{uuid.uuid4()}", None),
     ("POST", f"/v1/members/{uuid.uuid4()}/invitation", None),
-    ("POST", "/v1/organization-requests", {"name": "X"}),
+    ("PUT", "/v1/organization", {"name": "X"}),
+    ("POST", "/v1/auth/organization", None),
 ]
 
 
@@ -56,12 +57,12 @@ def test_only_hashes_are_stored(owner, browser):
     assert me["csrf_token"] not in rows[0][0]
 
 
-def test_me_without_an_organization(browser, provider):
+def test_me(browser, provider):
     person = browser()
     person.sign_in(EMAIL)
     me = person.get("/v1/auth/me").json()
     assert me["user"] == {"id": str(provider.users[EMAIL])}
-    assert (me["organizations"], me["active_organization_id"]) == ([], None)
+    assert [one["id"] for one in me["organizations"]] == [me["active_organization_id"]]
 
 
 def test_email_is_not_case_sensitive(browser, provider):

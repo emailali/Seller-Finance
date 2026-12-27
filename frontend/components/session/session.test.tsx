@@ -25,8 +25,7 @@ class Server {
   organizations = [A];
   session: { active: string | null; token: string } | null = null;
   down = false;
-  refuseRequest = false;
-  requested: string[] = [];
+  refuseOpening = false;
   created: { organization: string | null; key: string | null; csrf: string | null; body: Record<string, unknown> }[] = [];
   private logins = 0;
 
@@ -66,10 +65,16 @@ class Server {
       this.session = null;
       return new Response(null, { status: 204 });
     }
-    if (call === "POST /v1/organization-requests") {
-      if (this.refuseRequest) return json(503, { detail: "Your request was not sent: the email service did not answer." });
-      this.requested.push(body.name);
-      return json(202, { requested: true });
+    if (call === "POST /v1/auth/organization") {
+      if (this.refuseOpening) return json(503, { detail: "The database did not answer in time." });
+      this.organizations = [{ id: "own", name: "My workspace", role: "owner" }];
+      this.session.active = "own";
+      return json(200, this.me());
+    }
+    if (call === "PUT /v1/organization") {
+      if (body.name === "refused") return json(422, { detail: "Name cannot be saved." });
+      this.organizations = this.organizations.map((one) => (one.id === this.session!.active ? { ...one, name: body.name } : one));
+      return new Response(null, { status: 204 });
     }
     const saved = {
       id: "e1", amount: "10.00", vat_amount: null, date: todayInUae(), category: "Rent", note: "",
@@ -250,37 +255,44 @@ test("a server that is down is explained, and trying again goes on", async () =>
   await workspace("Alpha Trading");
 });
 
-const NO_WORKSPACE = "You are signed in, but not in a workspace yet";
-
-test("an account without a workspace can look again, and gets in once an owner added it", async () => {
+test("a session without a workspace gets one of its own, and a failure can be tried again", async () => {
   server.organizations = [];
   server.signIn(null);
+  server.refuseOpening = true;
   const user = open();
-  await screen.findByRole("heading", { name: NO_WORKSPACE });
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  await screen.findByText("Nobody has added you yet.");
-  server.organizations = [B];
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  await workspace("Beta Stores");
-  assert.equal(server.session!.active, B.id, "the server knows too, so every page has figures");
+  await screen.findByText(/did not answer in time/);
+  server.refuseOpening = false;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await workspace("My workspace");
+  assert.equal(server.session!.active, "own", "the server knows too, so every page has figures");
 });
 
-test("an account without a workspace can ask for one, and a request that fails keeps the name", async () => {
-  server.organizations = [];
-  server.signIn(null);
+test("an owner renames the workspace, and a refused name stays in the field", async () => {
+  server.signIn();
   const user = open();
-  await user.type(await screen.findByLabelText("Name of your business"), "Mona Trading");
-  server.refuseRequest = true;
-  await user.click(screen.getByRole("button", { name: "Ask for a workspace" }));
-  await screen.findByText(/was not sent/);
-  assert.equal(screen.getByLabelText<HTMLInputElement>("Name of your business").value, "Mona Trading");
-  server.refuseRequest = false;
-  await user.click(screen.getByRole("button", { name: "Ask for a workspace" }));
-  await screen.findByText(/We have your request/);
-  assert.deepEqual(server.requested, ["Mona Trading"]);
-  assert.equal(screen.queryByLabelText("Name of your business"), null);
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
-  await screen.findByLabelText("Password");
+  await user.click(await workspace("Alpha Trading"));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename workspace" }));
+  const field = await screen.findByLabelText<HTMLInputElement>("Name of the workspace");
+  assert.equal(field.value, "Alpha Trading");
+  await user.clear(field);
+  await user.type(field, "refused");
+  await user.click(screen.getByRole("button", { name: "Save name" }));
+  await screen.findByText(/Name cannot be saved/);
+  assert.equal(field.value, "refused");
+  await user.clear(field);
+  await user.type(field, "Mona Trading");
+  await user.click(screen.getByRole("button", { name: "Save name" }));
+  await workspace("Mona Trading");
+  assert.equal(screen.queryByRole("dialog"), null);
+});
+
+test("only an owner is offered to rename", async () => {
+  server.organizations = [{ ...A, role: "accountant" }];
+  server.signIn();
+  const user = open();
+  await user.click(await workspace("Alpha Trading"));
+  await screen.findByRole("menuitem", { name: "Team members" });
+  assert.equal(screen.queryByRole("menuitem", { name: "Rename workspace" }), null);
 });
 
 test("someone who was removed from the workspace they used goes on in the only one left", async () => {

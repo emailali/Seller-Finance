@@ -1,11 +1,9 @@
-"""Managing the members of an organization. Only an administrator creates one, with app/admin.py."""
+"""The name and the members of an organization. One is created by app/admin.py, or at a first sign-in (sessions.py)."""
 
-import logging
 import re
-import shlex
 from datetime import datetime
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from psycopg.errors import CheckViolation
@@ -15,14 +13,11 @@ from app.audit import record
 from app.auth import Email, get_identity_provider, identity_unavailable
 from app.errors import AppError
 from app.identity import IdentityProvider, IdentityUnavailable, PasswordLink
-from app.issues import IssueLimits
 from app.mail import Mail, NotEmailed
 from app.passwords import LinkLimits, send_invitation, send_notice
 from app.requests import RequestBody, storable
-from app.sessions import CurrentMember, CurrentOwner, CurrentSession, Role
+from app.sessions import CurrentMember, CurrentOwner, Role
 from app.settings import Settings
-
-logger = logging.getLogger(__name__)
 
 
 class NewMember(RequestBody):
@@ -56,12 +51,8 @@ def _one_line(value: str) -> str:
     return value
 
 
-class OrganizationRequest(RequestBody):
+class OrganizationName(RequestBody):
     name: Annotated[str, Field(max_length=120), AfterValidator(_one_line)]
-
-
-class OrganizationRequested(BaseModel):
-    requested: Literal[True] = True
 
 
 router = APIRouter(prefix="/v1", tags=["organizations"])
@@ -219,47 +210,9 @@ def remove_member(user_id: UUID, owner: CurrentOwner) -> None:
         raise AppError("An organization needs at least one owner. Add another owner first.", 409) from None
 
 
-@router.post("/organization-requests", status_code=202)
-def request_organization(
-    body: OrganizationRequest,
-    request: Request,
-    session: CurrentSession,
-    provider: Annotated[IdentityProvider, Depends(get_identity_provider)],
-) -> OrganizationRequested:
-    """For someone who has an account and no organization. It creates nothing: it asks the product owner to."""
-    with session.transaction() as connection:
-        membership = connection.execute(
-            "select id from app.organization_members where user_id = %s and removed_at is null limit 1",
-            [session.user_id],
-        ).fetchone()
-        if membership is not None:
-            raise AppError("You already have a workspace. Reload the page to open it.", 409)
-    limits: IssueLimits = request.app.state.issue_limits
-    limits.count_organization_request(session.user_id)
-    account = provider.accounts([session.user_id]).get(session.user_id)
-    if account is None:
-        raise identity_unavailable()
-    reference = uuid4()
-    mail: Mail | None = request.app.state.mail
-    try:
-        if mail is None:
-            logger.error("Request %s was not emailed: RESEND_API_KEY and LEADS_TO are not set", reference)
-            raise NotEmailed("email is not set up on the server")
-        command = f"python -m app.admin create-organization --name={shlex.quote(body.name)}"
-        mail.send(
-            f"Workspace-request {reference}",
-            to=mail.owner,
-            reply_to=account.email,
-            subject="Someone asks for a workspace",
-            text=(
-                "This person has an account and belongs to no workspace.\n\n"
-                f"Email: {account.email}\nBusiness: {body.name}\n\n"
-                "To give them one, run this in the shell of the API, in the backend folder. They get an email:\n"
-                f"{command} --owner-email={shlex.quote(account.email)}\n\n"
-                "To let them into a workspace that exists, an owner adds this email under Team members.\n\n"
-                "Nothing was created. If you do not know them, do nothing or reply to this email."
-            ),
-        )
-    except NotEmailed as failure:
-        raise AppError(f"Your request was not sent: {failure.reason}. Please try again later.", 503) from None
-    return OrganizationRequested()
+@router.put("/organization", status_code=204)
+def rename_organization(body: OrganizationName, owner: CurrentOwner) -> None:
+    """Members, invitations and exports show this name."""
+    with owner.transaction() as connection:
+        connection.execute("update app.organizations set name = %s where id = %s", [body.name, owner.organization_id])
+        record(connection, owner.organization_id, owner.user_id, "organization.renamed")

@@ -21,6 +21,7 @@ from fastapi import Depends, Request, Response
 from psycopg import Connection
 from pydantic import SecretStr
 
+from app.audit import record
 from app.database import Database, set_context
 from app.errors import AppError
 from app.request_guard import SAFE_METHODS
@@ -31,6 +32,9 @@ Role = Literal["owner", "accountant", "viewer"]
 COOKIE = "__Host-session"
 CSRF_HEADER = "X-CSRF-Token"
 MAX_TOKEN_LENGTH = 100
+
+# It says nothing about the person. Their name and email are never stored (D15), and an owner can rename it.
+STARTER_NAME = "My workspace"
 
 
 def _keyed_hash(secret: SecretStr, purpose: str, value: str) -> str:
@@ -88,11 +92,7 @@ class Sessions:
         """Returns the raw cookie value, which exists only in this answer, and the new session."""
         token = secrets.token_urlsafe(32)
         with self._database.user_transaction(user_id) as connection:
-            memberships = connection.execute(
-                "select organization_id from app.organization_members where removed_at is null limit 2"
-            ).fetchall()
-            # With one organization there is nothing to choose.
-            organization_id = memberships[0][0] if len(memberships) == 1 else None
+            organization_id = organization_to_open(connection, user_id)
             connection.execute(
                 """insert into app.sessions (user_id, organization_id, token_hash, csrf_token_hash, expires_at)
                    values (%s, %s, %s, %s, now() + %s)""",
@@ -134,6 +134,30 @@ class Sessions:
 
     def cookie_seconds(self) -> int:
         return int(self._lifetime.total_seconds())
+
+
+def organization_to_open(connection: Connection, user_id: UUID) -> UUID | None:
+    """The only organization of this person, or None if they have several and must choose.
+
+    Someone without one gets an empty one of their own, in the same transaction, so nobody is signed in with nowhere to
+    go. Only people with an account get here, and accounts are by invitation. Being added to an organization makes the
+    person a member at once, so whoever was invited into one finds it here and gets no second one.
+    """
+    for is_last_look in (False, True):
+        memberships = connection.execute(
+            "select organization_id from app.organization_members where user_id = %s and removed_at is null limit 2",
+            [user_id],
+        ).fetchall()
+        if memberships:
+            return memberships[0][0] if len(memberships) == 1 else None
+        if not is_last_look:
+            # Two sign-ins at the same moment take turns, and the second one finds what the first one made.
+            connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"starter:{user_id}"])
+    row = connection.execute("select app.create_organization(%s)", [STARTER_NAME]).fetchone()
+    organization_id: UUID = row[0]  # type: ignore[index]
+    set_context(connection, user_id, organization_id)
+    record(connection, organization_id, user_id, "organization.created", details={"by": "first_sign_in"})
+    return organization_id
 
 
 def end_session(connection: Connection, session_id: UUID) -> None:

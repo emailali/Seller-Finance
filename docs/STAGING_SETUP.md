@@ -119,11 +119,19 @@ The sign-in code, its limits and the administrator command are built and tested 
 4. They add their own people under the account menu > **Team members**. New ones get an invitation too. Until someone has chosen a password,
    the list says so and offers **Send a new link**.
 
-Always invite like this and not from the Supabase dashboard. An invitation from there creates an account that belongs to no workspace. The
-person can still choose a password, and then sees a page to ask for a workspace. That request arrives by email at `LEADS_TO`, with the command
-to run. Once the workspace exists, **Check again** opens it for them.
+### Or from Supabase alone
 
-Sign-ups stay off in Supabase. No customer before Gate S has passed.
+**Authentication > Users > Invite user** works too, with nothing else to do:
+
+1. The link leads to `/set-password`. The new password signs the person in.
+2. If a team added this email already, that workspace opens. If not, the person gets an empty workspace of their own, called "My workspace",
+   and can rename it in the account menu.
+3. Later they sign in with email and password, on any device.
+
+To put someone into an existing workspace, use **Team members**, before or after. Someone who has two workspaces chooses one at sign-in and
+switches in the account menu. The settings under "Links from Supabase itself" must be made once.
+
+**Keep sign-ups off in Supabase.** Everyone with an account gets a workspace, so the invitation is what keeps strangers out.
 
 ## Links from Supabase itself
 

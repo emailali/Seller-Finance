@@ -21,6 +21,7 @@ from app.sessions import (
     clear_session_cookie,
     end_session,
     get_sessions,
+    organization_to_open,
     set_session_cookie,
 )
 from app.sign_in_limits import SignInLimits, client_address
@@ -158,6 +159,21 @@ def logout_everywhere(session: CurrentSession, response: Response) -> None:
     clear_session_cookie(response)
 
 
+@router.post("/organization")
+def open_organization(
+    request: Request, session: CurrentSession, sessions: Annotated[Sessions, Depends(get_sessions)]
+) -> Me:
+    """For someone who is signed in and has no organization left, because they were removed from their last one."""
+    if session.role is None:
+        with session.transaction() as connection:
+            organization_id = organization_to_open(connection, session.user_id)
+            if organization_id is not None:
+                connection.execute(
+                    "update app.sessions set organization_id = %s where id = %s", [organization_id, session.id]
+                )
+    return _describe_again(request, sessions)
+
+
 @router.put("/organization")
 def choose_organization(
     body: ChosenOrganization,
@@ -174,7 +190,11 @@ def choose_organization(
             "update app.sessions set organization_id = %s where id = %s", [body.organization_id, session.id]
         )
         record(connection, body.organization_id, session.user_id, "auth.organization_chosen")
-    chosen = sessions.find(request.cookies.get(COOKIE))
-    if chosen is None:
+    return _describe_again(request, sessions)
+
+
+def _describe_again(request: Request, sessions: Sessions) -> Me:
+    session = sessions.find(request.cookies.get(COOKIE))
+    if session is None:
         raise AppError("Please sign in.", 401)
-    return describe(chosen)
+    return describe(session)
