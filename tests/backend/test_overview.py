@@ -14,6 +14,8 @@ from test_importing import saved, transaction
 from test_profit_errors import AMAZON, NOON, STATED, amazon, save_month
 from test_validation import FACTS, LINES, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 NAMES = ("net_sales_ex_vat", "marketplace_costs", "contribution_after_marketplace_costs", "expected_payout")
 
 
@@ -52,6 +54,7 @@ def test_the_month_by_hand(owner_browser):
         ("reserve_held", "-80.00", "-80.00", "-80.00"),
         ("reserve_released", "0.00", "0.00", "0.00"),
         ("adjustments", "0.00", "0.00", "0.00"),
+        ("unmapped", "0.00", "0.00", "0.00"),
         ("payout", "1017.50", "1017.50", "1017.50"),
     ]
     assert (body["statements"], body["held_rows"], body["is_sample"]) == (2, 1, False)

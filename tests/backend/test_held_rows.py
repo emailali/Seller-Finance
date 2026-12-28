@@ -16,6 +16,8 @@ from test_importing import confirm, previewed, rows, saved
 from test_uploads import refused, stored
 from test_validation import FACTS, LINES, line, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 ODD = line("Order", "ItemPrice", "Eid Surprise", "3.25")
 OTHER = line("Order", "ItemFees", "Gift Bag Fee", "-2.00", order_id="404-2")
 BAD = line("Order", "ItemPrice", "Principal", "n/a", order_id="404-3")
@@ -81,7 +83,7 @@ def test_what_can_be_done_about_each_row(owner_browser):
         (8, "unknown_line_type", "-2.00", "classify"),
         (9, "unreadable_amount", None, "adjust"),
     ]
-    assert "left_out" not in body["rows"][0]["choices"] and "sale" in body["rows"][0]["choices"]
+    assert {"left_out", "sale", "unmapped"} <= set(body["rows"][0]["choices"])
 
 
 def test_a_classified_row_counts_where_the_member_put_it(owner_browser, owner):
@@ -122,13 +124,12 @@ def test_each_meaning_keeps_the_sum_of_the_payout(owner_browser, what, gross, va
 
 def test_a_row_without_an_amount_is_not_resolved_by_a_label(owner_browser, owner):
     upload, _ = saved(owner_browser, FILE)
-    refused(decide(owner_browser, upload, 9, what="sale"), 409, "cannot be marked as resolved")
-    refused(decide(owner_browser, upload, 7, 9, what="sale"), 409, "cannot be marked as resolved")
+    refused(decide(owner_browser, upload, 9, what="sale"), 409, "cannot be accepted as it is")
+    refused(decide(owner_browser, upload, 7, 9, what="sale"), 409, "cannot be accepted as it is")
     assert held(owner_browser, upload)["waiting"] == 3, "all or none"
     refused(decide(owner_browser, upload, 9, what="sale", amount="0"), 422, "must not be zero")
-    refused(decide(owner_browser, upload, 9, what="left_out", amount="5.00"), 409)
-    refused(decide(owner_browser, upload, 7, what="sale", amount="99.00"), 409, "cannot be typed over")
-    refused(decide(owner_browser, upload, 7, what="left_out"), 409, "cannot be that")
+    refused(decide(owner_browser, upload, 9, what="left_out", amount="5.00"), 422, "needs no amount")
+    assert held(owner_browser, upload)["waiting"] == 3
     refused(decide(owner_browser, upload, 7, 8, what="sale", amount="1.00"), 409, "one row")
 
 
@@ -208,10 +209,10 @@ def test_rows_that_belong_to_no_statement_need_the_file(owner_browser):
         "amazon-order-id": "404-1", "purchase-date": "2026-01-05", "order-status": "Shipped", "sku": "CUP",
         "quantity": "1", "currency": "AED", "item-price": "50.00", "item-tax": "0",
     }  # fmt: skip
-    upload, _ = saved(owner_browser, report(ORDERS, [order, order | {"amazon-order-id": "404-2", "sku": ""}]))
+    upload, _ = saved(owner_browser, report(ORDERS, [order, order | {"amazon-order-id": "404-2", "item-price": "n/a"}]))
     (item,) = held(owner_browser, upload)["rows"]
-    assert (item["action"], item["choices"]) == ("upload_again", [])
-    refused(decide(owner_browser, upload, 3, what="sale"), 409, "Upload the same file again")
+    assert (item["action"], item["choices"]) == ("upload_again", ["left_out"])
+    refused(decide(owner_browser, upload, 3, what="sale"), 409, "can only be skipped")
 
 
 # From the same file
@@ -262,7 +263,7 @@ def test_a_file_without_waiting_rows_is_refused(owner_browser):
     whole = report(SETTLEMENT, [FACTS, *LINES])
     saved(owner_browser, whole)
     body = try_again(owner_browser, whole)
-    assert body["upload"]["failure_code"] == "already_processed"
+    assert (body["needs"], body["upload"]["state"], body["upload"]["failure_code"]) == ("replace", "inspected", None)
     assert "none of its rows waits" in body["files"][0]["problem"]["detail"]
 
 

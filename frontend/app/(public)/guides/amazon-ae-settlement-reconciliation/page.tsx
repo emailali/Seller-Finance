@@ -9,7 +9,7 @@ import { guideMetadata } from "@/lib/seo";
 export const metadata = guideMetadata(guide("amazon-ae-settlement-reconciliation"));
 
 export default function Page() {
-  const [unknown] = SAMPLE.held;
+  const [unknown] = SAMPLE.unmapped;
   return (
     <GuidePage
       slug="amazon-ae-settlement-reconciliation"
@@ -56,8 +56,8 @@ export default function Page() {
       <Sum
         caption="Example: sample settlement, 1 to 14 December"
         lines={[
-          { label: "Rows with a clear meaning", value: <Money value={SAMPLE.net_payout} /> },
-          { label: "“Handling correction”, an unknown charge", value: <Money value={unknown.amount ?? "0.00"} /> },
+          { label: "Rows with a clear meaning", value: <Money value={sumAmounts([SAMPLE.net_payout, SAMPLE.deductions.unmapped])} /> },
+          { label: "“Handling correction”, an unknown charge", value: <Money value={unknown.amount} /> },
           { label: "Sum of the rows", value: <Money value={SAMPLE.read_total} />, total: true },
           { label: "Total that the file states", value: <Money value={SAMPLE.stated_total} /> },
           { label: "Not explained by any row", value: <Money value={sumAmounts([SAMPLE.stated_total, negate(SAMPLE.read_total)])} />, total: true },

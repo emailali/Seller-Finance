@@ -1,8 +1,12 @@
 """Step 5, first half: says what each row of a report is. Pure logic, without files or the database.
 
 A row becomes lines, a payout or an order, or it is ignored for a stated reason, or it is held for review. There is no
-other way out, so nothing disappears, and one strange row never stops the others. A label that is not listed here is
-held with its name, because Amazon publishes no full list and a similar name is not proof.
+other way out, so nothing disappears, and one strange row never stops the others.
+
+A row is held only for a problem in the data itself: an amount that is missing or unreadable, amounts that contradict
+each other, or money that may count twice. What this app does not know is never the seller's problem. A label that is
+not listed here becomes a line of its own, "unmapped", with its name. It is in the payout and in no other figure,
+because Amazon publishes no full list and a similar name is not proof. A missing number, product or date stays empty.
 """
 
 import hashlib
@@ -21,7 +25,9 @@ from app.cells import (
     amount,
     day_comes_first,
     document_number,
+    is_ambiguous_day,
     is_broken,
+    is_empty,
     key,
     label,
     moment,
@@ -37,9 +43,9 @@ from app.inspection import Cell
 from app.money import money_context, to_money
 from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
 
-RULES_VERSION = "2026-12-25.1"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-27.1"  # change it with every change to how a row is understood
 
-LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment"]
+LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment", "unmapped"]
 Reason = Literal[
     "unknown_line_type",
     "unreadable_amount",
@@ -58,12 +64,19 @@ Reason = Literal[
     "member_decision",
     "broken_row",
 ]
-SideKind = Literal["return", "refund", "adjustment", "reimbursement", "reserve", "payout", "fee_invoice"]
+SideKind = Literal[
+    "return", "refund", "adjustment", "reimbursement", "reserve", "payout", "fee_invoice", "bank_credit", "other"
+]
 SideState = Literal["pending", "done", "rejected", "unknown"]
-OrderStatus = Literal["shipped", "returning", "returned"]
-Ignored = Literal["statement_header", "cancelled", "not_shipped", "already_imported", "total_row", "repeated_header"]
+OrderStatus = Literal["shipped", "returning", "returned", "unknown"]
+Ignored = Literal[
+    "statement_header", "cancelled", "not_shipped", "already_imported", "total_row", "repeated_header", "no_deposit"
+]
 ZERO = Decimal(0)
 STANDARD_RATE = Decimal("0.05")
+TOLERANCE = Decimal("0.05")  # a row of several rounded amounts may miss its own total by this much
+ROUNDING = "Rounding difference"
+UNEXPLAINED = "Not in the columns that were read"
 
 
 @dataclass(frozen=True)
@@ -77,12 +90,15 @@ class Record:
     with_vat: "Record | None" = None  # the same row with the fee including VAT, if the file has the fee both ways
     is_header: bool = False  # the names of the columns again, as in several files that were joined
     is_broken: bool = False  # a quote out of place, so the cells may have moved
+    is_partial: bool = False  # the sheet has amounts in columns that are not read, or lacks a column
 
 
 class Layout:
     """Turns cells into a Record. Two columns can hold the same field, such as a fee with and without VAT."""
 
-    def __init__(self, columns: list[tuple[str, str]]) -> None:  # known header and field, in the order of the cells
+    def __init__(self, columns: list[tuple[str, str]], *, is_partial: bool = False) -> None:
+        """`columns` has the known header and the field, in the order of the cells."""
+        self._is_partial = is_partial
         self._columns = columns
         self._fields = [name for _, name in columns]
         self._is_plain = len(set(self._fields)) == len(columns)
@@ -105,11 +121,17 @@ class Layout:
         is_header = self._is_header(cells)
         if self._is_plain:
             plain = dict(zip(self._fields, cells, strict=True))
-            return Record(plain, including_vat=self._with_vat, headers=self._headers, is_header=is_header)
+            return Record(
+                plain,
+                including_vat=self._with_vat,
+                headers=self._headers,
+                is_header=is_header,
+                is_partial=self._is_partial,
+            )
         filled: dict[str, dict[str, Cell]] = {name: {} for name in self._fields}
         conflicts: dict[str, str] = {}
         for (header, name), cell in zip(self._columns, cells, strict=True):
-            if not text_of(cell):
+            if is_empty(cell):
                 continue
             if any(
                 not _same(cell, other) and not _agree(header, cell, head, other) for head, other in filled[name].items()
@@ -137,6 +159,7 @@ class Layout:
                 {name: header for name, (header, _) in chosen.items()},
                 build(True) if both and not want_vat else None,
                 is_header,
+                is_partial=self._is_partial,
             )
 
         return build(False)
@@ -243,7 +266,7 @@ class Dates:
     """How this file writes its dates."""
 
     from_1904: bool = False
-    day_first: bool | None = None  # None if no date with slashes proves the order, or if two of them disagree
+    day_first: bool = True  # as in the UAE, unless other dates of the file prove the opposite or the member says so
 
     def read(self, cell: Cell) -> tuple[date, datetime | None] | None:
         return moment(cell, dates_from_1904=self.from_1904, day_first=self.day_first)
@@ -267,7 +290,7 @@ class _Row:
 
     record: Record
     dates: Dates
-    member_currency: str | None = None  # what the member said, for a report without a currency column
+    usual_currency: str | None = None  # of the file, or what the member said if the file states none
     statement: str | None = None
     order_ref: str | None = None
     sku: str | None = None
@@ -298,22 +321,27 @@ class _Row:
         cells = ((self.record.headers.get(name, name), why_no_amount(self.record.cells[name])) for name in there)
         return ", ".join(f"{header}: {why}" for header, why in cells)[:120]
 
-    def day(self, *names: str) -> tuple[date, datetime | None]:
-        """The first of these that can be read."""
+    def find_day(self, *names: str) -> tuple[date | None, datetime | None]:
+        """The first of these that can be read. A line of a statement needs none: it belongs to the period."""
         for name in names:
-            try:
+            with suppress(Unreadable, _Hold):
                 if found := self.dates.read(self.cell(name)):
                     return found
-            except Unreadable:
-                continue
-        raise _Hold("unreadable_date", self._what_is_wrong(names))
+        return None, None
+
+    def day(self, *names: str) -> tuple[date, datetime | None]:
+        """For an order or a list, which has no statement to give it a place in time."""
+        day, moment_ = self.find_day(*names)
+        if day is None:
+            raise _Hold("unreadable_date", self._what_is_wrong(names))
+        return day, moment_
 
     def ref(self, name: str) -> str | None:
-        cell = self.cell(name)
-        try:
+        """None also for a number that cannot be used, such as one that a spreadsheet program rounded."""
+        with suppress(Unreadable, _Hold):
+            cell = self.cell(name)
             return reference(cell) if name in ("order_ref", "transaction_ref") else document_number(cell)
-        except Unreadable:
-            raise self.no_ref(name) from None
+        return None
 
     def no_ref(self, name: str) -> _Hold:
         """Tells which number is meant and what is wrong with it."""
@@ -326,7 +354,7 @@ class _Row:
 
     def require_dirham(self, otherwise: str | None = None) -> None:
         """`otherwise` is what the statement says, for a row that has no currency of its own."""
-        found = key(self.cell("currency")) or otherwise or self.member_currency
+        found = key(self.cell("currency")) or otherwise or self.usual_currency
         if found != "aed":
             self.amount = None  # dollars must not be added to dirhams
             printed = text_of(self.cell("currency")) or (found or "").upper()
@@ -485,28 +513,15 @@ def _fact(row: _Row, name: str) -> date | Decimal | None:
     return found[0] if found else None
 
 
-def _differs(row: _Row, name: str, usual: date | None) -> bool:
-    """An unreadable date does not count, because the other rows of the settlement say it."""
-    with suppress(Unreadable, _Hold):
-        return _fact(row, name) not in (None, usual)
-    return False
-
-
 class AmazonSettlement:
     """The total, period and currency stand on one row of each settlement, and may be repeated on others."""
 
     def __init__(self) -> None:
-        self.statements: dict[str, StatementFacts] = {}
+        self.statements: dict[str | None, StatementFacts] = {}  # None for rows that name no settlement
 
     def look(self, row: _Row) -> None:
         """Collects the facts before any row is judged, because they can stand on the last row."""
-        try:
-            ref = row.ref("statement_ref")
-        except _Hold:
-            return
-        if ref is None:
-            return
-        facts = self.statements.setdefault(ref, StatementFacts())
+        facts = self.statements.setdefault(row.ref("statement_ref"), StatementFacts())
         for name in _FACTS:
             try:
                 facts.keep(name, _fact(row, name))
@@ -521,21 +536,15 @@ class AmazonSettlement:
             facts.unreadable.add("currency")
 
     def read(self, row: _Row) -> Outcome:
-        try:
-            row.statement = row.ref("statement_ref")
-        except _Hold:
-            row.statement = None
-        if row.statement is None:  # without its settlement, a row has no place
-            row.amount = row.money("amount")
-            with suppress(_Hold):  # so that a person can find the row
-                row.read_order()
-            raise row.no_ref("statement_ref")
+        row.statement = row.ref("statement_ref")
         facts = self.statements[row.statement]
 
+        row.read_order()
         if _ANOTHER_MARKETPLACE.search(place := text_of(row.record.cells.get("marketplace_name"))):
             row.amount = row.money("amount")
-            row.read_order()
             raise _Hold("other_marketplace", place[:40] if re.fullmatch(r"[\w. -]+", place) else None)
+        # Without a date, the line belongs to the period of its settlement. No day is made up for it.
+        row.posted_on, row.posted_at = row.find_day("posted_at", "posted_on")
         kind, group, description = (row.cell(name) for name in ("line_type", "amount_type", "fee_name"))
         row.amount = row.money("amount")
         row.require_dirham(facts.currency)
@@ -544,31 +553,22 @@ class AmazonSettlement:
                 raise row.no_amount("amount")
             self._check_facts(row, facts)
             return row.done(ignored="statement_header")
-        row.read_order()
         parts = [part for part in map(label, (kind, group, description)) if part]
         line_type = amazon_line_type(key(kind), key(group), key(description))
-        if line_type is None:
-            raise _Hold("unknown_line_type", " / ".join(parts)[:120] or None)
         row.cell("fee_referral")  # not added up, but its two columns must agree
-        for name in ("period_start", "period_end", "paid_on"):
-            if name not in facts.conflicting and _differs(row, name, getattr(facts, name)):
-                raise _Hold("conflicting_statement_facts", row.record.headers.get(name, name))
-        if any(text_of(row.record.cells.get(name)) for name in ("posted_at", "posted_on")):
-            row.posted_on, row.posted_at = row.day("posted_at", "posted_on")
-        elif not (facts.period_start and facts.period_end and facts.period_start <= facts.period_end):
-            raise _Hold("unreadable_date", "Posted date: empty, and the settlement states no clear period")
-        # Without a date, the line belongs to the period of its settlement. No day is made up for it.
+        if line_type is None:
+            return row.done(Line("unmapped", row.amount, " / ".join(parts)[:120] or None))
         return row.done(Line(line_type, row.amount, label(description)))
 
     def _check_facts(self, row: _Row, facts: StatementFacts) -> None:
-        """Holds the row with the facts. The lines are still read, and the statement shows what is unclear."""
-        for name in _FACTS:
-            try:
-                value = _fact(row, name)
-            except Unreadable:
-                raise _Hold("unreadable_amount" if name == "total" else "unreadable_date", name) from None
-            if value is not None and (name in facts.conflicting or value != getattr(facts, name)):
-                raise _Hold("conflicting_statement_facts", name)
+        """Holds a row whose stated total is unreadable or contradicts another one, because the check needs it. The
+        lines are still read. A strange date holds nothing, and the statement shows that it is unclear."""
+        try:
+            total = _fact(row, "total")
+        except Unreadable:
+            raise _Hold("unreadable_amount", "total") from None
+        if total is not None and total != facts.total:
+            raise _Hold("conflicting_statement_facts", "total")
 
 
 # Orders
@@ -582,12 +582,13 @@ _SHIPPED = {key(name) for name in ("Shipped", "Delivered", "Out for delivery", "
 _RETURNED = {key(name) for name in ("Returned", "Customer return", "Customer returned", "Undelivered return")}
 
 
-def _order_status(kind: ReportType, status: Cell) -> OrderStatus | None:
+def _order_status(kind: ReportType, status: Cell) -> OrderStatus:
+    """A status that the app does not know is shown as unknown. It holds nothing up."""
     found = key(status)
     if kind == "noon_orders":
-        return "shipped" if found in _SHIPPED else "returned" if found in _RETURNED else None
+        return "shipped" if found in _SHIPPED else "returned" if found in _RETURNED else "unknown"
     if not found.startswith("shipped"):  # also "Shipped - Delivered to Buyer"
-        return None
+        return "unknown"
     if "returning" in found:
         return "returning"
     return "returned" if "returned" in found or "rejected" in found else "shipped"
@@ -614,15 +615,11 @@ def read_order(row: _Row, kind: ReportType) -> Outcome:
     row.amount = row.money("amount")
     row.require_dirham()
     status = _order_status(kind, printed)
-    if status is None:
-        raise _Hold("unknown_line_type", label(printed))
     if row.order_ref is None:
         raise row.no_ref("order_ref")
-    if row.sku is None:
-        raise _Hold("missing_sku")
     try:
         # Noon's reports have one row for each item, so an export without this column means one.
-        count = quantity(row.cell("quantity")) if "quantity" in row.record.cells else 1
+        count = 1 if is_empty(row.cell("quantity")) else quantity(row.cell("quantity"))
     except Unreadable:
         count = None
     if row.amount is None:
@@ -634,7 +631,7 @@ def read_order(row: _Row, kind: ReportType) -> Outcome:
         order=Order(
             count,
             row.amount,
-            row.money("vat_amount"),
+            _extra(row, "vat_amount"),
             status,
             sku(row.record.cells.get("other_sku")),
             _extra(row, "shipping_amount", "gift_wrap_amount"),
@@ -683,10 +680,27 @@ def _side_kind(row: _Row, kind: ReportType) -> SideKind:
     for found, parts in _KINDS:
         if found in _KINDS_OF_REPORT[kind] and any(part in (key(printed) or headers) for part in parts):
             return found
-    raise _Hold("unknown_line_type", label(printed) or "The report does not say what kind of row this is")
+    return "other"
+
+
+def read_bank(row: _Row) -> Outcome:
+    """Money in, without the text of the bank, because it can name a person. What went out is not kept."""
+    paid_in = row.money("credit_amount")
+    if "amount" in row.record.cells and paid_in is None:
+        paid_in = row.money("amount")
+    if paid_in is None and "credit_amount" not in row.record.cells:
+        raise row.no_amount("amount")
+    if not paid_in or paid_in < 0 or row.money("debit_amount"):
+        return row.done(ignored="no_deposit")
+    row.amount = paid_in
+    row.require_dirham()
+    row.posted_on, _ = row.day("happened_on")
+    return row.done(side=SideRecord("bank_credit", "done", record_ref=row.ref("record_ref"), amount=row.amount))
 
 
 def read_side(row: _Row, kind: ReportType) -> Outcome:
+    if kind == "bank_statement":
+        return read_bank(row)
     if kind != "amazon_fba_returns":
         row.amount = row.money("amount")
         row.require_dirham()
@@ -717,8 +731,6 @@ def read_side(row: _Row, kind: ReportType) -> Outcome:
         record = replace(record, kind="reimbursement", state="done")
     else:
         record = replace(record, kind=_side_kind(row, kind))
-    if record.kind in ("return", "refund") and row.order_ref is None:
-        raise row.no_ref("order_ref")
     if record.kind == "refund" and row.amount is not None:  # money can only go back to the buyer
         row.amount = -abs(row.amount)
         record = replace(record, amount=row.amount)
@@ -729,14 +741,14 @@ def read_side(row: _Row, kind: ReportType) -> Outcome:
 
 def _invoice(row: _Row, record: SideRecord) -> SideRecord:
     vat, net = row.money("vat_amount"), row.money("amount_ex_vat")
-    if row.amount is None or vat is None:
-        raise row.no_amount("amount" if row.amount is None else "vat_amount")
-    if record.record_ref is None:
-        raise row.no_ref("record_ref")
-    if net is not None and net + vat != row.amount:
-        raise _Hold("amounts_do_not_add_up", record.label)
+    if row.amount is None:
+        raise row.no_amount("amount")
+    if vat is None and "vat_amount" in row.record.cells:
+        raise row.no_amount("vat_amount")
+    if net is not None and vat is not None and abs(net + vat - row.amount) > TOLERANCE:
+        raise _does_not_add_up(net + vat, row.amount)
     if "credit" in key(row.cell("record_kind")):  # it takes back part of an invoice, however its amounts are written
-        row.amount, vat = -abs(row.amount), -abs(vat)
+        row.amount, vat = -abs(row.amount), None if vat is None else -abs(vat)
     period = None
     with suppress(_Hold):
         start, end = row.day("period_start")[0], row.day("period_end")[0]
@@ -818,6 +830,10 @@ def _payout_sum(row: _Row, *, deductions_are_positive: bool) -> Decimal:
     return sales - deducted if deductions_are_positive else sales + deducted
 
 
+def _does_not_add_up(total: Decimal, stated: Decimal) -> _Hold:
+    return _Hold("amounts_do_not_add_up", f"The amounts add up to {total:,.2f}, and the row states {stated:,.2f}")
+
+
 def _signs_that_fit(row: _Row, kind: ReportType) -> set[bool]:
     """Whether the row adds up to its own total with a deduction of 10 written as 10 (True), as -10 (False), or both."""
     if kind == "noon_payout_summary":
@@ -844,52 +860,76 @@ class Signs:
         self.negative += fits == {False}
         self.positive += fits == {True}
 
-    @property
-    def usual(self) -> bool | None:
-        """True if this file writes deductions as positive numbers. None if as many rows prove one as the other."""
-        if self.positive and self.positive == self.negative:
-            return None
-        return self.positive > self.negative
-
-    def judge(self, row: _Row, kind: ReportType, name: str | None = None) -> bool:
-        """The sign for this row. Holds a row that does not add up, or only with the sign that the file does not use."""
+    def of(self, row: _Row, kind: ReportType) -> bool:
+        """The sign for this row. One that adds up in only one way uses that way, whatever the other rows do. For one
+        that does not add up it is the way of its own deductions, or else that of the file."""
         fits = _signs_that_fit(row, kind)
-        if not fits:
-            raise _Hold("amounts_do_not_add_up", name)
-        if len(fits) == 2:
+        if len(fits) == 1:
+            return next(iter(fits))
+        if fits:
             return False  # its deductions are zero
-        if self.usual not in fits:
-            raise _Hold("conflicting_signs", name)
-        return bool(self.usual)
+        names = _PAYOUT_DEDUCTIONS if kind == "noon_payout_summary" else _deductions(kind)
+        written = {value > 0 for name in names if name != "reserve_amount" and (value := row.money(name))}
+        return next(iter(written)) if len(written) == 1 else self.positive > self.negative
+
+
+def _deductions(kind: ReportType) -> list[str]:
+    amounts = _OVERVIEW_AMOUNTS if kind == "settlement_overview" else _NOON_AMOUNTS
+    return [name for name, _, _, is_deduction in amounts if is_deduction]
+
+
+def _explain_all(row: _Row, stated: Decimal, total: Decimal, lines: list[Line]) -> list[Line]:
+    """Lines that add up to what the row states. A gap is never spread over other lines: it gets a line of its own if it
+    is a rounding, or if the app did not read all columns, and otherwise the row is held."""
+    gap = stated - total
+    if not gap:
+        return lines
+    if abs(gap) <= TOLERANCE:
+        return [*lines, Line("adjustment", gap, ROUNDING)]
+    if row.record.is_partial:
+        return [*lines, Line("unmapped", gap, UNEXPLAINED)]
+    raise _does_not_add_up(total, stated)
+
+
+def _made_up_ref(row: _Row, name: str) -> str:
+    """For a payout or a settlement without a number of its own. Its day tells it from the others."""
+    if row.posted_on is None:
+        raise row.no_ref(name)
+    return f"no-number-{row.posted_on:%Y%m%d}"
 
 
 def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
-    row.amount = row.money("net_amount")
-    if row.amount is None:
-        raise row.no_amount("net_amount")
-    row.statement = row.ref("statement_ref") or row.ref("payout_ref")
-    row.require_dirham()
-    row.posted_on, row.posted_at = row.day("posted_on", "statement_date")
     row.read_order()
+    row.statement = row.ref("statement_ref") or row.ref("payout_ref")
+    row.posted_on, row.posted_at = row.find_day("posted_on", "statement_date")
+    row.amount = row.money("net_amount")
+    if row.amount is None and "net_amount" in row.record.cells:
+        raise row.no_amount("net_amount")
+    row.require_dirham()
 
     named = "fee_name" if kind == "noon_statement_detail" else "line_type"
     what, name = key(row.cell(named)), label(row.cell(named))
-    if kind == "noon_transactions" and what in _NOON_PAYOUTS:
-        ref = row.ref("transaction_ref")
-        if ref is None:
-            raise row.no_ref("transaction_ref")
+    if kind == "noon_transactions" and what in _NOON_PAYOUTS and row.amount is not None:
+        ref = row.ref("transaction_ref") or _made_up_ref(row, "transaction_ref")
         return row.done(payout=Payout(ref, row.posted_on, row.amount))
-    if what not in (_NOON_FEE_NAMES if named == "fee_name" else _NOON_SALES | _NOON_REFUNDS | _NOON_FEES):
-        raise _Hold("unknown_line_type", name)
 
-    positive = signs.judge(row, kind, name)
-    _, lines = _sum(row, kind, deductions_are_positive=positive)
-    if what in _NOON_REFUNDS and any(line.line_type == "sale" for line in lines):
+    total, lines = _sum(row, kind, deductions_are_positive=signs.of(row, kind))
+    if row.amount is None:  # the report has no column for the total, so the parts are all there is
+        if not lines:
+            raise row.no_amount("net_amount")
+        row.amount = total
+    is_known = what in (_NOON_FEE_NAMES if named == "fee_name" else _NOON_SALES | _NOON_REFUNDS | _NOON_FEES)
+    is_known |= named not in row.record.cells or (not what and bool(lines))  # the columns say what the amounts are
+    if not is_known and not lines:
+        return row.done(Line("unmapped", row.amount, name))
+    lines = _explain_all(row, row.amount, total, lines)
+    if not is_known:
+        return row.done(Line("unmapped", row.amount, name))
+    if what in _NOON_REFUNDS and row.amount > 0 and any(line.line_type == "sale" for line in lines):
         raise _Hold("conflicting_signs", name)
     if named == "fee_name":  # the column for all other amounts is explained by the name of the fee
-        lines = [
-            replace(line, line_type=_NOON_FEE_NAMES[what], name=name) if _is(line, "Other") else line for line in lines
-        ]
+        fee_type = _NOON_FEE_NAMES.get(what, "unmapped")
+        lines = [replace(line, line_type=fee_type, name=name) if _is(line, "Other") else line for line in lines]
     elif what in _NOON_FEES and (title := label(row.record.cells.get("fee_name"))):
         lines = [replace(line, name=title) if _is(line, "Non-order fee") else line for line in lines]
     return row.done(*lines)
@@ -903,37 +943,39 @@ def read_noon_payout(row: _Row, signs: Signs) -> Outcome:
     row.amount = row.money("payout_amount")
     if row.amount is None:
         raise row.no_amount("payout_amount")
-    row.statement = row.ref("payout_ref")
-    if row.statement is None:
-        raise row.no_ref("payout_ref")
+    row.posted_on, _ = row.find_day("paid_on", "period_end")
+    row.statement = row.ref("payout_ref") or _made_up_ref(row, "payout_ref")
     if len(row.statement) > 57:  # importing.py puts "payout-" in front of it
         raise _Hold("unreadable_reference", "Payout number: too long")
     row.require_dirham()
-    row.posted_on, _ = row.day("paid_on")
-    signs.judge(row, "noon_payout_summary")
-    start, end = row.day("period_start", "paid_on")[0], row.day("period_end", "paid_on")[0]
-    period = (start, end) if start <= end else (row.posted_on, row.posted_on)
-    return row.done(payout=Payout(row.statement, row.posted_on, row.amount), period=period)
+    if any(row.money(name) for name in ("sale_amount", *_PAYOUT_DEDUCTIONS)):
+        total = _payout_sum(row, deductions_are_positive=signs.of(row, "noon_payout_summary"))
+        if abs(total - row.amount) > TOLERANCE and not row.record.is_partial:
+            raise _does_not_add_up(total, row.amount)
+    paid_on = row.find_day("paid_on")[0]
+    return row.done(payout=Payout(row.statement, paid_on, row.amount), period=_period(row, "paid_on"))
+
+
+def _period(row: _Row, *otherwise: str) -> tuple[date, date] | None:
+    start, end = row.find_day("period_start", *otherwise)[0], row.find_day("period_end", *otherwise)[0]
+    start, end = start or end, end or start
+    if start and end:
+        return (start, end) if start <= end else (end, end)
+    return None
 
 
 def read_overview(row: _Row, signs: Signs) -> Outcome:
     row.amount = row.money("net_amount")
     if row.amount is None:
         raise row.no_amount("net_amount")
-    row.statement = row.ref("statement_ref")
-    if row.statement is None:
-        raise row.no_ref("statement_ref")
+    row.posted_on, _ = row.find_day("statement_date", "period_end", "paid_on")
+    row.statement = row.ref("statement_ref") or _made_up_ref(row, "statement_ref")
     if len(row.statement) > 55:  # importing.py puts "overview-" in front of it
         raise _Hold("unreadable_reference", "Statement number: too long")
     row.require_dirham()
-    row.posted_on, _ = row.day("statement_date", "period_end", "paid_on")
-    start = row.day("period_start", "statement_date", "period_end", "paid_on")[0]
-    end = row.day("period_end", "statement_date", "paid_on")[0]
-    if start > end:
-        raise _Hold("unreadable_date", "The period ends before it starts")
-    positive = signs.judge(row, "settlement_overview")
-    _, lines = _sum(row, "settlement_overview", deductions_are_positive=positive)
-    return row.done(*lines, period=(start, end))
+    period = _period(row, "statement_date", "paid_on")
+    total, lines = _sum(row, "settlement_overview", deductions_are_positive=signs.of(row, "settlement_overview"))
+    return row.done(*_explain_all(row, row.amount, total, lines), period=period)
 
 
 # All reports
@@ -960,12 +1002,15 @@ class Reader:
     """Periods of earlier exports that name no statement. Their rows must not count twice."""
     amazon: AmazonSettlement = field(default_factory=AmazonSettlement)
     member_currency: str | None = None
+    month_first: bool = False
+    """What a member said about dates such as 01/02/2026."""
+    has_unclear_days: bool = False  # some dates of the last file were read with the usual order of day and month
+    _currency: str | None = None  # of the file that is being read, if it uses only one
     _payouts: set[str] = field(default_factory=set)
     _seen: dict[bytes, object] = field(default_factory=dict)
 
     def _row(self, record: Record, dates: Dates) -> _Row:
-        # Only if the report has no such column. An empty cell in one can mean anything.
-        currency = None if "currency" in record.cells or not self.member_currency else key(self.member_currency)
+        currency = self._currency or key(self.member_currency)
         row = _Row(record, dates, currency)
         if record.with_vat and self.kind.startswith("noon"):  # the total of the row tells which of the two is in it
             other = _Row(record.with_vat, dates, currency)
@@ -983,10 +1028,23 @@ class Reader:
     ) -> Iterator[Outcome]:
         """`records` is called several times: to see how this file writes its dates and signs, and then to read it.
         `place` says which file and sheet the last record came from."""
-        dates, signs = Dates(dates_from_1904), Signs()
-        orders = {day_comes_first(record.cells.get(name)) for record in records() for name in DATE_FIELDS} - {None}
-        if len(orders) == 1:
-            (dates.day_first,) = orders
+        dates, signs = Dates(dates_from_1904, day_first=not self.month_first), Signs()
+        orders: set[bool | None] = set()
+        currencies: set[str] = set()
+        self.has_unclear_days = False
+        for record in records():
+            if record.is_header or record.is_broken:
+                continue
+            cells = [record.cells.get(name) for name in DATE_FIELDS]
+            orders.update(map(day_comes_first, cells))
+            self.has_unclear_days |= any(map(is_ambiguous_day, cells))
+            currencies.add(key(record.cells.get("currency")))
+        orders.discard(None)
+        if len(orders) == 1 and not self.month_first:
+            dates.day_first = orders == {True}
+            self.has_unclear_days = False
+        currencies.discard("")
+        self._currency = next(iter(currencies)) if len(currencies) == 1 else None
         if self.kind not in ORDER_REPORTS + SIDE_REPORTS:
             for record in records():
                 if record.is_header or record.is_broken or _is_total(record):

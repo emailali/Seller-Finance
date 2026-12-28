@@ -51,6 +51,7 @@ DeductionKey = Literal[
     "reimbursements",
     "reserve_held",
     "reserve_released",
+    "unmapped",
 ]
 Meaning = Literal[DeductionKey, "sale", "vat_on_sales"]
 Classification = Literal[Meaning, "left_out"]  # what a member can say that a held row is
@@ -71,7 +72,7 @@ def line_type_of(marketplace: Marketplace, what: Classification) -> LineType | N
         return "vat"
     if what == "shipping_credits" and marketplace == "noon":
         return "adjustment"  # Noon pays it to the seller, and it is no part of a price
-    if what in ("reserve_held", "reserve_released"):
+    if what in ("reserve_held", "reserve_released", "unmapped"):
         return what
     return LINE_TYPE_OF.get(what, "adjustment")
 
@@ -288,6 +289,8 @@ class Source:
     manual: Decimal = ZERO
     typed_rows: int = 0
     typed: Decimal = ZERO
+    typed_over: Decimal = ZERO  # what the report had in rows whose amount a member corrected
+    unmapped_lines: int = 0
     is_rebuilt: bool = False
     parts: list[SavedLine] = field(default_factory=list)  # the same money, for the contribution
     listed_payout: Decimal | None = None
@@ -308,7 +311,7 @@ class Source:
         """The same as in `check`. A bank knows no part of a fils."""
         stated = self.listed_payout if self.stated is None else self.stated
         with money_context():
-            return to_money(self.net - self.typed + self.held if stated is None else stated)
+            return to_money(self.net - self.typed + self.typed_over + self.held if stated is None else stated)
 
     def add(self, line_type: str, name: str | None, amount: Decimal, vat: Decimal | None, derived: bool) -> None:
         """A sum of lines of one kind and name."""
@@ -338,6 +341,7 @@ class Source:
         if what == "left_out":
             return
         self.manual += amount
+        self.unmapped_lines += rows if what == "unmapped" else 0
         if kind == "adjustment":
             self.typed_rows += rows
             self.typed += amount
@@ -409,6 +413,8 @@ def _deduction(line_type: str, words: str) -> DeductionKey | None:
         if "reimburs" in words or words in ("warehousedamage", "warehouselost"):
             return "reimbursements"
         return "penalties" if "penalt" in words else "adjustments"
+    if line_type == "unmapped":
+        return "unmapped"
     if line_type == "reserve_held":
         return "reserve_held"
     if line_type == "reserve_released":
@@ -737,6 +743,7 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
             [STANDARD_RATE, *asked],
         ):
             source = by_id[row["statement_id"]]
+            source.unmapped_lines += row["lines"] if row["line_type"] == "unmapped" else 0
             source.add(row["line_type"], row["fee_name"], row["amount"], row["vat"], row["derived"])
             if row["is_unknown"]:
                 source.add_unknown_vat(row["line_type"], row["amount"], row["lines"], row["possible_vat"])
@@ -760,7 +767,7 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
     with money_context():
         for row in cursor.execute(
             """select held.statement_id, decision.classification, decision.kind, count(*) as rows,
-                      sum(decision.amount) as amount,
+                      sum(decision.amount) as amount, coalesce(sum(held.amount), 0) as read_amount,
                       sum(decision.amount - round(decision.amount / (1 + %s::numeric), 2)) as possible_vat
                from app.held_row_decisions decision
                join app.quarantined_lines held
@@ -769,13 +776,14 @@ def fill(cursor: Cursor[dict[str, Any]], organization_id: UUID, sources: Sequenc
                group by 1, 2, 3, decision.amount < 0""",
             [STANDARD_RATE, *asked],
         ):
-            by_id[row["statement_id"]].add_decided(
-                row["classification"], row["kind"], row["rows"], row["amount"], row["possible_vat"]
-            )
+            source = by_id[row["statement_id"]]
+            if row["kind"] == "adjustment" and row["classification"] != "left_out":
+                source.typed_over += row["read_amount"]
+            source.add_decided(row["classification"], row["kind"], row["rows"], row["amount"], row["possible_vat"])
         _load_payouts(cursor, organization_id, by_id)
         for source in sources:
             # A typed amount is not from the report, so it must not make a check pass.
-            read = source.net - source.typed
+            read = source.net - source.typed + source.typed_over
             source.checks = check(Totals(read, source.held, source.stated, source.listed_payout, source.bank))
 
 

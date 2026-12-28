@@ -49,7 +49,9 @@ profit". The frontend's `profit_to_payout_bridge` field keeps its name.
 ## Labels from the marketplaces
 
 The product owner's rule (2026-12-24): Amazon publishes no fixed list of `amount-description` values, so a label that the app does not
-know goes to quarantine with its name. It is shown as unmapped. It is never dropped, and never added to a figure.
+know is shown as unmapped, with its name. It is never dropped, and never added to a sale, a fee or a refund. Since 2026-12-27 (D32) it is
+converted into a line of the type `unmapped` and no longer held, so the payout is complete. The bridge from gross sales to payout has a step
+"Not mapped yet" for it, and the contribution leaves it out.
 
 - The meaning of an Amazon line comes from three columns together: `transaction-type`, `amount-type` and `amount-description`.
 - A Noon row holds several amounts. Validate must check that they add up to the row's own total, so that an amount in a column that
@@ -63,17 +65,17 @@ know goes to quarantine with its name. It is shown as unmapped. It is never drop
 | --- | --- | --- |
 | Amount | `1250.50`, `-12`, `1,250.50`, `(12.00)`, `12.00-`, `AED 5`, Arabic digits, at most 4 decimals | `1,50`, `1e3`, another currency. An empty amount is missing, not zero |
 | Amount that Excel stores as a number | The stored text, rounded to the 15 digits that Excel shows. Never a float | More than 4 decimals after that |
-| Date | `2026-01-31`, `2026/1/31`, `31.01.2026`, `31 Jan 2026`, with or without a time, and Excel dates | `01/02/2026` and `01-02-2026`, unless other dates prove the order |
+| Date | `2026-01-31`, `2026/1/31`, `31.01.2026`, `31 Jan 2026`, with or without a time, and Excel dates | Text that is no date |
 | Time with a zone | The date in the UAE | |
 | Time without a zone | The date as printed | |
-| Date with slashes | `31/01/2026` and `01/31/2026`, which can be read in one way only. `01/02/2026` is read if such dates in the same file prove the order | `01/02/2026` if nothing proves it, or if two dates disagree |
+| Date with slashes | `31/01/2026` and `01/31/2026`, which can be read in one way only. `01/02/2026` has the day first, unless the file proves the opposite or the member says so (D36) | |
 | Product code | Anything up to 100 characters. It never stops a line of a statement | An order line without a usable code |
 | Order, statement or payout number | Letters, digits, `-` and `_`, up to 64 | All else, because it could be a name or a phone number |
 
 - **Sign of Noon's deductions:** Noon does not say whether a fee of 10 is written as 10 or -10. For each file, Validate tries both and
   takes the one with which more rows give their own stated total. A row that then does not fit is held as `amounts_do_not_add_up`, or as
   `conflicting_signs` if it fits the other way only. If neither way wins, no such row is converted.
-- **Noon transactions:** a row called Payment or Payout is a payout, not a sale or a fee. A balance transfer is unknown and is quarantined.
+- **Noon transactions:** a row called Payment or Payout is a payout, not a sale or a fee. A balance transfer is unknown and becomes an `unmapped` line.
 - **Amazon orders** are not lines of a statement. Cancelled, pending and unshipped orders are counted as ignored. Whether `item-price`
   includes VAT is not known, and the answer says so.
 - **Two columns for one fee**, such as "Referral Fee" and "Referral Fee including VAT": a row is converted if only one is filled, if both
@@ -272,7 +274,7 @@ error in a correct dataset and must see the named check fail or the figure chang
 | Include a scheduled or deleted expense | Expense total test |
 | Remove a product cost | Missing COGS flag appears, and no profit after COGS is shown |
 | Pass an amount through a float | `FloatOperation` trap |
-| Guess the meaning of an unknown label | Figures test. The row must stay held |
+| Guess the meaning of an unknown label | Figures test. The row must stay an `unmapped` line |
 | Leave held rows out of the balance | Statement balance |
 | Lose, repeat or change a line between the preview and the save | Read-back inside Confirm. Nothing is saved |
 
@@ -361,8 +363,11 @@ serious comes first:
 
 ## Quarantine rules
 
-A line is quarantined when its type is unknown, its amount, date or reference cannot be read, its currency is not AED, its
-VAT does not add up, or its amounts do not give the total that the row states.
+A line is quarantined when its needed amount or reference cannot be read, its currency is not AED, its VAT does not add up, its amounts
+do not give the total that the row states, or it repeats another row. An unknown label, a renamed or a missing column is no reason (D32).
+
+- **A sheet without all amount columns** is read in part. If its columns do not explain the total of a row, the rest becomes an `unmapped`
+  line called "Not in the columns that were read". If all columns were read, such a row is held.
 
 - It is in no reported figure, but it **is** in the statement balance, so the gap stays visible.
 - While lines are quarantined, every figure they could affect is at best `incomplete`.

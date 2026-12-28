@@ -35,6 +35,7 @@ def what_the_app_says(person) -> dict:
         "deductions": deductions,
         "net_payout": figures["net_payout"]["amount"],
         "fee_drag_percent": figures["fee_drag"]["percent"],
+        "unmapped": shown["converted"]["unmapped_labels"],
         "held": [
             {name: item[name] for name in ("row_number", "label", "amount", "detail")}
             for item in shown["held_for_review"]["items"]
@@ -57,9 +58,15 @@ def test_the_public_example_is_what_the_app_says(owner_browser):
 
 
 def test_the_public_example_by_hand():
-    """By hand: 320 + 180 + 95 sold, 48 + 27 + 14.25 - 14.25 commission, 24 + 18 + 12 for fulfilment."""
+    """By hand: 320 + 180 + 95 sold, 48 + 27 + 14.25 - 14.25 commission, 24 + 18 + 12 for fulfilment,
+    and 36.50 that nobody can place."""
     shown = json.loads(SAMPLE.read_text(encoding="utf-8"))
-    assert (shown["gross_sales"], shown["vat_on_sales"], shown["net_payout"]) == ("595.00", "16.00", "387.00")
-    assert shown["deductions"] == {"commission": "75.00", "fulfilment": "54.00", "refunds": "95.00"}
+    assert (shown["gross_sales"], shown["vat_on_sales"], shown["net_payout"]) == ("595.00", "16.00", "350.50")
+    assert shown["deductions"] == {
+        "commission": "75.00",
+        "fulfilment": "54.00",
+        "refunds": "95.00",
+        "unmapped": "36.50",
+    }
     assert (shown["stated_total"], shown["read_total"], shown["difference"]) == ("328.50", "350.50", "22.00")
     assert shown["vat_on_sales_range"] == ["16.00", "24.57"]  # 180.00 / 1.05 * 0.05 = 8.57 more

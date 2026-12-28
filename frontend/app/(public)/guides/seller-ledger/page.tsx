@@ -2,14 +2,14 @@ import Link from "next/link";
 import { GuidePage, GuideTable, Sum } from "@/components/public/guide-page";
 import { Money } from "@/components/shared/money";
 import { guide, guidePath } from "@/lib/guides";
-import { negate } from "@/lib/money";
+import { negate, sumAmounts } from "@/lib/money";
 import { SAMPLE } from "@/lib/sample";
 import { guideMetadata } from "@/lib/seo";
 
 export const metadata = guideMetadata(guide("seller-ledger"));
 
 export default function Page() {
-  const { commission, fulfilment, refunds } = SAMPLE.deductions;
+  const { commission, fulfilment, refunds, unmapped } = SAMPLE.deductions;
   return (
     <GuidePage
       slug="seller-ledger"
@@ -28,7 +28,7 @@ export default function Page() {
           { label: "Commission", value: <Money value={negate(commission)} /> },
           { label: "Fulfilment", value: <Money value={negate(fulfilment)} /> },
           { label: "Refunds", value: <Money value={negate(refunds)} /> },
-          { label: "Payout you can explain", value: <Money value={SAMPLE.net_payout} />, total: true },
+          { label: "Payout you can explain", value: <Money value={sumAmounts([SAMPLE.net_payout, unmapped])} />, total: true },
         ]}
       />
       <p>Each line needs four things to be useful later:</p>
@@ -57,9 +57,9 @@ export default function Page() {
         If you leave the row out, your ledger is wrong and looks right. If you put it under “other”, you will never look at it again.
       </p>
       <p>
-        The better answer is a held row: you write it down, note why it is unclear, and keep it out of every total until you know
-        what it is. In the statement above, {SAMPLE.held.length} rows are held, and the payout still differs from the
-        bank by <Money value={SAMPLE.difference} />. That gap is information. Do not adjust a figure to make it go away.
+        The better answer depends on the row. A charge with a clear amount was really taken from you, so count it in the payout,
+        but on a line of its own until you know what it is. A row without a clear amount is held: you write it down, note why it
+        is unclear, and keep it out of every total. The statement above has one of each, and it still differs from the bank by <Money value={SAMPLE.difference} />. That gap is information. Do not adjust a figure to make it go away.
       </p>
 
       <h2>A monthly routine</h2>

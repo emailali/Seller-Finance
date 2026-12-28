@@ -301,9 +301,10 @@ def test_columns_that_must_never_be_kept(kind):
 
 def test_no_known_column_can_hold_buyer_data():
     never = set("buyer customer recipient phone email address city state postal country iban bank awb contract".split())
-    for report in reports.REPORTS.values():
+    for kind, report in reports.REPORTS.items():
         for header in report.fields:
-            if header not in ("net-bank-deposit",):  # an amount, and no account number
+            # An amount, and the reference of a payment in the seller's own bank statement
+            if (kind, header) != ("bank_statement", "bank-reference") and header != "net-bank-deposit":
                 assert not never & set(re.split(r"[^a-z]+", header)), header
 
 
@@ -355,7 +356,8 @@ def test_a_noon_report_in_another_currency_is_not_read(owner_browser):
 def test_a_new_column_is_dropped_and_its_name_is_not_stored(owner_browser, account, owner, caplog):
     upload = inspected(owner_browser, table([*ORDERS, "buyer-phone-number"]))
     body = identify(owner_browser, upload, account).json()
-    assert body["files"][0]["sheets"][0]["columns"][-1] == {"header": "buyer-phone-number", "field": None}
+    last = body["files"][0]["sheets"][0]["columns"][-1]
+    assert (last["header"], last["field"], last["suggested"]) == ("buyer-phone-number", None, None)
     assert map_columns(owner_browser, upload).status_code == 200
     names = owner.execute("select tablename from pg_tables where schemaname = 'app'").fetchall()
     for (name,) in names:
@@ -385,8 +387,6 @@ def test_small_changes_to_the_headers(owner_browser, account, owner, change):
 def test_a_workbook_with_several_reports(owner_browser, account):
     file = workbook(Settlement=SETTLEMENT, Orders=ORDERS, Bank=BANK)
     upload = inspected(owner_browser, file, file_type="xlsx")
-    refused(identify(owner_browser, upload, account), 409, "Choose one")
-    assert get(owner_browser, upload)["state"] == "inspected", "the member can still choose"
     body = identify(owner_browser, upload, account, report_type="amazon_ae_all_orders").json()
     sheets = body["files"][0]["sheets"]
     assert [(s["name"], s["report_type"], s["is_used"], len(s["columns"])) for s in sheets] == [
@@ -399,7 +399,8 @@ def test_a_workbook_with_several_reports(owner_browser, account):
 
 def test_a_report_that_is_not_there(owner_browser, account):
     upload = inspected(owner_browser, table(SETTLEMENT))
-    refused(identify(owner_browser, upload, account, report_type="amazon_ae_all_orders"), 409, "is not in these files")
+    asked = identify(owner_browser, upload, account, report_type="amazon_ae_all_orders").json()
+    assert (asked["needs"], asked["upload"]["state"]) == ("columns", "inspected")
     refused(identify(owner_browser, upload, account, report_type="tax_return"), 422)
 
 
@@ -435,16 +436,13 @@ def test_an_unknown_report_next_to_a_known_one_is_set_aside(owner_browser, accou
     assert map_columns(owner_browser, upload).json()["upload"]["state"] == "mapped"
 
 
-def test_unknown_reports_alone_end_the_upload(owner_browser, account, raw_folder, owner):
+def test_unknown_reports_alone_ask_what_their_columns_hold(owner_browser, account, raw_folder):
     upload = inspected(owner_browser, table(BANK), table(BANK) + b"\nmore")
-    body = ended(identify(owner_browser, upload, account), "unknown_report", raw_folder)
-    assert body["report_type"] is None
-    unknown = body["files"][0]
-    assert "Amazon.ae settlement report" in unknown["problem"]["detail"]
-    assert [sheet["columns"] for sheet in unknown["sheets"]] == [[]]
-    assert owner.execute(
-        "select details from app.audit_events where event_type = 'upload.refused' and entity_id = %s", [upload]
-    ).fetchone() == ({"problem": "unknown_report"},)
+    body = identify(owner_browser, upload, account).json()
+    assert (body["needs"], body["report_type"], body["upload"]["state"]) == ("columns", None, "inspected")
+    assert len(stored(raw_folder)) == 2, "nothing is thrown away before the member answers"
+    for file in body["files"]:
+        assert [column["header"] for column in file["sheets"][0]["columns"]] == BANK
 
 
 @pytest.mark.parametrize("kind", KEPT)
@@ -456,10 +454,14 @@ def test_a_missing_column_is_named_and_does_not_end_the_upload(owner_browser, ow
         without = [h for h in HEADERS[kind] if reports.normal(h) != header]
         assert reports.missing(kind, without) == ([] if field in optional else [header])
     upload = inspected(owner_browser, table([h for h in HEADERS[kind] if reports.field_of(kind, h) != "currency"]))
+    if any("AED" in header for header in HEADERS[kind]):  # the names of the columns say it, so nobody has to
+        body = identify(owner_browser, upload, account).json()
+        assert (body["needs"], body["upload"]["state"]) == (None, "identified")
+        return
     asked = identify(owner_browser, upload, account).json()
-    assert (asked["needs_currency"], asked["upload"]["state"]) == (True, "inspected")
+    assert (asked["needs"], asked["upload"]["state"]) == ("currency", "inspected")
     found = identify(owner_browser, upload, account, currency="AED").json()
-    assert (found["needs_currency"], found["upload"]["state"]) == (False, "identified")
+    assert (found["needs"], found["upload"]["state"]) == (None, "identified")
     body = map_columns(owner_browser, upload).json()
     assert body["upload"]["state"] == "mapped"
     assert body["files"][0]["sheets"][0]["missing_columns"][0].startswith("currency")
@@ -583,9 +585,9 @@ def test_a_cancel_during_a_step_wins(owner_browser, account, monkeypatch, owner,
 def test_two_uploads_of_the_same_layout_at_once(owner_browser, account, owner, monkeypatch):
     def slowly(*arguments):  # between looking for the layout and saving it
         time.sleep(0.2)
-        return reports.mapping(*arguments)
+        return reports.fingerprint(*arguments)
 
-    monkeypatch.setattr(identification, "mapping", slowly)
+    monkeypatch.setattr(identification, "fingerprint", slowly)
     ready = [inspected(owner_browser, table(SETTLEMENT) + str(i).encode()) for i in range(4)]
     for upload in ready:
         identify(owner_browser, upload, account)

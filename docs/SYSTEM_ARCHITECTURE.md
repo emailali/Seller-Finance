@@ -58,11 +58,12 @@ Rules:
 1. `POST /v1/uploads` starts an upload and returns it. It is a batch in the state `uploaded`.
 2. `POST /v1/uploads/{id}/files?file_type=csv|xlsx`, once per file. The body is the file itself, sent as `application/octet-stream`.
 3. `POST /v1/uploads/{id}/inspect` opens every file. The upload becomes `inspected`, or `failed` with a `failure_code`.
-4. `POST /v1/uploads/{id}/identify` with `{ marketplace_account_id, report_type? }` finds the report. The upload becomes `identified`.
+4. `POST /v1/uploads/{id}/identify` with `{ marketplace_account_id, report_type?, currency?, sheets[]?, month_first?, replace? }` finds the report. The upload
+   becomes `identified`, or the answer says in `needs` what the member has to say first: `columns`, `currency` or `replace`.
 5. `POST /v1/uploads/{id}/map` accepts the columns that Identify showed. The upload becomes `mapped`.
 6. `POST /v1/uploads/{id}/validate` reads every row. The upload becomes `validated`. Nothing of what it finds is stored.
-7. `POST /v1/uploads/{id}/preview` reads the rows again and shows the same, with a `preview_fingerprint`. The upload becomes `previewed`.
-8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
+7. `POST /v1/uploads/{id}/preview` reads the rows again and shows the same, with a `preview_fingerprint`. The upload becomes `previewed`. If no row has a date, it asks for the period (`needs_period`).
+8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint, use_report[]?, rows[]?, labels[]?, rebuild_anyway? }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
 9. `GET /v1/uploads/{id}/result` shows what was saved, as it was at that moment.
 10. `GET /v1/analytics` adds up the saved statements. `/uploads?result={id}` in the app opens the result behind one of them.
 11. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
@@ -107,7 +108,8 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **What Inspect finds is shown and not stored.** In a file without a header row, the first line is data and can hold a buyer's name.
   `header_row` is a guess until Identify knows the report.
 - **One report type for each upload.** If the files hold more than one known report, Identify answers 409 until `report_type` says which.
-  A sheet that is not used is listed with `is_used: false`, so the screen can say that nothing of it is imported.
+  A sheet that is not used is listed with `is_used: false`, so the screen can say that nothing of it is imported. Summary and anomaly tabs are left out
+  unless the member chooses them.
 - **Known reports** are in `backend/app/reports.py`:
 
   | Report | Headers from |
@@ -121,15 +123,17 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Amazon FBA customer returns, FBA reimbursements | Names in public descriptions of these reports. To check on a live export |
   | Refund or adjustment log, payout or reserve schedule | Any table that names an order or a statement, a status, a date and an amount |
   | Tax invoice for fees | The sheet `UAE_Fee_Tax_Invoice` of the demo workbook |
-- **A report that was saved before** is set aside (`already_processed`), and ends the upload if nothing else is left. That is judged by file and report type together, so the other
-  reports of the same workbook can still be saved. The one exception is a file with rows that still wait: see Rebuild below.
+- **A report that was saved before** is not saved twice by accident. Identify says so, and goes on if the member sends `replace: true` (D34).
+  While rows of it still wait for review, it goes on by itself: see Rebuild below. Judged by file and report type together.
+- **An unknown layout** is not refused. Identify answers `needs: "columns"` with what each column looks like and a suggestion. The member matches
+  them once, and `column_mappings.positions` remembers it for that account (`backend/app/choices.py`).
 - **Identify and Map** look at headers only. A header that the app does not know is shown once and never stored. `column_mappings`
   keeps the app's own names, and one version for each layout of a report.
 - **What still ends an upload,** if no other file is usable: an empty or damaged file, a password, macros, a file over the safety limits, no table,
-  an unknown report, a file that was saved before without waiting rows, no rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
+  no rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
 - **Nothing to save:** if no row was converted, Confirm answers 409 and the upload stays open. A cancelled upload, or an old import that saved no
   row, never blocks the same file.
-- **No currency:** Identify answers `needs_currency: true` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
+- **No currency:** Identify answers `needs: "currency"` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
   in `upload_batches.member_currency`.
 - **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.
 - **Headers with one typo** are accepted if they have at least 8 letters and are like one known name only. The preview shows which field each

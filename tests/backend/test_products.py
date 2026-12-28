@@ -14,6 +14,8 @@ from test_overview import overview
 from test_profit_errors import save_month
 from test_validation import FACTS, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 
 def products(person, expected=200, **query):
     response = person.get("/v1/products", params=JANUARY | query)

@@ -5,6 +5,7 @@ import uuid
 
 import psycopg
 import pytest
+from app import lines
 from app.admin import create_organization
 from app.database import Database
 from app.identity import Account, Identity, IdentityUnavailable, PasswordLink, PasswordRefused, PasswordSet
@@ -214,3 +215,16 @@ def join(browser, owner_browser):
         return person
 
     return add
+
+
+@pytest.fixture
+def held_as_before(monkeypatch):
+    """Rows as they were held before 2026-12-27: with a label that the app does not know. Such rows are still saved."""
+    done = lines._Row.done
+
+    def hold(row, *found, **more):
+        if any(one.line_type == "unmapped" and one.name != lines.UNEXPLAINED for one in found):
+            return done(row, reason="unknown_line_type", name=found[-1].name)
+        return done(row, *found, **more)
+
+    monkeypatch.setattr(lines._Row, "done", hold)

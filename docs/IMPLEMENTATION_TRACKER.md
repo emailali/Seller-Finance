@@ -148,6 +148,11 @@ All approved by the product owner on 2026-12-23.
 | D29 | On 2026-12-25 the product owner replaced the three lines under the main button of the public page. They say that other sellers cannot see a report, and not that nobody can: whoever runs the database can read what is saved in it |
 | D30 | Since 2026-12-25 the public pages are at ledgerpulse.org and the app stays at app.ledgerpulse.org. The public address may send the interest form to the API and nothing else, so it is not in `ALLOWED_ORIGINS` |
 | D31 | On 2026-12-27 the product owner asked that an account from the Supabase dashboard works alone. Whoever signs in and is a member nowhere becomes the owner of an empty organization, made in the same transaction as the session. The backend does it and not a trigger on `auth.users`, because that would run before the person was added to a team. The way in is still the invitation, so sign-ups must stay off in Supabase |
+| D32 | On 2026-12-27 the product owner asked that a row is held only for a fault in the data, never for a limit of the app. A label that the app does not know becomes a line of its own, `unmapped`: it is in the payout and in no sale, fee or refund. This replaces the hold rule of 2026-12-24 for labels |
+| D33 | An unknown layout is matched by hand once and then remembered for that account. Only positions and our own field names are kept, never a header |
+| D34 | A saved report can always be read again with "Replace / rebuild anyway". The member sees both readings first, nothing counts twice, and the earlier version stays. This replaces the refusal of identical reports in D22 |
+| D35 | A held row can be accepted, edited or skipped in the preview or later. A typed amount is saved as a manual adjustment next to the one that was read, and never makes a balance check pass. This widens D21 |
+| D36 | `01/02/2026` is read with the day first, as in the UAE, unless other dates of the file prove the opposite or the member says so. The preview says which way was used |
 
 ## Days 1 to 30
 

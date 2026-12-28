@@ -14,6 +14,8 @@ from test_importing import saved
 from test_side_lists import REFUNDS, RETURNS, SCHEDULE, refund
 from test_validation import FACTS, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 JANUARY = {"from": "2026-01-01", "to": "2026-01-31"}
 A, B = uuid.uuid4(), uuid.uuid4()
 S1, S2 = uuid.uuid4(), uuid.uuid4()

@@ -1,10 +1,10 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
-  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COST_STATES, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, COST_STATES, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
   FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, PAYOUT_ORIGINS, PAYOUT_STATES, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
-  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_NEEDS, UPLOAD_STATES,
 } from "./codes";
 
 /** A code of a newer server than this page. contract.ts puts it in place of the code, and logs it. */
@@ -236,16 +236,33 @@ export interface MarketplaceAccount {
 
 export type ReportType = (typeof REPORT_TYPES)[number] | Unknown;
 
+export interface ReportColumn {
+  /** Counted from 1. */
+  number: number;
+  header: string;
+  looks_like: (typeof COLUMN_LOOKS)[number] | Unknown | null;
+  /** Null for a column that is dropped. */
+  field: string | null;
+  /** A guess for a sheet that is not used. Nothing is read this way before a person agrees. */
+  suggested: string | null;
+}
+
 export interface ReportSheet {
+  /** Counted from 1. */
+  number: number;
+  /** Rows with something in them. */
+  rows: number;
+  /** What an unknown sheet may be. */
+  suggested_report: ReportType | null;
   name: string | null;
   is_hidden: boolean;
   report_type: ReportType | null;
   /** False for a sheet that is not the chosen report. Say so, because nothing of it is imported. */
   is_used: boolean;
   header_row: number | null;
-  /** A column without a field is dropped. Empty for a sheet that is not used. */
-  columns: { header: string; field: string | null }[];
-  /** Rows that need one of these will be held for review. The upload goes on. */
+  /** Of a sheet that is used, and of every sheet while `needs` is "columns". */
+  columns: ReportColumn[];
+  /** Checks that need one of these are left out. The upload goes on. */
   missing_columns: string[];
   /** Two columns for one thing. Only the rows in which they differ will be held for review. */
   double_columns: string[];
@@ -257,8 +274,8 @@ export interface Identification {
   marketplace_account_id: string;
   /** Null if a file could not be identified. */
   report_type: ReportType | null;
-  /** True if nothing was settled yet. Then ask the person, and send the answer with Identify again. */
-  needs_currency: boolean;
+  /** If set, nothing was settled yet. Then ask the person, and send the answer with Identify again. */
+  needs: (typeof UPLOAD_NEEDS)[number] | Unknown | null;
   files: {
     file_id: string;
     problem: { code: (typeof REPORT_PROBLEMS)[number] | Unknown; detail: string } | null;
@@ -316,6 +333,8 @@ export interface Reading {
     } | null;
     /** Lists such as returns, refunds, reserves and tax invoices. Their amounts are in no other total. */
     side_records: SideTotal[];
+    /** The marketplace's own labels of the lines of type "unmapped", most frequent first. */
+    unmapped_labels: { label: string | null; rows: number; amount: DecimalString }[];
   };
   /** What was odd about a file without stopping it. */
   file_notes: { file_id: string; code: (typeof FILE_NOTES)[number] | Unknown; detail: string }[];
@@ -324,22 +343,35 @@ export interface Reading {
     rows: number;
     amount: string;
     reasons: { reason: (typeof HELD_REASONS)[number] | Unknown; detail: string; rows: number; amount: string }[];
-    /** The marketplace's own labels that this app does not know, most frequent first. */
-    unknown_labels: { label: string | null; rows: number; amount: string }[];
     /** The first 100. `rows` has the full number. */
-    items: {
-      file_id: string; sheet: string | null; row_number: number; reason: (typeof HELD_REASONS)[number] | Unknown;
-      detail: string; label: string | null; order_ref: string | null; amount: string | null;
-    }[];
+    items: HeldRow[];
   };
   /** Questions that only a real export can answer. They do not stop anything. */
   to_check_on_a_live_export: { code: (typeof LIVE_CHECKS)[number] | Unknown; detail: string }[];
 }
 
+export type HeldReason = (typeof HELD_REASONS)[number] | Unknown;
+/** What a member can do about a held row. */
+export type HeldRowAction = (typeof HELD_ROW_ACTIONS)[number] | Unknown;
+
+export interface HeldRow {
+  file_id: string;
+  sheet_number: number;
+  sheet: string | null;
+  row_number: number;
+  reason: HeldReason;
+  detail: string;
+  label: string | null;
+  order_ref: string | null;
+  posted_on: string | null;
+  amount: DecimalString | null;
+  action: HeldRowAction;
+}
+
 /** Shown and not kept. */
 export interface Validation extends Reading {
   upload: Upload;
-  /** By file. If there is one, the upload has ended and there are no figures. */
+  /** By file. The upload goes on with the other files. */
   problems: Record<string, { code: (typeof REPORT_PROBLEMS)[number] | Unknown; detail: string }>;
 }
 
@@ -368,7 +400,7 @@ export interface Rebuild {
   replaced_uploads: string[];
   prior: RebuildSide;
   rebuilt: RebuildSide;
-  /** Then the server does not save it. */
+  /** Then the server saves it only if the person asks for that. */
   changes_nothing: boolean;
 }
 
@@ -395,13 +427,13 @@ export interface HeldRowState {
   sheet_number: number;
   row_number: number;
   statement_ref: string | null;
-  reason: (typeof HELD_REASONS)[number] | Unknown;
+  reason: HeldReason;
   detail: string;
   label: string | null;
   order_ref: string | null;
   posted_on: string | null;
   amount: DecimalString | null;
-  action: (typeof HELD_ROW_ACTIONS)[number] | Unknown;
+  action: HeldRowAction;
   choices: Classification[];
   /** Null while the row waits. */
   decision: {
@@ -430,17 +462,59 @@ export interface SheetColumns {
 }
 
 export interface Preview extends Validation {
-  /** Send it with Confirm. Null if the upload has ended. */
+  /** Send it with Confirm. Null if the upload has ended, or if a period is needed first. */
   preview_fingerprint: string | null;
+  /** Rows were converted, and none has a date. Ask for the preview again with a period. */
+  needs_period: boolean;
+  /** The person asked to replace what was saved, so a rebuild without changes can be saved too. */
+  can_repeat: boolean;
   replaces: Replaces;
   /** Null unless one of the files was saved before. */
   rebuild: Rebuild | null;
   decisions: DecisionReview[];
   dropped_columns: SheetColumns[];
-  /** Only sheets that lack a column. Rows that need it are held for review. */
+  /** Only sheets that lack a column. Checks that need it are left out. */
   missing_columns: SheetColumns[];
   /** Nothing of these is saved. One with a report type can be saved with an upload of its own. */
-  unused_sheets: { file_id: string; sheet: string | null; report_type: ReportType | null }[];
+  unused_sheets: UnusedSheet[];
+}
+
+export interface UnusedSheet {
+  file_id: string;
+  sheet_number: number;
+  sheet: string | null;
+  rows: number;
+  report_type: ReportType | null;
+}
+
+/** What the person says about one sheet with Identify. */
+export interface SheetChoice {
+  file_id: string;
+  sheet_number: number;
+  is_used: boolean;
+  /** The field of each column, by its number. Null means that the server finds out by itself. */
+  columns: Record<string, string> | null;
+}
+
+/** What the person says about a held row or an unknown label before it is saved. */
+export interface RowDecision {
+  file_id: string;
+  sheet_number: number;
+  row_number: number;
+  classification: Classification;
+  amount: DecimalString | null;
+}
+export interface LabelDecision {
+  label: string;
+  classification: Classification;
+}
+export interface ConfirmChoices {
+  /** Decisions in conflict that the member gives up for the new reading. */
+  useReport?: string[];
+  rows?: RowDecision[];
+  labels?: LabelDecision[];
+  /** Saves a rebuild that changes nothing. */
+  rebuildAnyway?: boolean;
 }
 
 /** What was saved, as it was at that moment. */

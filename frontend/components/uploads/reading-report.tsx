@@ -6,9 +6,12 @@ import { Card } from "@/components/shared/card";
 import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CLASSIFICATION_LABEL } from "@/lib/analytics";
+import { CLASSIFICATIONS } from "@/lib/codes";
 import { PAYOUT_CHECK } from "@/lib/navigation";
 import { formatDate, formatPeriod } from "@/lib/period";
-import type { Balance, DataStatus, LineTotal, Reading, Replaces, UploadFile } from "@/lib/types";
+import type { Balance, Classification, DataStatus, LineTotal, Reading, Replaces, UploadFile } from "@/lib/types";
 import { formatCount, ignoredLabel, LINE_LABEL, refusalText, rowsText, SIDE_LABEL, SIDE_STATE_LABEL } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
@@ -202,22 +205,6 @@ function Held({ held }: { held: Reading["held_for_review"] }) {
               </li>
             ))}
           </ul>
-          {held.unknown_labels.length > 0 && (
-            <>
-              <Sub>Labels the app does not know</Sub>
-              <Table
-                caption="Labels the app does not know" rows={held.unknown_labels}
-                columns={[
-                  { header: "Label", cell: ({ label }) => <span className="wrap-anywhere">{label ?? "(empty)"}</span> },
-                  { header: "Rows", cell: ({ rows }) => formatCount(rows), isNumber: true },
-                  {
-                    header: "Amount (AED)", isNumber: true,
-                    cell: ({ amount }) => <Money value={amount} currency={false} />,
-                  },
-                ]}
-              />
-            </>
-          )}
         </>
       )}
     </Card>
@@ -356,24 +343,106 @@ export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boo
   );
 }
 
+/** What can be done about a file that was left out, or about its dates. Missing if this browser no longer has the files. */
+export interface FileActions {
+  /** Files that the server did not accept at all. */
+  notSent: { name: string; reason: string }[];
+  /** The full sentence of the server, by file id. */
+  reasons: Record<string, string>;
+  onMatch: (fileId: string) => void;
+  onReadAlone: (fileId: string) => void;
+  onReplace: (fileId: string) => void;
+  onDates?: (monthFirst: boolean) => void;
+  canRead: boolean;
+}
+
 /** Files that were left out, and what was odd about the others. Neither stopped the upload. */
-function FileNotes({ reading, files, fileName }: { reading: Reading; files: UploadFile[]; fileName: FileName }) {
+function FileNotes({ reading, files, fileName, actions }: {
+  reading: Reading; files: UploadFile[]; fileName: FileName; actions?: FileActions;
+}) {
   const refused = files.filter((file) => file.refused_code !== null);
-  if (refused.length + reading.file_notes.length === 0) return null;
+  const notSent = actions?.notSent ?? [];
+  if (refused.length + notSent.length + reading.file_notes.length === 0) return null;
+  const canRead = actions?.canRead === true;
+  const button = (label: string, name: string, onClick: () => void) => (
+    <Button variant="outline" size="sm" className="mt-1.5 mr-2 flex" aria-label={`${label}: ${name}`} onClick={onClick}>{label}</Button>
+  );
+  const help = (file: UploadFile) => {
+    if (!canRead || !actions) return null;
+    const name = fileName(file.id);
+    if (file.refused_code === "unknown_report") return button("Match its columns", name, () => actions.onMatch(file.id));
+    if (file.refused_code === "already_processed") return button("Replace anyway", name, () => actions.onReplace(file.id));
+    if (file.refused_code === "other_report") return button("Read it on its own", name, () => actions.onReadAlone(file.id));
+    return null;
+  };
   return (
     <Card aria-labelledby="file-notes-title" className="min-w-0 border-status-estimated/50">
       <h3 id="file-notes-title" className="flex items-center gap-2 font-semibold">
         <TriangleAlert className="size-4 shrink-0 text-status-estimated" aria-hidden />
         About these files
       </h3>
-      <ul className="mt-2 space-y-1.5 text-sm">
+      <ul className="mt-2 space-y-2.5 text-sm pointer-coarse:[&_button]:min-h-11">
+        {notSent.map(({ name, reason }) => (
+          <li key={name} className="wrap-anywhere"><span className="font-medium">{name}</span> was not accepted, and nothing of it is used. {reason}</li>
+        ))}
         {refused.map((file) => (
           <li key={file.id} className="wrap-anywhere">
-            <span className="font-medium">{fileName(file.id)}</span> was set aside, and nothing of it is used. {refusalText(file.refused_code)}
+            <span className="font-medium">{fileName(file.id)}</span> was set aside, and nothing of it is used. {actions?.reasons[file.id] ?? refusalText(file.refused_code)}
+            {help(file)}
           </li>
         ))}
+        {canRead && actions?.onDates && files.length > 1 && refused.some(({ refused_code: code }) => code === "unknown_report" || code === "other_report") && (
+          <li className="text-xs text-muted-foreground">
+            Matching columns or reading a file on its own opens another upload. This one waits under Earlier uploads.
+          </li>
+        )}
         {reading.file_notes.map(({ file_id, code, detail }) => (
-          <li key={`${file_id} ${code}`} className="wrap-anywhere"><span className="font-medium">{fileName(file_id)}:</span> {detail}</li>
+          <li key={`${file_id} ${code}`} className="wrap-anywhere">
+            <span className="font-medium">{fileName(file_id)}:</span> {detail}
+            {canRead && actions?.onDates && (code === "day_first" || code === "month_first") && button(
+              code === "day_first" ? "Read the month first" : "Read the day first", fileName(file_id),
+              () => actions.onDates!(code === "day_first"),
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+const NAMED = CLASSIFICATIONS.filter((name) => name !== "unmapped");
+
+/** Lines that count in the payout under a label that the app does not know. */
+function UnmappedLabels({ labels, chosen, onChoose }: {
+  labels: Reading["converted"]["unmapped_labels"]; chosen?: ReadonlyMap<string, Classification>;
+  onChoose?: (label: string, what: Classification | null) => void;
+}) {
+  const id = useId();
+  if (labels.length === 0) return null;
+  return (
+    <Card aria-labelledby={`${id}-title`} className="min-w-0">
+      <h3 id={`${id}-title`} className="font-semibold">Labels the app does not know</h3>
+      <p className="mt-1 mb-2 max-w-prose text-sm text-muted-foreground">
+        These lines are converted and count in the payout as &quot;{LINE_LABEL.unmapped}&quot;, never as a sale, a fee or a refund.
+        {onChoose && " Say what a label is, and it is saved that way as your decision."}
+      </p>
+      <ul className="divide-y text-sm">
+        {labels.map(({ label, rows, amount }, index) => (
+          <li key={label ?? ""} className="grid gap-x-4 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <div className="min-w-0">
+              <p id={`${id}-${index}`} className="font-medium wrap-anywhere">{label ?? "(empty)"}</p>
+              <p className="num text-xs text-muted-foreground">{rowsText(rows)}, <Money value={amount} /></p>
+            </div>
+            {onChoose && label && (
+              <Select value={chosen?.get(label) ?? "unmapped"} onValueChange={(what) => onChoose(label, what === "unmapped" ? null : (what as Classification))}>
+                <SelectTrigger aria-label={`What ${label} is`} className="w-full sm:w-64"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unmapped">{LINE_LABEL.unmapped}</SelectItem>
+                  {NAMED.map((name) => <SelectItem key={name} value={name}>{CLASSIFICATION_LABEL[name]}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+          </li>
         ))}
       </ul>
     </Card>
@@ -381,10 +450,15 @@ function FileNotes({ reading, files, fileName }: { reading: Reading; files: Uplo
 }
 
 /** Both sides of a reading, next to each other. The same for a preview and for what was saved. */
-export function ReadingReport({ reading, files, fileName, heldRows }: {
+export function ReadingReport({ reading, files, fileName, heldRows, review, actions, labels, onLabel }: {
   reading: Reading; files: UploadFile[]; fileName: FileName;
   /** Takes the place of the list of held rows. */
   heldRows?: React.ReactNode;
+  /** Goes directly below that list. */
+  review?: React.ReactNode;
+  actions?: FileActions;
+  labels?: ReadonlyMap<string, Classification>;
+  onLabel?: (label: string, what: Classification | null) => void;
 }) {
   const held = reading.held_for_review;
   const id = useId();
@@ -393,13 +467,15 @@ export function ReadingReport({ reading, files, fileName, heldRows }: {
       <p className="text-sm text-muted-foreground">
         {rowsText(reading.rows.read)} read. Every one is either converted, held for review, or left out for a stated reason.
       </p>
-      <FileNotes reading={reading} files={files} fileName={fileName} />
+      <FileNotes reading={reading} files={files} fileName={fileName} actions={actions} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Converted reading={reading} />
         <Held held={held} />
       </div>
       {reading.converted.statements.length > 0 && <Statements statements={reading.converted.statements} />}
       {held.items.length > 0 && (heldRows ?? <HeldRows held={held} fileName={fileName} />)}
+      {held.rows > 0 && review}
+      <UnmappedLabels labels={reading.converted.unmapped_labels} chosen={labels} onChoose={onLabel} />
       {reading.to_check_on_a_live_export.length > 0 && (
         <Card aria-labelledby={id}>
           <h3 id={id} className="font-semibold">Still to check with a real export</h3>

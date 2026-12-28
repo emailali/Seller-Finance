@@ -11,6 +11,8 @@ from test_lifecycle import STATEMENT
 from test_profit_errors import amazon, save_month
 from test_validation import FACTS, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 
 def fees(person, expected=200, **query):
     response = person.get("/v1/fees", params=JANUARY | query)

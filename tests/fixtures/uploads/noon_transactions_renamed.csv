@@ -1,0 +1,8 @@
+Noon seller centre export,,,,,,,,,
+,,,,,,,,,
+Txn Date,Order Number,Type of Transaction,Seller SKU,Selling Price,Commission,VAT on commission,Net Amount,Currency Code,Remarks
+05/12/2026,NAE-1001,Order,MUG-01,"AED 1,200.00",(120.00),-6.00,"1,074.00",AED,ok
+06/12/2026,NAE-1002,Order,MUG-02,100.00,10.00,0.50,89.50,AED,positive fees
+07/12/2026,NAE-1003,Loyalty Bonus,,,,,15.00,AED,a label nobody knows
+08/12/2026,NAE-1004,Order,MUG-01,100.00,-10.00,-0.50,95.00,AED,does not add up
+09/12/2026,NAE-1005,Order,MUG-01,50.00,-5.00,-0.25,n/a,AED,no total

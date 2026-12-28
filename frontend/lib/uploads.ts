@@ -1,8 +1,8 @@
 import { ApiError, type UploadsApi } from "./api";
 import { formatDate } from "./period";
-import type { FILE_PROBLEMS, IGNORED_REASONS, REPORT_PROBLEMS } from "./codes";
+import { REPORT_FIELDS, type FILE_PROBLEMS, type IGNORED_REASONS, type REPORT_PROBLEMS } from "./codes";
 import type {
-  ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, SideKind, SideState, Upload, UploadFileType,
+  HeldReason, Identification, ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, SheetChoice, SideKind, SideState, Upload, UploadFileType,
   UploadList, UploadState,
 } from "./types";
 
@@ -21,18 +21,20 @@ export const REPORT: Record<ReportType, { title: string; marketplace: Marketplac
   refund_log: { title: "Refund or adjustment log", marketplace: null },
   payout_schedule: { title: "Payout or reserve schedule", marketplace: null },
   uae_fee_tax_invoice: { title: "Tax invoice for marketplace fees", marketplace: null },
+  bank_statement: { title: "Bank statement", marketplace: null },
   unknown: { title: "Report that this page does not know yet", marketplace: null },
 };
 
 export const LINE_LABEL: Record<LineTotal["line_type"], string> = {
   sale: "Sales", refund: "Refunds", fee: "Marketplace fees", vat: "VAT", reserve_held: "Reserve held back",
   reserve_released: "Reserve released", adjustment: "Adjustments",
-  unknown: "Other lines",
+  unmapped: "Not mapped yet", unknown: "Other lines",
 };
 
 export const SIDE_LABEL: Record<SideKind, string> = {
   return: "Returned items", refund: "Refunds", adjustment: "Adjustments", reimbursement: "Reimbursements",
-  reserve: "Reserves", payout: "Payouts", fee_invoice: "Tax invoices for fees", unknown: "Other records",
+  reserve: "Reserves", payout: "Payouts", fee_invoice: "Tax invoices for fees", bank_credit: "Money that arrived at the bank",
+  other: "Records of another kind", unknown: "Other records",
 };
 export const SIDE_STATE_LABEL: Record<SideState, string> = {
   pending: "Waiting", done: "Done", rejected: "Rejected", unknown: "Status not clear",
@@ -41,7 +43,7 @@ export const SIDE_STATE_LABEL: Record<SideState, string> = {
 /** Why a row was left out on purpose. A newer server may have a reason, so an unknown one is shown as it is. */
 const IGNORED: Record<(typeof IGNORED_REASONS)[number], string> = {
   statement_header: "statement headings", cancelled: "cancelled orders", not_shipped: "orders not shipped yet",
-  already_imported: "already saved before", total_row: "total rows of the sheet", repeated_header: "repeated column names",
+  already_imported: "already saved before", total_row: "total rows of the sheet", repeated_header: "repeated column names", no_deposit: "bank rows that are no deposit",
 };
 export const ignoredLabel = (reason: string) => IGNORED[reason as keyof typeof IGNORED] ?? reason.replaceAll("_", " ");
 
@@ -55,6 +57,7 @@ const FAILURE: Record<(typeof FILE_PROBLEMS)[number] | (typeof REPORT_PROBLEMS)[
   not_text: "a file is not a CSV file",
   no_table: "a file has no table", broken_file: "a file is damaged", unknown_report: "no known report was found",
   already_processed: "this report was already saved", no_rows: "the report has no rows",
+  other_report: "it is another report than the one in this upload",
   too_many_statements: "a file has too many statements",
 };
 export const failureLabel = (code: string | null) =>
@@ -65,6 +68,49 @@ export const refusalText = (code: string | null) => {
   const text = failureLabel(code);
   return `${text[0].toUpperCase()}${text.slice(1)}.`;
 };
+
+/** A few words for the badge of a held row. The server sends the full sentence. */
+export const HELD_LABEL: Record<HeldReason, string> = {
+  unknown_line_type: "Label not known", unreadable_amount: "Amount unreadable", unreadable_date: "Date unreadable",
+  unreadable_reference: "Reference unreadable", missing_sku: "No product code", unsupported_currency: "Other currency",
+  amounts_do_not_add_up: "Does not add up", conflicting_signs: "Signs disagree", conflicting_columns: "Columns disagree",
+  conflicting_statement_facts: "Statement facts disagree", duplicate_payout: "Payout appears twice",
+  period_already_imported: "Period already saved", other_marketplace: "Other marketplace", duplicate_row: "Appears twice",
+  member_decision: "Set apart by you", broken_row: "Broken row", unknown: "Needs review",
+};
+
+interface Fields {
+  fields: readonly string[];
+  /** One of each group has to be there. */
+  needed: readonly (readonly string[])[];
+}
+export const fieldsOf = (report: ReportType): Fields =>
+  (REPORT_FIELDS as Partial<Record<ReportType, Fields>>)[report] ?? { fields: [], needed: [] };
+
+const FIELD: Record<string, string> = {
+  statement_ref: "Statement or settlement number", payout_ref: "Payout number", transaction_ref: "Transaction number",
+  item_ref: "Order item number", period_start: "First day of the period", period_end: "Last day of the period",
+  paid_on: "Payout date", statement_date: "Statement date", currency: "Currency", order_ref: "Order number",
+  marketplace_sku: "Product code (SKU)", other_sku: "Second product code", line_type: "Type of transaction",
+  amount_type: "Kind of amount", fee_name: "Description of the amount", posted_on: "Date", posted_at: "Date and time",
+  ordered_on: "Order date", delivered_on: "Delivery date", returned_on: "Return date", happened_on: "Date",
+  quantity: "Quantity", order_status: "Order status", amount: "Amount", vat_amount: "VAT", amount_ex_vat: "Amount without VAT",
+  sale_amount: "Sale amount", refund_amount: "Refund amount", fee_referral: "Commission or referral fee",
+  fee_fulfilment: "Fulfilment fee", fee_shipping: "Shipping fee", fee_payment: "Payment fee", fee_storage: "Storage fee",
+  fee_advertising: "Advertising fee", fee_vat: "VAT on fees", fee_adjustment: "Fee adjustment", fee_total: "All fees together",
+  shipping_credit: "Shipping credit", other_order_fee: "Other fee of the order", order_subsidy: "Subsidy of the order",
+  non_order_fee: "Fee without an order", non_order_subsidy: "Subsidy without an order", price_adjustment: "Price adjustment",
+  promotion_amount: "Promotion or rebate", reimbursement: "Reimbursement", other_amount: "Other amount",
+  reserve_amount: "Reserve", net_amount: "Net amount of the row", payout_amount: "Payout amount", payout_status: "Payout status",
+  stated_total: "Total of the statement", marketplace_name: "Marketplace", shipping_amount: "Shipping paid by the buyer",
+  shipping_vat: "VAT on shipping", gift_wrap_amount: "Gift wrap", item_discount: "Discount on the item",
+  shipping_discount: "Discount on shipping", record_ref: "Reference", record_kind: "Kind of record", record_status: "Status",
+  reason: "Reason", credit_amount: "Money in (credit)", debit_amount: "Money out (debit)",
+};
+export function fieldLabel(field: string): string {
+  const words = field.replaceAll("_", " ");
+  return FIELD[field] ?? `${words[0].toUpperCase()}${words.slice(1)}`;
+}
 
 const FINAL: readonly UploadState[] = ["processed", "failed", "cancelled", "expired"];
 export const hasEnded = ({ state }: Upload) => FINAL.includes(state);
@@ -123,19 +169,48 @@ export interface Choice {
   report?: ReportType;
   /** What the person said, for a report that states no currency. */
   currency?: "AED";
+  /** By the content of the file, so that they still hold when the same files go into a new upload. */
+  sheets?: SheetWish[];
+  /** 01/02/2026 is 2 January. */
+  monthFirst?: boolean;
+  /** Reads files again that were saved before, and replaces what was saved from them. */
+  replace?: boolean;
+  /** First and last day, for a report in which no row has a date. */
+  period?: [string, string];
+}
+export interface SheetWish {
+  sha256: string;
+  sheetNumber: number;
+  /** By column number. Without it the server finds the columns by itself. No other sheet of the file is read. */
+  columns?: Record<string, string>;
 }
 
 export type Problems = Record<string, string>;
 export type Outcome =
-  /** The server needs another account, or to know which report. */
-  | { at: "choose"; id: string; message: string | null; needsCurrency?: boolean }
-  | { at: "preview"; preview: Preview }
+  /** The server needs another account, or an answer about the files. */
+  | { at: "choose"; id: string; message: string | null; found?: Identification }
+  /** `problems` has the reasons for the files that were left out. */
+  | { at: "preview"; preview: Preview; problems: Problems }
   | { at: "saved"; result: ImportResult }
   /** `problems` is by file id, and empty if the reason is only known as `failure_code`. */
   | { at: "ended"; upload: Upload; problems: Problems };
 
+const NEWER = "The app has changed since you opened this page. Reload the page to go on. Nothing was lost.";
+const details = (problems: Preview["problems"]): Problems =>
+  Object.fromEntries(Object.entries(problems).map(([file, { detail }]) => [file, detail]));
 const reasons = (files: { file_id: string; problem: { detail: string } | null }[]): Problems =>
   Object.fromEntries(files.flatMap(({ file_id, problem }) => (problem ? [[file_id, problem.detail]] : [])));
+
+/** A chosen sheet is the only one of its file, so the others are switched off. */
+const sheetChoices = (wishes: SheetWish[], upload: Upload, sheetsOf: ReadonlyMap<string, number>): SheetChoice[] =>
+  wishes.flatMap(({ sha256, sheetNumber, columns }) => {
+    const file = upload.files.find((item) => item.sha256 === sha256);
+    if (!file) return [];
+    return Array.from({ length: Math.max(sheetsOf.get(file.id) ?? 0, sheetNumber) }, (_, index) => ({
+      file_id: file.id, sheet_number: index + 1, is_used: index + 1 === sheetNumber,
+      columns: index + 1 === sheetNumber ? columns ?? null : null,
+    }));
+  });
 
 /**
  * Takes an upload from wherever it is to its preview. It asks the server where
@@ -146,6 +221,7 @@ export async function readUpload(
 ): Promise<Outcome> {
   let upload = await client.getUpload(id);
   let problems: Problems = {};
+  const sheetsOf = new Map<string, number>();
   for (;;) {
     signal.throwIfAborted();
     switch (upload.state) {
@@ -154,16 +230,21 @@ export async function readUpload(
         const found = await client.inspectUpload(id);
         ({ upload } = found);
         problems = reasons(found.files);
+        for (const file of found.files) sheetsOf.set(file.file_id, file.sheets.length);
         break;
       }
       case "inspected": {
         if (!choice) return { at: "choose", id, message: null };
         onStep("identify");
         try {
-          const found = await client.identifyUpload(id, choice);
-          if (found.needs_currency) return { at: "choose", id, message: null, needsCurrency: true };
+          const { sheets: wishes = [], accountId, report, currency, monthFirst, replace } = choice;
+          if (wishes.length > 0 && sheetsOf.size === 0) // It was opened before, so the number of sheets is not known here.
+            for (const file of (await client.inspectUpload(id)).files) sheetsOf.set(file.file_id, file.sheets.length);
+          const found = await client.identifyUpload(id, { accountId, report, currency, monthFirst, replace, sheets: sheetChoices(wishes, upload, sheetsOf) });
+          if (found.needs === "unknown") throw new Error(NEWER);
+          if (found.needs) return { at: "choose", id, message: null, found };
           ({ upload } = found);
-          problems = reasons(found.files);
+          problems = { ...problems, ...reasons(found.files) };
         } catch (cause) {
           if (cause instanceof ApiError && (cause.status === 409 || cause.status === 404))
             return { at: "choose", id, message: cause.message };
@@ -175,30 +256,30 @@ export async function readUpload(
         onStep("map");
         const found = await client.mapUpload(id);
         ({ upload } = found);
-        problems = reasons(found.files);
+        problems = { ...problems, ...reasons(found.files) };
         break;
       }
       case "mapped": {
         onStep("validate");
         const found = await client.validateUpload(id);
         ({ upload } = found);
-        problems = Object.fromEntries(Object.entries(found.problems).map(([file, { detail }]) => [file, detail]));
+        problems = { ...problems, ...details(found.problems) };
         break;
       }
       case "validated":
       case "previewed": {
         onStep("preview");
-        const preview = await client.previewUpload(id);
-        if (!hasEnded(preview.upload)) return { at: "preview", preview };
+        const preview = await client.previewUpload(id, upload.state === "validated" ? choice?.period : undefined);
+        problems = { ...problems, ...details(preview.problems) };
+        if (!hasEnded(preview.upload)) return { at: "preview", preview, problems };
         ({ upload } = preview);
-        problems = Object.fromEntries(Object.entries(preview.problems).map(([file, { detail }]) => [file, detail]));
         break;
       }
       case "confirmed":
       case "processing":
         throw new ApiError("This upload is being saved. Look again in a moment.", 409);
       case "unknown":
-        throw new Error("The app has changed since you opened this page. Reload the page to go on. Nothing was lost.");
+        throw new Error(NEWER);
       case "processed":
         return { at: "saved", result: await client.uploadResult(id) };
       default:

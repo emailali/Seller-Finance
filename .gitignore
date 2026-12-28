@@ -20,6 +20,7 @@ __pycache__/
 *.xls
 *.csv
 !tests/fixtures/synthetic/**
+!tests/fixtures/uploads/**
 !frontend/public/sample-amazon-settlement.csv
 
 .DS_Store

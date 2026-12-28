@@ -37,6 +37,7 @@ FlagKind = Literal[
     "statement_mismatch",
     "bank_mismatch",
     "quarantined_lines",
+    "unmapped_lines",
     "decision_conflicts",
     "cannot_check",
     "vat_unknown",
@@ -95,6 +96,7 @@ def statement_flags(sources: Sequence[Source]) -> list[Flag]:
     manual = sum(source.manual_rows for source in counted)
     with money_context():
         by_hand = sum((source.manual for source in counted), ZERO)
+        unmapped = -sum((source.deductions["unmapped"] for source in counted), ZERO)
         # Differences of two statements must not cancel each other out
         differences = [source.checks.difference for source in failed if source.checks.difference is not None]
         gap = sum((abs(difference) for difference in differences), ZERO) if differences else None
@@ -103,6 +105,8 @@ def statement_flags(sources: Sequence[Source]) -> list[Flag]:
               target="analytics"),
         _flag("quarantined_lines", "incomplete", sums.held_rows, other=sums.held_without_amount, amount=sums.held,
               names=[s.ref for s in sources if s.held_rows], target="uploads"),
+        _flag("unmapped_lines", "incomplete", sum(s.unmapped_lines for s in counted), amount=unmapped,
+              names=[s.ref for s in counted if s.unmapped_lines], target="analytics"),
         _flag("cannot_check", "incomplete", len(unchecked), names=[s.ref for s in unchecked], target="analytics"),
         _flag("vat_unknown", "incomplete", unknown, target="analytics"),
         _flag("decided_by_hand", "estimated", manual, other=sum(s.typed_rows for s in counted), amount=by_hand,

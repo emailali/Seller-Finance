@@ -12,6 +12,8 @@ from test_profit_errors import save_month
 from test_side_lists import NOON_ORDERS, RETURNS
 from test_validation import FACTS, LINES, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 
 def flags(person, expected=200, everything=False, **query):
     response = person.get("/v1/advisor/flags", params=({} if everything else JANUARY) | query)

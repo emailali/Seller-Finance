@@ -58,11 +58,10 @@ def test_a_decision_resolves_the_row_and_taking_it_back_opens_it(as_a, org_a, he
 @pytest.mark.parametrize(
     ("row", "decision", "message"),
     [
-        ({"amount": None, "reason": "unreadable_amount"}, {"amount": "7"}, "needs a manual adjustment"),
-        ({"reason": "unsupported_currency"}, {}, "needs a manual adjustment"),
+        ({"amount": None, "reason": "unreadable_amount"}, {"amount": "7"}, "needs an amount from a member"),
+        ({"reason": "unsupported_currency"}, {}, "needs an amount from a member"),
         ({}, {"amount": "8"}, "keeps the amount"),
-        ({}, {"kind": "adjustment"}, "cannot be typed"),
-        ({}, {"classification": "left_out"}, "can be left out"),
+        ({}, {"classification": "left_out", "amount": "8"}, "keeps the amount that was read"),
         ({"reason": "other_marketplace"}, {}, "another marketplace"),
         ({"statement_id": None}, {}, "belongs to no statement"),
         ({"amount": None}, {"kind": "adjustment", "amount": "0"}, "adjustment_counts"),
@@ -81,10 +80,19 @@ def test_a_typed_amount_is_an_adjustment(as_a, org_a, held):
     assert decide(as_a, org_a, row, kind="adjustment", amount="-12.5")
     assert resolution(as_a, row) == "member"
     assert as_a.execute("select amount from app.quarantined_lines where id = %s", [row]).fetchone() == (None,)
+    edited = held()
+    assert decide(as_a, org_a, edited, kind="adjustment", amount="9")
+    kept = as_a.execute("select amount::text from app.quarantined_lines where id = %s", [edited]).fetchone()
+    assert kept == ("7.0000",), "the amount of the report stays as it was"
 
 
-def test_a_double_row_can_be_left_out(as_a, org_a, held):
-    assert decide(as_a, org_a, held("duplicate_row"), classification="left_out")
+@pytest.mark.parametrize(
+    ("reason", "amount", "changes"),
+    [("duplicate_row", "7", {}), ("unreadable_amount", None, {}), ("unreadable_date", "7", {"statement_id": None})],
+)
+def test_every_held_row_can_be_skipped(as_a, org_a, held, reason, amount, changes):
+    row = held(reason, amount, **changes)
+    assert decide(as_a, org_a, row, classification="left_out", amount=amount or "0")
 
 
 def test_a_row_cannot_be_called_resolved_without_a_decision(as_a, org_a, held):

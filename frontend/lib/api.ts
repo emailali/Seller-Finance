@@ -10,7 +10,7 @@ import type { Period } from "./period";
 import type {
   AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
-  Classification, HeldRows, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
+  Classification, ConfirmChoices, HeldRows, SheetChoice, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
   FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage,
 } from "./types";
 
@@ -105,20 +105,22 @@ export interface UploadsApi {
   inspectUpload(id: string): Promise<Inspection>;
   listMarketplaceAccounts(): Promise<MarketplaceAccount[]>;
   addMarketplaceAccount(marketplace: MarketplaceAccount["marketplace"], name: string): Promise<MarketplaceAccount>;
-  /** Finds the report. An unknown one ends the upload. */
-  identifyUpload(id: string, choice: { accountId: string; report?: ReportType; currency?: "AED" }): Promise<Identification>;
+  /** Finds the report. If the server needs an answer first, `needs` says which. */
+  identifyUpload(id: string, choice: {
+    accountId: string; report?: ReportType; currency?: "AED"; sheets?: SheetChoice[]; monthFirst?: boolean; replace?: boolean;
+  }): Promise<Identification>;
   /** Accepts the columns that Identify showed. */
   mapUpload(id: string): Promise<Identification>;
   /** Reads every row. What is not understood is held for review, and the rest is converted. */
   validateUpload(id: string): Promise<Validation>;
-  previewUpload(id: string): Promise<Preview>;
+  /** The first and last day are only for rows without any date. */
+  previewUpload(id: string, period?: [string, string]): Promise<Preview>;
   /** Saves exactly what this preview showed. Use one key for each confirmation, and send it again on a retry. */
-  /** `useReport` has the decisions in conflict that the member gives up for the new reading. */
-  confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string, useReport: string[]): Promise<ImportResult>;
+  confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string, choices: ConfirmChoices): Promise<ImportResult>;
   uploadResult(id: string): Promise<ImportResult>;
   /** As they are now, with what members decided since the upload was saved. */
   heldRows(id: string): Promise<HeldRows>;
-  /** All of the rows or none. An amount is only for one row whose own amount could not be read. */
+  /** All of the rows or none. An amount is only for one row, in place of the one that was read. */
   decideHeldRows(id: string, rowIds: string[], classification: Classification, amount: string | null): Promise<HeldRows>;
   reopenHeldRows(id: string, rowIds: string[]): Promise<HeldRows>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
@@ -297,15 +299,23 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       request("/v1/marketplace-accounts", checkMarketplaceAccount, {
         method: "POST", body: { marketplace, display_name: name },
       }),
-    identifyUpload: (id, { accountId, report, currency }) =>
+    identifyUpload: (id, { accountId, report, currency, sheets, monthFirst, replace }) =>
       request(`${upload(id)}/identify`, checkIdentification, {
-        method: "POST", body: { marketplace_account_id: accountId, report_type: report ?? null, currency: currency ?? null },
+        method: "POST", body: {
+          marketplace_account_id: accountId, report_type: report ?? null, currency: currency ?? null,
+          sheets: sheets ?? [], month_first: monthFirst ?? false, replace: replace ?? false,
+        },
       }),
     mapUpload: (id) => request(`${upload(id)}/map`, checkIdentification, { method: "POST" }),
     validateUpload: (id) => request(`${upload(id)}/validate`, checkValidation, { method: "POST" }),
-    previewUpload: (id) => request(`${upload(id)}/preview`, checkPreview, { method: "POST" }),
-    confirmUpload: (id, previewFingerprint, key, useReport) => request(`${upload(id)}/confirm`, checkImportResult, {
-      method: "POST", body: { preview_fingerprint: previewFingerprint, use_report: useReport }, key,
+    previewUpload: (id, period) => request(`${upload(id)}/preview`, checkPreview, {
+      method: "POST", ...(period && { body: { period } }),
+    }),
+    confirmUpload: (id, previewFingerprint, key, choices) => request(`${upload(id)}/confirm`, checkImportResult, {
+      method: "POST", key, body: {
+        preview_fingerprint: previewFingerprint, use_report: choices.useReport ?? [], rows: choices.rows ?? [],
+        labels: choices.labels ?? [], rebuild_anyway: choices.rebuildAnyway ?? false,
+      },
     }),
     uploadResult: (id) => request(`${upload(id)}/result`, checkImportResult),
     heldRows: (id) => request(`${upload(id)}/held-rows`, checkHeldRows),

@@ -1,0 +1,6 @@
+settlement-id,transaction-type,amount-type,amount-description,amount,currency,order-id,sku,posted-date
+994810221.0,Order,ItemPrice,Principal,100.00,AED,404-1,CUP,2026-12-05
+994810221.0,Order,ItemFees,Commission,-15.00,AED,404-1,CUP
+994810221.0,Order,ItemFees,Commission,#REF!,AED,404-2,CUP,2026-12-05
+,,,,,,,,
+994810221.0,Order,ItemPrice,"Prin

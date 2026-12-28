@@ -10,11 +10,11 @@ from typing import Any, get_args
 
 from app.analytics import Classification, DeductionKey, Health, InvoicedVat, NotCounted
 from app.balance import Balance
-from app.decisions import Action, Fate
+from app.decisions import Fate
 from app.engine import Status
 from app.flags import FlagKind, FlagTarget
-from app.identification import ReportProblem
-from app.inspection import Note, Problem
+from app.identification import Needs, ReportProblem
+from app.inspection import ColumnLook, Note, Problem
 from app.issues import IssueKind
 from app.leads import Marketplace as LeadMarketplace
 from app.leads import Region
@@ -24,9 +24,9 @@ from app.marketplace_accounts import Marketplace
 from app.overview import BridgeKey, Warned
 from app.payouts import ExpectedFrom, Origin, PayoutState
 from app.products import CostState
-from app.reports import ReportType
+from app.reports import NEEDED, REPORTS, ReportType
 from app.uploads import FileType, State
-from app.validation import ToCheck
+from app.validation import Action, ToCheck
 
 CODES: dict[str, Any] = {
     "DATA_STATUSES": Status,
@@ -35,6 +35,8 @@ CODES: dict[str, Any] = {
     "UPLOAD_STATES": State,
     "FILE_PROBLEMS": Problem,
     "REPORT_PROBLEMS": ReportProblem,
+    "UPLOAD_NEEDS": Needs,
+    "COLUMN_LOOKS": ColumnLook,
     "REPORT_TYPES": ReportType,
     "LINE_TYPES": LineType,
     "HELD_REASONS": Reason,
@@ -75,6 +77,14 @@ def typescript() -> str:
     for name, codes in CODES.items():
         lines = "".join(f"  {json.dumps(code)},\n" for code in get_args(codes))
         blocks.append(f"export const {name} = [\n{lines}] as const;\n")
+    report_fields = {
+        kind: {"fields": list(dict.fromkeys(report.fields.values())), "needed": NEEDED[kind]}
+        for kind, report in REPORTS.items()
+    }
+    blocks.append(
+        "// What a column of each report can hold, and what a sheet must have: one field of each group.\n"
+        f"export const REPORT_FIELDS = {json.dumps(report_fields, indent=2)} as const;\n"
+    )
     return "\n".join(blocks)
 
 

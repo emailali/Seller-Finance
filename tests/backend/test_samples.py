@@ -89,22 +89,27 @@ def test_the_noon_financial_statement(owner_browser):
 
 
 def test_the_stress_test(owner_browser):
-    """The good row is converted, and each of the others is held with its own reason."""
+    """A label that the app does not know holds no row up. The other two contradict themselves or the account."""
     _, body = read(owner_browser, "sample_parser_quarantine_stress_test.csv")
-    assert counts(body) == (4, 1, 3)
+    assert counts(body) == (4, 2, 2)
     assert held(body) == [
         ("conflicting_columns", "referral-fee / referral-fee-including-vat", "-20.25"),
-        ("unknown_line_type", "Adjustment / Misc / UnknownStoragePromo", "-11.50"),
         ("other_marketplace", "Noon", "185.00"),
     ]
-    assert body["converted"]["totals"] == [{"line_type": "sale", "lines": 1, "amount": "190.00"}]
+    assert body["converted"]["totals"] == [
+        {"line_type": "sale", "lines": 1, "amount": "190.00"},
+        {"line_type": "unmapped", "lines": 1, "amount": "-11.50"},
+    ]
+    assert body["converted"]["unmapped_labels"] == [
+        {"label": "Adjustment / Misc / UnknownStoragePromo", "rows": 1, "amount": "-11.50"}
+    ]
 
 
 def test_the_short_settlements_need_a_word_about_the_currency(owner_browser):
     account = add_account(owner_browser)
     upload = inspected(owner_browser, sample("sample_settlements_short.csv"))
     asked = identify(owner_browser, upload, account).json()
-    assert (asked["needs_currency"], asked["report_type"]) == (True, "settlement_overview")
+    assert (asked["needs"], asked["report_type"]) == ("currency", "settlement_overview")
     assert asked["upload"]["state"] == "inspected"
     assert identify(owner_browser, upload, account, currency="AUD").status_code == 422
     assert map_columns(owner_browser, upload).status_code == 409
@@ -121,7 +126,7 @@ def test_the_short_settlements_need_a_word_about_the_currency(owner_browser):
 @pytest.mark.parametrize(
     ("marketplace", "kind", "expected", "ignored"),
     [
-        ("amazon_ae", "amazon_ae_settlement_v2", (21, 16, 3), {"total_row": 2}),
+        ("amazon_ae", "amazon_ae_settlement_v2", (16, 15, 0), {"total_row": 1}),
         ("noon", "noon_statement_report", (16, 15, 0), {"total_row": 1}),
         ("amazon_ae", "settlement_overview", (18, 16, 0), {"total_row": 2}),
     ],
@@ -155,26 +160,24 @@ def test_each_report_of_a_workbook_is_saved_on_its_own(owner_browser):
     assert found["health"]["state"] == "discrepancy"
 
 
-def test_the_word_about_the_currency_does_not_fill_an_empty_cell(owner_browser):
-    """It is for a file without such a column. An empty cell in one can mean anything."""
+def test_the_word_about_the_currency_is_for_every_row_that_states_none(owner_browser):
     row = noon("Order", "100.00", "-10.00", "-0.50", "89.50")
     without = report([name for name in NOON_STATEMENT if name != "Currency"], [row], ",")
     empty = report(NOON_STATEMENT, [row | {"Currency": "", "Order Nr": "NAE2"}], ",")
     upload = inspected(owner_browser, without, empty)
     account = add_account(owner_browser, "noon")
-    assert identify(owner_browser, upload, account).json()["needs_currency"] is True
+    assert identify(owner_browser, upload, account).json()["needs"] == "currency"
     assert identify(owner_browser, upload, account, currency="AED").json()["upload"]["state"] == "identified"
     map_columns(owner_browser, upload)
     body = validate(owner_browser, upload).json()
-    assert counts(body) == (2, 1, 1)
-    assert held(body) == [("unsupported_currency", "currency: not stated", None)], "and its amount may not be AED"
+    assert counts(body) == (2, 2, 0)
 
 
 # What a good file can do
 
 
 def test_a_preview_without_a_converted_row_saves_nothing_and_locks_nothing(owner_browser, owner):
-    content = report(SETTLEMENT, [row | {"amount-description": "Eid Surprise"} for row in LINES])
+    content = report(SETTLEMENT, [row | {"amount": "n/a"} for row in WITH_CURRENCY])
     upload, body = previewed(owner_browser, content)
     assert body["rows"]["converted"] == 0
     refusal = confirm(owner_browser, upload, body["preview_fingerprint"])
@@ -184,7 +187,7 @@ def test_a_preview_without_a_converted_row_saves_nothing_and_locks_nothing(owner
     assert previewed(owner_browser, content)[1]["rows"] == body["rows"]
 
 
-def test_a_cancelled_upload_can_be_sent_again_and_a_saved_one_cannot(owner_browser, raw_folder):
+def test_a_cancelled_upload_can_be_sent_again_and_a_saved_one_asks_first(owner_browser, raw_folder):
     content = report(SETTLEMENT, [FACTS, *LINES])
     upload, _ = previewed(owner_browser, content)
     owner_browser.post(f"/v1/uploads/{upload}/cancel")
@@ -192,7 +195,7 @@ def test_a_cancelled_upload_can_be_sent_again_and_a_saved_one_cannot(owner_brows
     again = inspected(owner_browser, content)
     account = owner_browser.get("/v1/marketplace-accounts").json()[0]["id"]
     body = identify(owner_browser, again, account).json()
-    assert body["upload"]["failure_code"] == body["files"][0]["problem"]["code"] == "already_processed"
+    assert (body["needs"], body["files"][0]["problem"]["code"]) == ("replace", "already_processed")
     assert "settlement report (V2) in this file was already saved" in body["files"][0]["problem"]["detail"]
     other = inspected(owner_browser, content + b"\n")
     assert identify(owner_browser, other, account).json()["upload"]["state"] == "identified"
@@ -200,7 +203,7 @@ def test_a_cancelled_upload_can_be_sent_again_and_a_saved_one_cannot(owner_brows
 
 def test_an_old_import_that_saved_no_row_can_be_repeated_and_counts_once(owner_browser, owner):
     """Such an import was possible until 2026-12-24."""
-    odd = [WITH_CURRENCY[0] | {"settlement-id": "a+b"}, WITH_CURRENCY[1]]
+    odd = [WITH_CURRENCY[0] | {"currency": "USD", "settlement-id": "a+b"}, WITH_CURRENCY[1]]
     content = report(SETTLEMENT, odd)
     first, _ = saved(owner_browser, content)
     owner.execute("alter table app.statement_lines disable trigger user")
@@ -222,8 +225,7 @@ def test_one_odd_row_does_not_change_the_facts_of_its_statement(owner_browser):
     rows = [row | {"settlement-start-date": "2026-01-01", "settlement-end-date": "2026-01-14"} for row in WITH_CURRENCY]
     rows[3]["settlement-end-date"] = "2026-01-28"
     body = validated(owner_browser, report(SETTLEMENT, rows))
-    assert counts(body) == (4, 3, 1)
-    assert held(body)[0][:2] == ("conflicting_statement_facts", "settlement-end-date")
+    assert counts(body) == (4, 4, 0), "the money of that row is clear"
     (statement,) = body["converted"]["statements"]
     assert (statement["period_end"], statement["unclear"]) == ("2026-01-14", [])
     body = validated(owner_browser, report(SETTLEMENT, rows[2:]))

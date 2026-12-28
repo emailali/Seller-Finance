@@ -45,7 +45,7 @@ const TEARDOWNS = [
 
 const STEPS = [
   { title: "Upload your reports", text: "Drop in the CSV or Excel files you already download. One bad file does not stop the others." },
-  { title: "Look at what is held", text: "Everything understood is added up. Everything else waits in one list, with the reason next to it." },
+  { title: "Look at what is held", text: "Everything with a clear amount is added up. A row that makes no sense waits in one list, with the reason next to it." },
   { title: "Match it to your bank", text: "Enter what arrived. You see which payouts agree, which differ and which are still on the way." },
 ];
 
@@ -158,8 +158,8 @@ export default function Page() {
             <div>
               <h3 className="font-semibold">A held row waits for you</h3>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                A charge the app does not know, or an amount it cannot read, goes into a list with the reason. It is in no total
-                until you say what it is, and your decision stays on record.
+                A row that contradicts itself, or has no readable amount, goes into a list with the reason. It is in no total until
+                you accept, correct or skip it, and your decision stays on record.
               </p>
               <Link href={guidePath("seller-ledger")} className={more}>What a seller ledger is, and where held rows fit in</Link>
             </div>

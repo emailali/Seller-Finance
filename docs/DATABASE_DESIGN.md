@@ -172,6 +172,12 @@ marketplace statement reference and period.
 kind has a field: `sale_amount`, `refund_amount`, `net_amount`, `reserve_amount`, `price_adjustment`, `order_subsidy`,
 `non_order_subsidy`, `shipping_credit`, `other_amount`, `other_order_fee`, `non_order_fee` and six that start with `fee_`.
 
+## Flexible uploads (migration `20261227002400`)
+
+`statement_lines.line_type` has the value `unmapped`. `upload_batches.member_choices` keeps what the member said about tabs, columns and dates,
+and `column_mappings.positions` a layout that was matched by hand. Both hold positions and our own field names only, never a header or a value
+of a file. `held_row_decisions` takes a typed amount next to the one that was read, which stays on the held row.
+
 ## Quarantine
 
 `quarantined_lines` keeps the reason, the row number, the amount if it could be read, and allowlisted fields. It never

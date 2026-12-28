@@ -4,7 +4,18 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from app.cells import Unreadable, amount, document_number, key, label, moment, quantity, reference, why_no_reference
+from app.cells import (
+    Unreadable,
+    amount,
+    document_number,
+    key,
+    label,
+    moment,
+    quantity,
+    reference,
+    sku,
+    why_no_reference,
+)
 from app.inspection import Number
 
 
@@ -31,36 +42,48 @@ from app.inspection import Number
         ("AED\u00a05", "5"),
         ("Dhs. 5", "5"),
         ("١٢٫٥٠", "12.5"),
+        # A decimal comma, where it can be nothing else
+        ("1,50", "1.5"),
+        ("1.234,56", "1234.56"),
+        ("1,250", "1250"),
+        (".5", "0.5"),
+        ("5.", "5"),
+        ("1 000.25", "1000.25"),
+        ("1e3", "1000"),
+        ("12.50 CR", "12.5"),
+        ("12.50 DR", "-12.5"),
+        # Unrounded results of formulas
+        ("68.43000000000001", "68.43"),
+        ("14.285714285714286", "14.2857"),
+        (Number("0.00001"), "0"),
     ],
 )
 def test_amounts(cell, value):
     assert amount(cell) == Decimal(value)
 
 
-@pytest.mark.parametrize("cell", [None, "", "   "])
+@pytest.mark.parametrize("cell", [None, "", "   ", "-", "N/A", "na", "NaN", "None", "\u2014"])
 def test_an_empty_cell_is_not_zero(cell):
-    assert (amount(cell), quantity(cell), moment(cell), reference(cell), label(cell)) == (None,) * 5
+    assert (amount(cell), quantity(cell), moment(cell), reference(cell), sku(cell)) == (None,) * 5
 
 
 @pytest.mark.parametrize(
     "cell",
     [
-        "1,50",
-        "1.234,56",
         "12,34,567",
+        "1.23.4",
+        "12,3456",
+        "1 00 000",
         "(-12.00)",
         "-12.00-",
         "USD 5",
         "AED 5 AED",
-        "1e3",
-        "NaN",
         "Infinity",
         "--1",
-        "-",
         "()",
     ]
-    + ["0.00001", "100000000000000", ".5", "5.", "1 000", "=1+1", "9" * 41]
-    + [Number("NaN"), Number("1E+99"), Number("0.00001"), Number("1,5"), Number("1" * 41)],
+    + ["100000000000000", "=1+1", "9" * 41, ".", "1e99"]
+    + [Number("1E+99"), Number("1,5"), Number("1" * 41)],
 )
 def test_unclear_amounts_are_not_guessed(cell):
     with pytest.raises(Unreadable):
@@ -96,6 +119,14 @@ def test_quantities():
         ("2026-12-05 9:05 AM GST", date(2026, 12, 5), datetime(2026, 12, 5, 5, 5, tzinfo=UTC)),
         ("2026-12-05 09:05 GMT+4:00".replace("+4", "+04"), date(2026, 12, 5), datetime(2026, 12, 5, 5, 5, tzinfo=UTC)),
         (Number("46053.99"), date(2026, 1, 31), None),
+        ("46053", date(2026, 1, 31), None),
+        ("46053.75", date(2026, 1, 31), None),
+        ("20260131", date(2026, 1, 31), None),
+        ("31/01/26", date(2026, 1, 31), None),
+        ("31.01.26", date(2026, 1, 31), None),
+        ("31-Jan-26", date(2026, 1, 31), None),
+        ("1769889600", date(2026, 2, 1), datetime(2026, 1, 31, 20, tzinfo=UTC)),
+        ("1769889600000", date(2026, 2, 1), datetime(2026, 1, 31, 20, tzinfo=UTC)),
     ],
 )
 def test_dates(cell, day, exact):
@@ -121,7 +152,16 @@ def test_the_other_calendar_of_excel():
         "2026-01-31 25:00",
         "2026-01-31T10:00:00+99:00",
     ]
-    + ["1999-12-31", "2101-01-01", "46053", "20260131", "2026-01-31 10:00 PST", Number("5"), Number("1E+20")],
+    + [
+        "1999-12-31",
+        "2101-01-01",
+        "26-12-25",
+        "20261331",
+        "12345",
+        "2026-01-31 10:00 PST",
+        Number("5"),
+        Number("1E+20"),
+    ],
 )
 def test_unclear_dates_are_not_guessed(cell):
     with pytest.raises(Unreadable):

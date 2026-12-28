@@ -583,6 +583,7 @@ def test_inspect_describes_every_file_and_moves_on(owner_browser, raw_folder):
                 "columns": 2,
                 "header_row": 1,
                 "headers": ["order_ref", "amount"],
+                "looks_like": ["text", "amount"],
                 "formula_cells": 0,
             }
         ],

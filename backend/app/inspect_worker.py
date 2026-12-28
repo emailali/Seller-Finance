@@ -197,17 +197,54 @@ class Table:
         return max(rows, key=lambda row: len(row[1]), default=(0, {}))
 
 
+_PRICE = re.compile(
+    r"(AED|DHS?)?\s?[-+(]?\s?(AED|DHS?)?\s?[0-9][0-9, ]*([.,][0-9]+)?\s?\)?(\s?(AED|DHS?|CR|DR))?-?", re.IGNORECASE
+)
+_DATE = re.compile(
+    r"[0-9]{1,4}([-/.])([0-9]{1,2}|[A-Za-z]{3,9})\1[0-9]{2,4}\b.*|[0-9]{1,2} [A-Za-z]{3,9},? [0-9]{4}\b.*"
+)
+
+
+def _looks_like(cells: list[str]) -> str:
+    """One of five words about a column, from its first rows. It helps to match columns by hand, and says no value."""
+    if not cells:
+        return "empty"
+
+    def most(kind: Callable[[str], Any]) -> bool:
+        return sum(bool(kind(cell)) for cell in cells) * 5 >= len(cells) * 4
+
+    if most(_DATE.fullmatch):
+        return "date"
+    if most(_PRICE.fullmatch):
+        is_price = any(re.search(r"[.,][0-9]|AED|DH|^[-(]", cell, re.I) for cell in cells)
+        return "amount" if is_price else "number"
+    return "text"
+
+
 def _describe(
-    name: str | None, table: Table, header: tuple[int, dict[int, str]], *, hidden: bool = False, formulas: int = 0
+    name: str | None,
+    table: Table,
+    header: tuple[int, dict[int, str]],
+    texts: dict[int, str] | None = None,
+    *,
+    hidden: bool = False,
+    formulas: int = 0,
 ) -> dict[str, Any]:
     number, names = header
+    width = max(names, default=0)
+    columns: dict[int, list[str]] = {place: [] for place in range(1, width + 1)}
+    for row, cells in table.first:
+        for place, cell in cells.items():
+            if row > number and place in columns:
+                columns[place].append(((texts or {})[cell] if isinstance(cell, int) else cell)[:60].strip())
     return {
         "name": name,
         "is_hidden": hidden,
         "rows": table.rows,
         "columns": table.columns,
         "header_row": number or None,
-        "headers": [names.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, max(names, default=0) + 1)],
+        "headers": [names.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, width + 1)],
+        "looks_like": [_looks_like(columns[place]) for place in columns],
         "formula_cells": formulas,
     }
 
@@ -782,6 +819,7 @@ def inspect_xlsx(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[st
             name[:SHOWN_CHARACTERS],
             sheet.table,
             sheet.table.header(known, texts),
+            texts,
             hidden=hidden,
             formulas=sheet.formulas,
         )

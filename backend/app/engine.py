@@ -70,6 +70,7 @@ class Figures:
     reserve_held: Figure  # a positive number is money that the marketplace keeps for now
     reserve_released: Figure
     adjustments: Figure  # as printed. In the payout, and not in the contribution
+    unmapped: Figure  # lines that the app does not know. The same
     expected_payout: Figure
     before_reserves: Decimal  # sales, refunds, fees and their VAT. Exact, also while nobody knows how much of it is VAT
     lines: int
@@ -99,7 +100,7 @@ def _net(line: SavedLine) -> Figure:
 def calculate(lines: Iterable[SavedLine]) -> Figures:
     """Rounds nothing. The lines are already rounded, and the API rounds each figure once."""
     sales, fees = _Sums(), _Sums()
-    cash: dict[str, Decimal] = {"reserve_held": ZERO, "reserve_released": ZERO, "adjustment": ZERO}
+    cash: dict[str, Decimal] = {"reserve_held": ZERO, "reserve_released": ZERO, "adjustment": ZERO, "unmapped": ZERO}
     payout, traded, count = ZERO, ZERO, 0
     with money_context():
         for line in lines:
@@ -117,7 +118,7 @@ def calculate(lines: Iterable[SavedLine]) -> Figures:
                 (sales if on == "sales" else fees).add(line)
             else:
                 cash[line.line_type] += line.amount_inc_vat
-        held, released, adjusted = (Figure(amount, amount) for amount in cash.values())
+        held, released, adjusted, unmapped = (Figure(amount, amount) for amount in cash.values())
         return Figures(
             net_sales=sales.net,
             marketplace_costs=-fees.net,
@@ -127,6 +128,7 @@ def calculate(lines: Iterable[SavedLine]) -> Figures:
             reserve_held=-held,
             reserve_released=released,
             adjustments=adjusted,
+            unmapped=unmapped,
             expected_payout=Figure(payout, payout),
             before_reserves=traded,
             lines=count,
@@ -159,6 +161,7 @@ def bridge(figures: Figures) -> list[tuple[str, Figure]]:
         ("reserve_held", -figures.reserve_held),
         ("reserve_released", figures.reserve_released),
         ("adjustments", figures.adjustments),
+        ("unmapped", figures.unmapped),
     ]
     payout, exact = figures.expected_payout, Figure(figures.before_reserves, figures.before_reserves)
     with money_context():

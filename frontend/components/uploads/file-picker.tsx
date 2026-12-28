@@ -13,6 +13,8 @@ export interface ChosenFile {
   type: UploadFileType;
   /** The server has it. */
   isSent: boolean;
+  /** Of its content, once the server had it. */
+  sha256: string | null;
   /** Why the server refused it. */
   error: string | null;
 }
@@ -40,7 +42,7 @@ export function FilePicker({ files, limits, onAdd, onRemove }: FilePickerProps) 
       if ("problem" in found) problems.push(`${file.name}: ${found.problem}`);
       else if (files.length + added.length >= limits.max_files)
         problems.push(`${file.name}: An upload can hold at most ${limits.max_files} files.`);
-      else added.push({ key: crypto.randomUUID(), file, type: found.type, isSent: false, error: null });
+      else added.push({ key: crypto.randomUUID(), file, type: found.type, isSent: false, sha256: null, error: null });
     }
     setRefused(problems);
     if (added.length > 0) onAdd(added);

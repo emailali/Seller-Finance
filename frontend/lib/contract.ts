@@ -1,9 +1,9 @@
 import { sumAmounts, toFils } from "./money.ts";
 import {
-  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS,
   FILE_NOTES, FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
-  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+  SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_NEEDS, UPLOAD_STATES,
 } from "./codes.ts";
 import {
   EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
@@ -279,8 +279,8 @@ export function checkIdentification(value: unknown): Identification {
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
   if (body.report_type !== null) known(body, "report_type", REPORT_TYPES, "unknown");
-  body.needs_currency ??= false;
-  flag(body.needs_currency, "needs_currency");
+  body.needs ??= null;
+  if (body.needs !== null) known(body, "needs", UPLOAD_NEEDS, "unknown");
   for (const item of list(body.files, "files")) {
     const file = object(item, "files");
     text(file.file_id, "files.file_id");
@@ -295,11 +295,18 @@ export function checkIdentification(value: unknown): Identification {
       if (sheet.name !== null) text(sheet.name, "sheets.name");
       flag(sheet.is_hidden, "sheets.is_hidden");
       flag(sheet.is_used, "sheets.is_used");
+      count(sheet.number, "sheets.number");
+      count(sheet.rows, "sheets.rows", 0);
+      if (sheet.suggested_report !== null)
+        known(sheet, "suggested_report", REPORT_TYPES, "unknown", "sheets.suggested_report");
       if (sheet.report_type !== null) known(sheet, "report_type", REPORT_TYPES, "unknown", "sheets.report_type");
       if (sheet.header_row !== null) count(sheet.header_row, "sheets.header_row");
       for (const entry of list(sheet.columns, "sheets.columns")) {
         const column = object(entry, "columns");
         text(column.header, "columns.header");
+        count(column.number, "columns.number");
+        if (column.looks_like !== null) known(column, "looks_like", COLUMN_LOOKS, "unknown", "columns.looks_like");
+        if (column.suggested !== null) text(column.suggested, "columns.suggested");
         // A missing value must not read as "dropped".
         if (column.field !== null) text(column.field, "columns.field");
       }
@@ -372,6 +379,14 @@ function checkReading(body: Json) {
 
   converted.side_records ??= [];
   checkSides(converted.side_records, "side_records");
+  // An upload that was saved earlier has none of these.
+  converted.unmapped_labels ??= [];
+  for (const item of list(converted.unmapped_labels, "unmapped_labels")) {
+    const entry = object(item, "unmapped_labels");
+    orNull(entry.label, text, "unmapped_labels.label");
+    count(entry.rows, "unmapped_labels.rows");
+    amount(entry.amount, "unmapped_labels.amount");
+  }
   body.file_notes ??= [];
   for (const item of list(body.file_notes, "file_notes")) {
     const note = object(item, "file_notes");
@@ -389,17 +404,17 @@ function checkReading(body: Json) {
     count(reason.rows, "reasons.rows");
     amount(reason.amount, "reasons.amount");
   }
-  for (const item of list(held.unknown_labels, "unknown_labels")) {
-    const entry = object(item, "unknown_labels");
-    orNull(entry.label, text, "unknown_labels.label");
-    count(entry.rows, "unknown_labels.rows");
-    amount(entry.amount, "unknown_labels.amount");
-  }
   for (const item of list(held.items, "items")) {
     const row = object(item, "items");
     for (const key of ["file_id", "detail"]) text(row[key], `items.${key}`);
     for (const key of ["sheet", "label", "order_ref"]) orNull(row[key], text, `items.${key}`);
     count(row.row_number, "items.row_number");
+    row.sheet_number ??= 1;
+    count(row.sheet_number, "items.sheet_number");
+    row.posted_on ??= null;
+    orNull(row.posted_on, day, "items.posted_on");
+    row.action ??= "unknown";
+    if (row.action !== "unknown") known(row, "action", HELD_ROW_ACTIONS, "unknown", "items.action");
     known(row, "reason", HELD_REASONS, "unknown", "items.reason");
     orNull(row.amount, amount, "items.amount");
   }
@@ -500,6 +515,10 @@ export function checkPreview(value: unknown): Preview {
   checkValidation(value);
   const body = object(value, "preview");
   orNull(body.preview_fingerprint, text, "preview_fingerprint");
+  for (const key of ["needs_period", "can_repeat"]) {
+    body[key] ??= false;
+    flag(body[key], key);
+  }
   checkReplaces(body.replaces);
   checkRebuild(body);
   for (const key of ["dropped_columns", "missing_columns"]) {
@@ -513,6 +532,8 @@ export function checkPreview(value: unknown): Preview {
   for (const item of list(body.unused_sheets, "unused_sheets")) {
     const sheet = object(item, "unused_sheets");
     text(sheet.file_id, "unused_sheets.file_id");
+    count(sheet.sheet_number, "unused_sheets.sheet_number");
+    count(sheet.rows, "unused_sheets.rows", 0);
     orNull(sheet.sheet, text, "unused_sheets.sheet");
     if (sheet.report_type !== null) known(sheet, "report_type", REPORT_TYPES, "unknown", "unused_sheets.report_type");
   }

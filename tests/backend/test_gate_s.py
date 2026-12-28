@@ -24,6 +24,8 @@ from test_products import code_of, cost, product
 from test_uploads import send, start
 from test_validation import report, validate
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 # They need no workspace. Each has its own tests for what it gives away.
 WITHOUT_A_WORKSPACE = {
     ("GET", "/health"),
@@ -297,6 +299,8 @@ def test_buyer_data_is_kept_nowhere(owner, owner_browser, api, raw_folder, caplo
         json={"marketplace_account_id": person.get("/v1/marketplace-accounts").json()[0]["id"]},
     )
     answers.append(refused.text)
+    # It waits for the member, who can say what its columns hold. Then it goes like every other file
+    person.post(f"/v1/uploads/{unknown}/cancel")
     cancelled = start(person)
     send(person, cancelled, buyer_file())
     person.post(f"/v1/uploads/{cancelled}/cancel")

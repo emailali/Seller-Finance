@@ -20,6 +20,8 @@ from test_payouts import confirm, one
 from test_profit_errors import save_month
 from test_validation import FACTS, LINES, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 
 def download(person, kind, expected=200, **query):
     response = person.get(f"/v1/exports/{kind}", params=JANUARY | query)

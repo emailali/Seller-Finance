@@ -1,0 +1,4 @@
+Document Type,Invoice Number,Invoice Date,Service / Fee Description,Net Amount (AED),VAT Amount (AED),Gross Amount (Incl. VAT)
+Tax Invoice,INV-77,31/12/2026,Referral fees,130.00,6.50,136.50
+Tax Credit Note,CN-78,31/12/2026,Referral fees,10.00,0.50,10.50
+Tax Invoice,INV-79,31/12/2026,Storage,10.00,0.50,99.00

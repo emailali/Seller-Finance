@@ -28,8 +28,8 @@ test("each view points at the rows it is about", async () => {
   const { container } = render(<Layout><Page /></Layout>);
   const lit = () => [...container.querySelectorAll("tr[data-lit]")].map((row) => row.querySelector("td")!.textContent);
   assert.deepEqual(lit(), ["5", "6", "8", "9", "12", "13", "16"], "with the commission that came back");
-  await userEvent.click(screen.getByRole("radio", { name: "Held rows" }));
-  assert.deepEqual(lit(), SAMPLE.held.map((row) => String(row.row_number)));
+  await userEvent.click(screen.getByRole("radio", { name: "Rows to check" }));
+  assert.deepEqual(lit(), ["17", "18"]);
   await userEvent.click(screen.getByRole("radio", { name: "VAT range" }));
   assert.deepEqual(lit(), ["4", "7", "11", "15"]);
 });

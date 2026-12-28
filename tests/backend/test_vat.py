@@ -9,6 +9,8 @@ from test_identification import NOON_NOTED, NOON_STATEMENT
 from test_importing import FILE, saved
 from test_validation import noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 SETTLEMENT = "amazon_ae_settlement_v2"
 
 

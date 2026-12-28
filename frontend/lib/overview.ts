@@ -9,7 +9,8 @@ export const BRIDGE_LABEL: Record<BridgeKey, string> = {
   contribution: "Contribution after marketplace costs", vat_collected: "VAT collected on sales",
   vat_on_fees: "VAT charged on marketplace fees", before_reserves: "Together, whatever the VAT is",
   reserve_held: "Reserve held by marketplace", reserve_released: "Earlier reserve released",
-  adjustments: "Reimbursements, penalties and other adjustments", payout: "Expected payout",
+  adjustments: "Reimbursements, penalties and other adjustments", unmapped: "Lines whose type is not known yet",
+  payout: "Expected payout",
   unknown: "A step that this page does not know",
 };
 
@@ -69,6 +70,12 @@ export function flagText(flag: AdvisorFlag): FlagText {
         badge: "Held for review", action,
         title: `${rowsText(count)} ${verb(count, "waits", "wait")} for your review`,
         detail: `${aed} is held and in none of the figures.${other > 0 ? ` ${rowsText(other)} without a readable amount.` : ""}${inStatements}`,
+      };
+    case "unmapped_lines":
+      return {
+        badge: "Not mapped", action,
+        title: `${some(count, "line")} ${verb(count, "has", "have")} a label that the app does not know`,
+        detail: `They change the payout by ${aed}, and count as no sale, fee or refund.${inStatements}`,
       };
     case "decision_conflicts":
       return {

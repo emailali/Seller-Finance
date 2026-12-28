@@ -12,6 +12,8 @@ from test_identification import NOON_NOTED, NOON_PAYOUTS, NOON_STATEMENT, ORDERS
 from test_importing import saved, transaction
 from test_validation import DEMO, FACTS, LINES, line, noon, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 JANUARY = {"from": "2026-01-01", "to": "2026-01-31"}
 
 
@@ -174,13 +176,13 @@ def test_a_statement_without_a_total_cannot_be_checked(owner_browser):
 
 def test_rows_without_a_statement_number_are_not_lost(owner_browser):
     other = {"settlement-id": "S-9", "currency": "AED", "posted-date": "05.01.2024"}
-    rows = [row | {"settlement-id": "a+b"} for row in LINES]
+    rows = [row | {"settlement-id": "a+b", "currency": "USD"} for row in LINES]
     saved(owner_browser, report(SETTLEMENT, [*rows, LINES[0] | other]))
     everything = {"from": "2026-01-01", "to": "2100-12-31"}
     body = analytics(owner_browser, **everything)
     assert (body["health"]["state"], body["health"]["statements"]) == ("held_rows", 0), "S-9 is in another range"
     held = body["figures"]["held"]
-    assert (held["rows"], held["percent"], held["amount"]) == (4, "100.0", "82.50")
+    assert (held["rows"], held["percent"], held["amount"]) == (4, "100.0", "0.00"), "dollars are no dirhams"
     assert body["figures"]["net_payout"]["amount"] == "0.00"
     (row,) = body["statements"]
     assert (row["id"], row["not_counted"], row["is_counted"]) == (None, "no_statement", False)
@@ -233,7 +235,7 @@ def test_noon_is_checked_against_its_list_of_payouts(owner_browser):
 
 
 def test_an_orders_report_is_no_payout(owner_browser):
-    saved(owner_browser, report(ORDERS, [ORDER, ORDER | {"amazon-order-id": "A-2", "sku": ""}]))
+    saved(owner_browser, report(ORDERS, [ORDER, ORDER | {"amazon-order-id": "A-2", "currency": "USD"}]))
     body = analytics(owner_browser)
     assert (body["figures"]["gross_sales"]["amount"], body["figures"]["held"]["amount"]) == ("0.00", "0.00")
     assert (body["figures"]["held"]["rows"], body["figures"]["held"]["percent"]) == (1, "50.0")

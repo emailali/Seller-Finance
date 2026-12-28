@@ -52,6 +52,7 @@ def test_a_month_by_hand():
         "reserve_held": D(80),
         "reserve_released": D(60),
         "adjustments": D("-12.25"),
+        "unmapped": D(0),
         "expected_payout": D("659.75"),
     }
     assert (found.lines, found.before_reserves) == (len(MONTH), D(692))  # 660 + 40 - 8
@@ -62,6 +63,7 @@ def test_a_month_by_hand():
         ("reserve_held", D(-80)),
         ("reserve_released", D(60)),
         ("adjustments", D("-12.25")),
+        ("unmapped", D(0)),
         ("payout", D("659.75")),
     ]
 
@@ -88,6 +90,7 @@ def test_an_unknown_vat_gives_a_range_and_never_an_amount():
         ("reserve_held", D(0), D(0)),
         ("reserve_released", D(0), D(0)),
         ("adjustments", D(0), D(0)),
+        ("unmapped", D(0), D(0)),
         ("payout", D("94.50"), D("94.50")),
     ]
 
@@ -197,4 +200,4 @@ def test_saved_reports_give_the_figures(owner_browser, owner):
     found = figures_of(owner, organization_id)
     assert (found.net_sales.amount, found.vat_collected.amount) == (D(100), D(5))
     assert (found.marketplace_costs.lowest, found.marketplace_costs.highest) == (D("24.29"), D(25))
-    assert found.expected_payout.amount == D(72)  # 82.50 from Amazon, less 10.50 from Noon
+    assert found.expected_payout.amount == D("75.25")  # 82.50 and 3.25 unmapped from Amazon, less 10.50 from Noon

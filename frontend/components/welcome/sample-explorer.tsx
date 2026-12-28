@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 type View = "fees" | "held" | "vat";
 const VIEWS: { value: View; label: string }[] = [
-  { value: "fees", label: "Fee drag" }, { value: "held", label: "Held rows" }, { value: "vat", label: "VAT range" },
+  { value: "fees", label: "Fee drag" }, { value: "held", label: "Rows to check" }, { value: "vat", label: "VAT range" },
 ];
 
 const isFee = (row: SampleRow) => row.label === "Commission" || row.label === "FBAPerUnitFulfillmentFee";
@@ -22,11 +22,12 @@ export function SampleExplorer({ report, rows }: { report: SampleReport; rows: S
     const row = table.current?.querySelector<HTMLElement>("tr[data-lit]");
     if (table.current && row) table.current.scrollTop = row.offsetTop - 64;
   }, [view]);
-  const held = new Map(report.held.map((row) => [row.row_number, row]));
+  const held = new Set(report.held.map((row) => row.row_number));
+  const isUnknown = (row: SampleRow) => report.unmapped.some(({ label }) => label.endsWith(` / ${row.label}`));
   const withVatRow = new Set(rows.filter((row) => row.label === "Tax").map((row) => row.product));
   const isLit = (row: SampleRow) =>
-    view === "held" ? held.has(row.number)
-      : view === "fees" ? isFee(row) && !held.has(row.number)
+    view === "held" ? held.has(row.number) || isUnknown(row)
+      : view === "fees" ? isFee(row)
         : row.label === "Tax" || (row.label === "Principal" && !withVatRow.has(row.product));
 
   return (
@@ -134,20 +135,21 @@ function FeesView({ report }: { report: SampleReport }) {
 }
 
 function HeldView({ report }: { report: SampleReport }) {
-  const [unknown, unreadable] = report.held;
+  const [unknown] = report.unmapped;
+  const [unreadable] = report.held;
   return (
-    <Finding title="Two rows make no sense. Neither one slips into your total.">
+    <Finding title="Two rows make no sense. Neither one is hidden or guessed.">
       <ul className="space-y-3">
         <li>
-          <span className="font-medium text-foreground">Row {unknown.row_number}:</span> a “Handling correction” of{" "}
-          <Money value={unknown.amount ?? "0.00"} className="text-foreground" />. The app does not know this charge, so you decide what it is.
+          <span className="font-medium text-foreground">Unknown charge:</span> a “Handling correction” of{" "}
+          <Money value={unknown.amount} className="text-foreground" />. It was taken from the payout, so it counts there, on a line of its own. It is in no fee figure until you say what it is.
         </li>
         <li>
-          <span className="font-medium text-foreground">Row {unreadable.row_number}:</span> a storage fee whose amount reads “see note”. That is not a number, so none is made up.
+          <span className="font-medium text-foreground">Row {unreadable.row_number}:</span> a storage fee whose amount reads “see note”. That is not a number, so none is made up and the row is held for you.
         </li>
       </ul>
       <p>
-        With the first one counted, the statement is still <Money value={report.difference} className="text-foreground" />{" "}
+        With the unknown charge counted, the statement is still <Money value={report.difference} className="text-foreground" />{" "}
         short. The app keeps that gap on screen instead of adjusting a figure to make it go away.
       </p>
     </Finding>

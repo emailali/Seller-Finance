@@ -52,9 +52,24 @@ export const FILE_PROBLEMS = [
 
 export const REPORT_PROBLEMS = [
   "unknown_report",
+  "other_report",
   "already_processed",
   "no_rows",
   "too_many_statements",
+] as const;
+
+export const UPLOAD_NEEDS = [
+  "columns",
+  "currency",
+  "replace",
+] as const;
+
+export const COLUMN_LOOKS = [
+  "empty",
+  "amount",
+  "number",
+  "date",
+  "text",
 ] as const;
 
 export const REPORT_TYPES = [
@@ -71,6 +86,7 @@ export const REPORT_TYPES = [
   "refund_log",
   "payout_schedule",
   "uae_fee_tax_invoice",
+  "bank_statement",
 ] as const;
 
 export const LINE_TYPES = [
@@ -81,6 +97,7 @@ export const LINE_TYPES = [
   "reserve_held",
   "reserve_released",
   "adjustment",
+  "unmapped",
 ] as const;
 
 export const HELD_REASONS = [
@@ -109,6 +126,7 @@ export const IGNORED_REASONS = [
   "already_imported",
   "total_row",
   "repeated_header",
+  "no_deposit",
 ] as const;
 
 export const BALANCES = [
@@ -134,6 +152,8 @@ export const FILE_NOTES = [
   "broken_rows",
   "outside_links",
   "files_inside",
+  "day_first",
+  "month_first",
 ] as const;
 
 export const SIDE_KINDS = [
@@ -144,6 +164,8 @@ export const SIDE_KINDS = [
   "reserve",
   "payout",
   "fee_invoice",
+  "bank_credit",
+  "other",
 ] as const;
 
 export const SIDE_STATES = [
@@ -169,6 +191,7 @@ export const DEDUCTIONS = [
   "reimbursements",
   "reserve_held",
   "reserve_released",
+  "unmapped",
 ] as const;
 
 export const HEALTH_STATES = [
@@ -249,6 +272,7 @@ export const ORDER_STEPS = [
   "reimbursements",
   "reserve_held",
   "reserve_released",
+  "unmapped",
 ] as const;
 
 export const CLASSIFICATIONS = [
@@ -267,6 +291,7 @@ export const CLASSIFICATIONS = [
   "reimbursements",
   "reserve_held",
   "reserve_released",
+  "unmapped",
   "sale",
   "vat_on_sales",
   "left_out",
@@ -275,6 +300,7 @@ export const CLASSIFICATIONS = [
 export const HELD_ROW_ACTIONS = [
   "classify",
   "adjust",
+  "skip_only",
   "upload_again",
 ] as const;
 
@@ -302,6 +328,7 @@ export const BRIDGE_STEPS = [
   "reserve_held",
   "reserve_released",
   "adjustments",
+  "unmapped",
   "payout",
 ] as const;
 
@@ -338,6 +365,7 @@ export const FLAG_KINDS = [
   "statement_mismatch",
   "bank_mismatch",
   "quarantined_lines",
+  "unmapped_lines",
   "decision_conflicts",
   "cannot_check",
   "vat_unknown",
@@ -388,3 +416,382 @@ export const LEAD_MARKETPLACES = [
   "Amazon.ae and Noon",
   "Not selling yet",
 ] as const;
+
+// What a column of each report can hold, and what a sheet must have: one field of each group.
+export const REPORT_FIELDS = {
+  "amazon_ae_settlement_v2": {
+    "fields": [
+      "statement_ref",
+      "period_start",
+      "period_end",
+      "paid_on",
+      "payout_amount",
+      "currency",
+      "line_type",
+      "order_ref",
+      "amount_type",
+      "fee_name",
+      "amount",
+      "posted_on",
+      "posted_at",
+      "marketplace_sku",
+      "quantity",
+      "marketplace_name",
+      "fee_referral"
+    ],
+    "needed": [
+      [
+        "amount"
+      ],
+      [
+        "fee_name",
+        "amount_type",
+        "line_type"
+      ]
+    ]
+  },
+  "amazon_ae_all_orders": {
+    "fields": [
+      "order_ref",
+      "posted_at",
+      "order_status",
+      "marketplace_sku",
+      "other_sku",
+      "quantity",
+      "currency",
+      "amount",
+      "vat_amount",
+      "shipping_amount",
+      "gift_wrap_amount",
+      "item_discount",
+      "shipping_discount"
+    ],
+    "needed": [
+      [
+        "order_ref"
+      ],
+      [
+        "posted_at"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "noon_statement_detail": {
+    "fields": [
+      "statement_ref",
+      "statement_date",
+      "order_ref",
+      "item_ref",
+      "transaction_ref",
+      "marketplace_sku",
+      "fee_name",
+      "order_status",
+      "ordered_on",
+      "delivered_on",
+      "returned_on",
+      "currency",
+      "sale_amount",
+      "fee_referral",
+      "fee_fulfilment",
+      "price_adjustment",
+      "order_subsidy",
+      "shipping_credit",
+      "other_amount",
+      "net_amount"
+    ],
+    "needed": [
+      [
+        "net_amount",
+        "sale_amount"
+      ],
+      [
+        "fee_name"
+      ]
+    ]
+  },
+  "noon_transactions": {
+    "fields": [
+      "transaction_ref",
+      "order_ref",
+      "item_ref",
+      "ordered_on",
+      "posted_on",
+      "fee_name",
+      "marketplace_sku",
+      "line_type",
+      "currency",
+      "sale_amount",
+      "fee_referral",
+      "fee_fulfilment",
+      "shipping_credit",
+      "other_order_fee",
+      "order_subsidy",
+      "non_order_fee",
+      "non_order_subsidy",
+      "other_amount",
+      "net_amount"
+    ],
+    "needed": [
+      [
+        "net_amount",
+        "sale_amount"
+      ],
+      [
+        "line_type",
+        "transaction_ref",
+        "order_ref"
+      ]
+    ]
+  },
+  "noon_statement_report": {
+    "fields": [
+      "statement_ref",
+      "statement_date",
+      "posted_on",
+      "order_ref",
+      "item_ref",
+      "marketplace_sku",
+      "line_type",
+      "currency",
+      "quantity",
+      "sale_amount",
+      "fee_referral",
+      "fee_fulfilment",
+      "fee_shipping",
+      "fee_payment",
+      "fee_adjustment",
+      "fee_vat",
+      "net_amount",
+      "payout_ref"
+    ],
+    "needed": [
+      [
+        "net_amount",
+        "sale_amount"
+      ],
+      [
+        "order_ref",
+        "statement_ref",
+        "line_type"
+      ]
+    ]
+  },
+  "noon_payout_summary": {
+    "fields": [
+      "payout_ref",
+      "period_start",
+      "period_end",
+      "paid_on",
+      "currency",
+      "sale_amount",
+      "refund_amount",
+      "fee_referral",
+      "fee_fulfilment",
+      "fee_vat",
+      "reserve_amount",
+      "payout_amount",
+      "payout_status"
+    ],
+    "needed": [
+      [
+        "payout_amount"
+      ],
+      [
+        "payout_ref",
+        "paid_on"
+      ]
+    ]
+  },
+  "settlement_overview": {
+    "fields": [
+      "statement_ref",
+      "statement_date",
+      "period_start",
+      "period_end",
+      "paid_on",
+      "currency",
+      "sale_amount",
+      "shipping_credit",
+      "promotion_amount",
+      "refund_amount",
+      "fee_total",
+      "fee_referral",
+      "fee_fulfilment",
+      "fee_storage",
+      "fee_advertising",
+      "reimbursement",
+      "reserve_amount",
+      "fee_adjustment",
+      "net_amount"
+    ],
+    "needed": [
+      [
+        "net_amount"
+      ],
+      [
+        "statement_ref",
+        "statement_date",
+        "period_end",
+        "paid_on"
+      ]
+    ]
+  },
+  "noon_orders": {
+    "fields": [
+      "order_ref",
+      "marketplace_sku",
+      "other_sku",
+      "posted_at",
+      "order_status",
+      "quantity",
+      "currency",
+      "amount",
+      "shipping_amount",
+      "item_discount"
+    ],
+    "needed": [
+      [
+        "order_ref"
+      ],
+      [
+        "posted_at"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "refund_log": {
+    "fields": [
+      "record_ref",
+      "order_ref",
+      "marketplace_sku",
+      "other_sku",
+      "happened_on",
+      "record_status",
+      "record_kind",
+      "reason",
+      "amount",
+      "quantity",
+      "currency"
+    ],
+    "needed": [
+      [
+        "happened_on"
+      ],
+      [
+        "amount",
+        "record_status"
+      ],
+      [
+        "order_ref",
+        "record_ref"
+      ]
+    ]
+  },
+  "payout_schedule": {
+    "fields": [
+      "statement_ref",
+      "record_ref",
+      "happened_on",
+      "record_kind",
+      "record_status",
+      "reason",
+      "amount",
+      "currency"
+    ],
+    "needed": [
+      [
+        "happened_on"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "amazon_fba_returns": {
+    "fields": [
+      "happened_on",
+      "order_ref",
+      "marketplace_sku",
+      "other_sku",
+      "quantity",
+      "record_kind",
+      "reason",
+      "record_status",
+      "record_ref"
+    ],
+    "needed": [
+      [
+        "order_ref"
+      ],
+      [
+        "happened_on"
+      ]
+    ]
+  },
+  "amazon_fba_reimbursements": {
+    "fields": [
+      "happened_on",
+      "record_ref",
+      "order_ref",
+      "reason",
+      "marketplace_sku",
+      "other_sku",
+      "currency",
+      "amount",
+      "quantity"
+    ],
+    "needed": [
+      [
+        "happened_on"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "uae_fee_tax_invoice": {
+    "fields": [
+      "record_kind",
+      "record_ref",
+      "happened_on",
+      "period_start",
+      "period_end",
+      "reason",
+      "amount_ex_vat",
+      "vat_amount",
+      "amount",
+      "currency"
+    ],
+    "needed": [
+      [
+        "happened_on"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "bank_statement": {
+    "fields": [
+      "happened_on",
+      "record_ref",
+      "credit_amount",
+      "debit_amount",
+      "amount",
+      "currency"
+    ],
+    "needed": [
+      [
+        "happened_on"
+      ],
+      [
+        "credit_amount",
+        "amount"
+      ]
+    ]
+  }
+} as const;

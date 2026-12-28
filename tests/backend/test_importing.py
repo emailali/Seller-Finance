@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal as D
 
+import pytest
 from app import importing
 from test_identification import (
     NOON_NOTED,
@@ -21,6 +22,8 @@ from test_identification import (
 from test_inspection import pack, parts
 from test_uploads import cancel, get, refused, stored
 from test_validation import DEMO, FACTS, LINES, line, noon, ready, report, validate
+
+pytestmark = pytest.mark.usefixtures("held_as_before")
 
 ODD = line("Order", "ItemPrice", "Eid Surprise", "3.25")
 FILE = report(SETTLEMENT, [FACTS, *LINES, ODD])
@@ -189,7 +192,7 @@ def test_an_error_while_saving_leaves_nothing_behind(owner_browser, owner, monke
     nothing_saved(owner, upload)
     assert get(owner_browser, upload)["state"] == "previewed"
     assert len(stored(raw_folder)) == 1
-    monkeypatch.undo()
+    monkeypatch.setattr(importing, "_insert", insert)
     assert confirm(owner_browser, upload, shown["preview_fingerprint"], "try-again").status_code == 200
 
 
@@ -326,7 +329,8 @@ def test_each_report_of_a_workbook_can_be_saved_with_an_upload_of_its_own(owner_
         upload = inspected(owner_browser, book, file_type="xlsx")
         return upload, identify(owner_browser, upload, account, report_type=kind).json()["upload"]
 
-    refused(identify(owner_browser, inspected(owner_browser, book, file_type="xlsx"), account), 409, "Choose one")
+    found = identify(owner_browser, inspected(owner_browser, book, file_type="xlsx"), account).json()
+    assert found["report_type"] == "amazon_ae_settlement_v2", "the money first, and the member can switch"
     for kind, unused in (
         ("amazon_ae_settlement_v2", [("Orders", "amazon_ae_all_orders"), ("Notes", None)]),
         ("amazon_ae_all_orders", [("Money", "amazon_ae_settlement_v2"), ("Notes", None)]),
@@ -338,7 +342,7 @@ def test_each_report_of_a_workbook_can_be_saved_with_an_upload_of_its_own(owner_
         shown = preview(owner_browser, upload).json()
         assert [(s["sheet"], s["report_type"]) for s in shown["unused_sheets"]] == unused
         assert confirm(owner_browser, upload, shown["preview_fingerprint"]).status_code == 200
-        assert identified(kind)[1]["failure_code"] == "already_processed"
+        assert identified(kind)[1]["state"] == "inspected", "it asks before it replaces what is saved"
 
 
 def test_the_preview_names_the_missing_columns(owner_browser):
@@ -375,8 +379,8 @@ def test_rows_that_the_database_could_refuse_are_saved_or_held(owner_browser, ow
     assert held == [
         (4, None, None, False),
         (5, None, None, False),
-        (6, None, None, False),
-        (7, None, "usd", False),
+        (6, "CUP", None, False),
+        (7, "CUP", "usd", False),
         (8, "CUP", None, True),
     ]
     assert "example.com" not in json.dumps(body)

@@ -15,7 +15,7 @@ from typing import BinaryIO, Literal, get_args
 from pydantic import BaseModel, Field, ValidationError
 
 from app.inspect_worker import MAX_COLUMNS, MAX_OUTPUT, MAX_ROWS, MAX_SECONDS, MAX_SHEETS, SHOWN_CHARACTERS
-from app.reports import KNOWN_HEADERS
+from app.reports import KNOWN_HEADERS, ReportType
 
 logger = logging.getLogger(__name__)
 
@@ -55,19 +55,24 @@ PROBLEMS: dict[Problem, str] = {
 }
 assert set(PROBLEMS) == set(get_args(Problem))
 
-Note = Literal["letters_lost", "broken_rows", "outside_links", "files_inside"]
+Note = Literal["letters_lost", "broken_rows", "outside_links", "files_inside", "day_first", "month_first"]
 """Something odd about a file that was read all the same."""
 NOTES: dict[Note, str] = {
     "letters_lost": "Some letters could not be read, because the file is not in UTF-8. Rows that need them are held.",
     "broken_rows": "Some rows have a quotation mark in the wrong place. They are held, and the others are read.",
     "outside_links": "The workbook points to other files. They were not opened, and the saved values were read.",
     "files_inside": "The workbook has other files inside it. They were not opened.",
+    "day_first": "Dates such as 01/02/2026 were read with the day first, as in the UAE.",
+    "month_first": "Dates such as 01/02/2026 were read with the month first, as you chose.",
 }
 assert set(NOTES) == set(get_args(Note))
 
 
 class InspectionUnavailable(Exception):
     """The fault is on this side. It says nothing about the file."""
+
+
+ColumnLook = Literal["empty", "amount", "number", "date", "text"]
 
 
 class Sheet(BaseModel):
@@ -80,6 +85,12 @@ class Sheet(BaseModel):
     )  # the row with known names of columns, or else a guess: the fullest of the first rows
     headers: list[str] = Field(max_length=MAX_COLUMNS)
     formula_cells: int = Field(ge=0)
+    looks_like: list[ColumnLook] = Field(default=[], max_length=MAX_COLUMNS)  # one for each header
+    # The rest is ours. choices.py sets it before anything uses it, whatever the worker says
+    report: ReportType | None = Field(default=None, exclude=True)
+    names: list[str] = Field(default=[], exclude=True)  # the known header of each column, or "" if it is dropped
+    is_used: bool = Field(default=False, exclude=True)
+    is_by_hand: bool = Field(default=False, exclude=True)
 
 
 class Findings(BaseModel):

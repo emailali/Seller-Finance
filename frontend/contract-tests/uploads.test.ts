@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { beforeAll, test } from "vitest";
 import { checkUpload, checkUploadFile, checkUploadList } from "@/lib/contract";
 import {
-  FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_STATES,
+  FILE_PROBLEMS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES, UPLOAD_FILE_TYPES, UPLOAD_NEEDS, UPLOAD_STATES,
 } from "@/lib/codes";
 import { sumAmounts } from "@/lib/money";
 import type { Upload } from "@/lib/types";
@@ -72,6 +72,7 @@ test("inspect opens the files, and one bad file ends the upload", async () => {
     file_id: file.id, problem: null, encoding: "utf-8", delimiter: ",",
     sheets: [{
       name: null, is_hidden: false, rows: 2, columns: 2, header_row: 1, headers: ["order_ref", "amount"], formula_cells: 0,
+      looks_like: ["text", "amount"],
     }],
   }]);
 
@@ -103,13 +104,16 @@ test("a report is identified and mapped, and unknown columns are dropped", async
   await owner.refused(409, /not ready/, (api) => api.identifyUpload(id, { accountId: account.id }));
   await owner.run((api) => api.inspectUpload(id));
   await owner.refused(404, /account was not found/, (api) => api.identifyUpload(id, { accountId: UNKNOWN }));
-  await owner.refused(409, /is not in these files/, (api) => api.identifyUpload(id, { accountId: account.id, report: "amazon_ae_all_orders" }));
-  const found = await owner.run((api) => api.identifyUpload(id, { accountId: account.id }));
+  const wrong = await owner.run((api) => api.identifyUpload(id, { accountId: account.id, report: "amazon_ae_all_orders" }));
+  assert.deepEqual([wrong.needs, wrong.report_type, wrong.upload.state], ["columns", null, "inspected"]);
+  const found = await owner.run((api) => api.identifyUpload(id, { accountId: account.id, currency: "AED" }));
   assert.equal(checkWire(found.upload).state, "identified");
   assert.deepEqual([found.report_type, found.files[0].file_id], ["amazon_ae_settlement_v2", file.id]);
   const { columns, is_used } = found.files[0].sheets[0];
   assert.deepEqual([is_used, columns.length], [true, 15]);
-  assert.deepEqual(columns.filter((column) => !column.field), [{ header: "buyer-name", field: null }]);
+  assert.deepEqual(columns.filter((column) => !column.field), [
+    { number: 15, header: "buyer-name", looks_like: "empty", field: null, suggested: null },
+  ]);
   const mapped = await owner.run((api) => api.mapUpload(id));
   assert.equal(mapped.upload.state, "mapped");
   assert.deepEqual(mapped.files, found.files);
@@ -118,14 +122,18 @@ test("a report is identified and mapped, and unknown columns are dropped", async
   const other = await owner.run((api) => api.startUpload());
   await owner.run((api) => api.addUploadFile(other.id, csv(), "csv"));
   await owner.run((api) => api.inspectUpload(other.id));
-  const refusal = await owner.run((api) => api.identifyUpload(other.id, { accountId: account.id }));
-  assert.deepEqual([refusal.upload.state, refusal.report_type], ["failed", null]);
-  assert.equal(refusal.files[0].problem?.code, "unknown_report");
+  const question = await owner.run((api) => api.identifyUpload(other.id, { accountId: account.id }));
+  assert.deepEqual([question.upload.state, question.report_type, question.needs], ["inspected", null, "columns"]);
+  const [sheet] = question.files[0].sheets;
+  assert.deepEqual([question.files[0].problem, sheet.number, sheet.suggested_report], [null, 1, "amazon_ae_all_orders"]);
+  await owner.run((api) => api.cancelUpload(other.id));
 });
 
 test("rows are read, shown and saved after a confirmation", async () => {
   const [account] = await owner.run((api) => api.listMarketplaceAccounts());
-  const row = (values: Record<string, string>) => SETTLEMENT.split("\t").map((name) => values[name] ?? "").join("\t");
+  // Two columns for one fee. A row in which they disagree is held.
+  const headers = `${SETTLEMENT}\treferral-fee\treferral-fee-including-vat`;
+  const row = (values: Record<string, string>) => headers.split("\t").map((name) => values[name] ?? "").join("\t");
   const facts = {
     "settlement-id": "S-1", "settlement-start-date": "2026-01-01", "settlement-end-date": "2026-01-14",
     "deposit-date": "2026-01-16", "total-amount": "88.00", currency: "AED",
@@ -138,9 +146,9 @@ test("rows are read, shown and saved after a confirmation", async () => {
     const { id } = await owner.run((api) => api.startUpload());
     const rows = [
       row({ ...facts, "total-amount": total }), row({ ...line, "amount-description": "Principal", amount: "100.00" }),
-      row({ ...line, "amount-description": "Never seen", amount: "-12.50" }),
+      row({ ...line, "amount-description": "Commission", amount: "-12.50", "referral-fee": "-1.00", "referral-fee-including-vat": "-9.00" }),
     ];
-    await owner.run((api) => api.addUploadFile(id, csv([SETTLEMENT, ...rows].join("\n")), "csv"));
+    await owner.run((api) => api.addUploadFile(id, csv([headers, ...rows].join("\n")), "csv"));
     await owner.run((api) => api.inspectUpload(id));
     await owner.run((api) => api.identifyUpload(id, { accountId: account.id }));
     await owner.refused(409, /not ready/, (api) => api.validateUpload(id));
@@ -153,8 +161,9 @@ test("rows are read, shown and saved after a confirmation", async () => {
   const [statement] = found.converted.statements;
   assert.deepEqual([statement.balance, statement.read_total, statement.difference], ["failed", "87.50", "-0.50"]);
   assert.deepEqual(statement.totals, [{ line_type: "sale", lines: 1, amount: "100.00" }]);
-  assert.deepEqual(found.held_for_review.unknown_labels, [{ label: "Order / ItemPrice / Never seen", rows: 1, amount: "-12.50" }]);
-  assert.equal(found.held_for_review.items[0].reason, "unknown_line_type");
+  assert.deepEqual(found.converted.unmapped_labels, []);
+  const [item] = found.held_for_review.items;
+  assert.deepEqual([item.reason, item.action, item.amount, item.sheet_number, item.row_number], ["conflicting_columns", "classify", "-12.50", 1, 4]);
   assert.doesNotMatch(JSON.stringify(found), /Fatima/);
   assert.deepEqual(found.to_check_on_a_live_export.map((check) => check.code), ["date_format", "amazon_labels", "amazon_fee_vat"]);
 
@@ -166,12 +175,12 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
   assert.deepEqual([preview.missing_columns, preview.unused_sheets], [[], []]);
   const fingerprint = preview.preview_fingerprint ?? "";
-  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1", []));
-  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1", []));
-  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", []));
+  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1", {}));
+  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1", {}));
+  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", {}));
   assert.equal(checkWire(result.upload).state, "processed");
   assert.deepEqual([result.converted, result.held_for_review], [preview.converted, preview.held_for_review]);
-  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", [])), result);
+  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", {})), result);
   assert.deepEqual(await owner.run((api) => api.uploadResult(id)), result);
 
   // By hand: the same types and the same rules on both sides of the wire
@@ -179,7 +188,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual([waiting.can_change, waiting.waiting, waiting.decided, waiting.rows.length], [true, 1, 0, 1]);
   const [heldRow] = waiting.rows;
   assert.deepEqual([heldRow.amount, heldRow.action, heldRow.decision], ["-12.50", "classify", null]);
-  await owner.refused(409, /cannot be typed over/, (api) => api.decideHeldRows(id, [heldRow.id], "commission", "-1.00"));
+  await owner.refused(422, /needs no amount/, (api) => api.decideHeldRows(id, [heldRow.id], "left_out", "-1.00"));
   const decided = await owner.run((api) => api.decideHeldRows(id, [heldRow.id], "commission", null));
   assert.deepEqual([decided.waiting, decided.rows[0].decision?.classification], [0, "commission"]);
 
@@ -198,8 +207,61 @@ test("rows are read, shown and saved after a confirmation", async () => {
   const again = await owner.run((api) => api.previewUpload(second.id));
   assert.deepEqual([again.rebuild?.replaced_uploads, again.rebuild?.changes_nothing], [[id], true]);
   await owner.refused(409, /exactly as before/, (api) =>
-    api.confirmUpload(again.upload.id, again.preview_fingerprint ?? "", "confirm-contract-2", []));
+    api.confirmUpload(again.upload.id, again.preview_fingerprint ?? "", "confirm-contract-2", {}));
   await owner.run((api) => api.cancelUpload(again.upload.id));
+});
+
+test("columns are matched once, a label is named, and a saved file can be replaced", async () => {
+  const other = await newOwner("Unusual Trading");
+  const account = await other.run((api) => api.addMarketplaceAccount("amazon_ae", "Unusual shop"));
+  const opened = async (text: string) => {
+    const { id } = await other.run((api) => api.startUpload());
+    const file = await other.run((api) => api.addUploadFile(id, csv(text), "csv"));
+    await other.run((api) => api.inspectUpload(id));
+    return { id, file };
+  };
+  const previewed = async (id: string) => {
+    await other.run((api) => api.mapUpload(id));
+    await other.run((api) => api.validateUpload(id));
+    return other.run((api) => api.previewUpload(id));
+  };
+  const text = "Foo,Bar,Baz,Qux\n2026-01-20,404-7,40.00,Fatima Example\n";
+  const { id, file } = await opened(text);
+  const asked = await other.run((api) => api.identifyUpload(id, { accountId: account.id }));
+  assert.deepEqual([asked.needs, asked.files[0].sheets[0].columns.map((column) => [column.number, column.header, column.looks_like])],
+    ["columns", [[1, "Foo", "date"], [2, "Bar", "text"], [3, "Baz", "amount"], [4, "Qux", "text"]]]);
+  const match = {
+    accountId: account.id, report: "refund_log" as const,
+    sheets: [{ file_id: file.id, sheet_number: 1, is_used: true, columns: { 1: "happened_on", 2: "order_ref", 3: "amount" } }],
+  };
+  assert.equal((await other.run((api) => api.identifyUpload(id, match))).needs, "currency");
+  const found = await other.run((api) => api.identifyUpload(id, { ...match, currency: "AED" }));
+  assert.deepEqual([found.needs, found.report_type, found.files[0].sheets[0].columns.map((column) => column.field)],
+    [null, "refund_log", ["happened_on", "order_ref", "amount", null]]);
+  const preview = await previewed(id);
+  assert.deepEqual([preview.rows.converted, preview.can_repeat, preview.dropped_columns[0].headers], [1, false, ["Qux"]]);
+  assert.doesNotMatch(JSON.stringify(preview), /Fatima/);
+  await other.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), {}));
+
+  const { id: second } = await opened(text);
+  const known = await other.run((api) => api.identifyUpload(second, { accountId: account.id }));
+  assert.deepEqual([known.needs, known.report_type, known.files[0].problem?.code], ["replace", "refund_log", "already_processed"]);
+  await other.run((api) => api.identifyUpload(second, { accountId: account.id, currency: "AED", replace: true }));
+  const again = await previewed(second);
+  assert.deepEqual([again.can_repeat, again.rebuild?.changes_nothing, again.rebuild?.replaced_uploads], [true, true, [id]]);
+  const saved = await other.run((api) => api.confirmUpload(second, again.preview_fingerprint!, newKey(), { rebuildAnyway: true }));
+  assert.equal(saved.upload.state, "processed");
+
+  const cells = ["S-9", "2026-01-01", "2026-01-14", "2026-01-16", "", "AED", "Order", "404-9", "ItemPrice", "Never seen", "-12.50", "2026-01-05", "CUP", "", ""];
+  const { id: third } = await opened(`${SETTLEMENT}\n${cells.join("\t")}\n`);
+  await other.run((api) => api.identifyUpload(third, { accountId: account.id }));
+  const shown = await previewed(third);
+  const label = "Order / ItemPrice / Never seen";
+  assert.deepEqual(shown.converted.unmapped_labels, [{ label, rows: 1, amount: "-12.50" }]);
+  assert.deepEqual(shown.converted.totals, [{ line_type: "unmapped", lines: 1, amount: "-12.50" }]);
+  await other.run((api) => api.confirmUpload(third, shown.preview_fingerprint!, newKey(), { labels: [{ label, classification: "commission" }] }));
+  const { waiting, decided, rows } = await other.run((api) => api.heldRows(third));
+  assert.deepEqual([waiting, decided, rows[0].decision?.classification, rows[0].decision?.amount], [0, 1, "commission", "-12.50"]);
 });
 
 test("the analytics show what was saved, and nothing that was held", async () => {
@@ -270,7 +332,7 @@ test("orders, a list and a file that is set aside", async () => {
   assert.deepEqual(preview.converted.side_records, [
     { kind: "refund", state: "unknown", rows: 1, amount: "-40.00", rows_without_amount: 0 },
   ]);
-  await owner.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), []));
+  await owner.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), {}));
 
   const after = await owner.run((api) => api.listOrders({ ...january, stage: "refund_pending", search: item.order_ref }));
   assert.deepEqual([after?.total, after?.items[0].stage_reason, after?.strip.net_payout], [1, "refund_status_unknown", "100.00"]);
@@ -399,6 +461,7 @@ test("both sides know the same states and file types", async () => {
   assert.deepEqual(schemas.FileProblem.properties.code.enum, [...FILE_PROBLEMS]);
   const problems = schemas.ReportFileProblem.properties.code.anyOf.flatMap((part: { enum: string[] }) => part.enum);
   assert.deepEqual(problems, [...FILE_PROBLEMS, ...REPORT_PROBLEMS]);
+  assert.deepEqual(schemas.Identification.properties.needs.anyOf[0].enum, [...UPLOAD_NEEDS]);
   assert.deepEqual(schemas.ReportSheet.properties.report_type.anyOf[0].enum, [...REPORT_TYPES]);
   assert.deepEqual(schemas.MarketplaceAccount.properties.marketplace.enum, [...SELLER_MARKETPLACES]);
 });

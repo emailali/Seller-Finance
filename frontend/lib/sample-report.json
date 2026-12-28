@@ -1,30 +1,32 @@
 {
   "rows": {
     "read": 17,
-    "converted": 14,
-    "held_for_review": 2
+    "converted": 15,
+    "held_for_review": 1
   },
   "gross_sales": "595.00",
   "vat_on_sales": "16.00",
   "deductions": {
     "commission": "75.00",
     "fulfilment": "54.00",
-    "refunds": "95.00"
+    "refunds": "95.00",
+    "unmapped": "36.50"
   },
-  "net_payout": "387.00",
+  "net_payout": "350.50",
   "fee_drag_percent": "21.7",
-  "held": [
+  "unmapped": [
     {
-      "row_number": 17,
       "label": "Order / ItemFees / Handling correction",
-      "amount": "-36.50",
-      "detail": "The app does not know this label, so it cannot tell what the amount is."
-    },
+      "rows": 1,
+      "amount": "-36.50"
+    }
+  ],
+  "held": [
     {
       "row_number": 18,
       "label": "amount: not clear",
       "amount": null,
-      "detail": "An amount is missing or cannot be read for certain."
+      "detail": "The amount that the row needs is empty or is not a number."
     }
   ],
   "stated_total": "328.50",

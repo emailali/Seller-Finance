@@ -10,11 +10,11 @@ export const FAQ = [
   },
   {
     q: "Which files can I upload?",
-    a: "CSV and Excel files: Amazon.ae settlements and order reports, and Noon statements, payout summaries and order exports. We are still comparing the formats with live exports, and finish that before the first seller starts.",
+    a: "CSV and Excel files: Amazon.ae settlements and order reports, and Noon statements, payout summaries and order exports. If the columns have other names, you can match them yourself. We are still comparing the formats with live exports, and finish that before the first seller starts.",
   },
   {
     q: "What happens to a row the app does not understand?",
-    a: "It is held for review with the reason, and the rest of the file goes ahead. Held rows are in no total until you say what they are.",
+    a: "A charge with a name the app does not know gets a line of its own: it counts in the payout and in no other figure. A row that contradicts itself or has no readable amount is held for review with the reason, and is in no total until you decide. The rest of the file goes ahead.",
   },
   {
     q: "Will it tell me my net profit?",

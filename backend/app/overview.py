@@ -29,6 +29,7 @@ BridgeKey = Literal[
     "reserve_held",
     "reserve_released",
     "adjustments",
+    "unmapped",
     "payout",
 ]
 

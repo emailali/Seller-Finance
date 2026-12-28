@@ -1,7 +1,8 @@
 """What members decide about held rows, and what becomes of those decisions when a report is read again.
 
-A decision is saved next to the held row and never changes it. A row whose amount was read keeps that amount. One
-without a readable amount can only get a manual adjustment, whose amount a member types and which no check counts.
+A decision is saved next to the held row and never changes it. A member can accept a row as it was read, skip it, or
+type its amount. A typed amount is a manual adjustment: the amount of the report stays on the row, and the checks go on
+to use that one, so typing never makes a statement balance.
 An import that replaces a statement carries its decisions over. Where the new reading differs, the preview says so.
 """
 
@@ -23,24 +24,20 @@ from app.audit import record
 from app.errors import AppError
 from app.lines import Reason
 from app.money import Money, MoneyInput
-from app.reports import ORDER_REPORTS, SIDE_REPORTS
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import read_upload
-from app.validation import REASONS, Book, Place, place_of
+from app.validation import REASONS, Action, Book, Place, action_for, place_of
 
 MAX_ROWS = 500
 
 Kind = Literal["classification", "adjustment"]
-Action = Literal["classify", "adjust", "upload_again"]
 Fate = Literal[
     "kept",  # the row is still held
     "no_longer_needed",  # the app now reads the row as the member did
     "conflict",  # the app now reads it differently. The member's decision stays unless they choose the report's
     "cannot_be_kept",  # the row is gone, or is now something that no decision fits
 ]
-DOUBLE: tuple[Reason, ...] = ("duplicate_payout", "period_already_imported", "other_marketplace", "duplicate_row")
-_WITHOUT_LINES = (*ORDER_REPORTS, *SIDE_REPORTS, "noon_payout_summary")
 
 
 def lock_account(connection: Connection, account_id: UUID) -> None:
@@ -90,7 +87,7 @@ class HeldRows(BaseModel):
 class Decide(RequestBody):
     row_ids: Annotated[list[UUID], Field(min_length=1, max_length=MAX_ROWS)]
     classification: Classification
-    amount: MoneyInput | None = None  # only for a manual adjustment. Above zero raises the payout
+    amount: MoneyInput | None = None  # to type the amount instead. Above zero raises the payout
 
 
 class Reopen(RequestBody):
@@ -195,7 +192,7 @@ def _state(row: dict[str, Any]) -> HeldRowState:
         posted_on=row["posted_on"],
         amount=row["amount"],
         action=action,
-        choices=_choices(row["reason"], action),
+        choices=_choices(action),
         decision=Decision(
             kind=row["kind"],
             classification=row["classification"],
@@ -209,20 +206,11 @@ def _state(row: dict[str, Any]) -> HeldRowState:
 
 
 def _action(row: dict[str, Any]) -> Action:
-    if row["statement_ref"] is None or row["report_type"] in _WITHOUT_LINES:
-        return "upload_again"  # there is no statement that it could count in
-    if row["amount"] is None or row["reason"] == "unsupported_currency":
-        return "adjust"
-    return "classify"
+    return action_for(row["report_type"], row["reason"], row["amount"], has_statement=row["statement_ref"] is not None)
 
 
-def _choices(reason: Reason, action: Action) -> list[Classification]:
-    if action == "upload_again":
-        return []
-    if reason == "other_marketplace":
-        return ["left_out"] if action == "classify" else []
-    can_leave_out = action == "classify" and reason in DOUBLE
-    return [name for name in get_args(Classification) if name != "left_out" or can_leave_out]
+def _choices(action: Action) -> list[Classification]:
+    return ["left_out"] if action in ("upload_again", "skip_only") else list(get_args(Classification))
 
 
 def _to_change(connection: Connection, member: Member, upload_id: UUID, ids: Collection[UUID]) -> list[dict[str, Any]]:
@@ -248,22 +236,22 @@ def _to_change(connection: Connection, member: Member, upload_id: UUID, ids: Col
 
 def _decide_one(connection: Connection, member: Member, row: dict[str, Any], body: Decide) -> None:
     action = _action(row)
-    if action == "upload_again":
-        raise AppError("This row belongs to no saved statement. Upload the same file again to have it read.", 409)
-    if action == "adjust" and body.amount is None:
+    is_skipped = body.classification == "left_out"
+    if body.classification not in _choices(action):
+        raise AppError("This row can only be skipped. A better file can be uploaded in its place.", 409)
+    if is_skipped and body.amount is not None:
+        raise AppError("A skipped row counts nowhere, so it needs no amount.", 422)
+    if action == "adjust" and body.amount is None and not is_skipped:
         raise AppError(
-            "No amount in AED could be read from this row, so it cannot be marked as resolved. Enter the amount as a "
-            "manual adjustment.",
+            "No amount in AED could be read from this row, so it cannot be accepted as it is. Enter the amount, or "
+            "skip the row.",
             409,
         )
-    if action == "classify" and body.amount is not None:
-        raise AppError("The amount of this row was read from the report, so it cannot be typed over.", 409)
     if body.amount is not None and not body.amount:
-        raise AppError("The amount of a manual adjustment must not be zero.", 422)
-    if body.classification not in _choices(row["reason"], action):
-        raise AppError("A row that is held for this reason cannot be that.", 409)
-    kind: Kind = "classification" if action == "classify" else "adjustment"
-    amount = row["amount"] if body.amount is None else body.amount
+        raise AppError("The amount must not be zero. Skip the row instead.", 422)
+    is_typed = body.amount is not None and (action == "adjust" or body.amount != row["amount"])
+    kind: Kind = "adjustment" if is_typed else "classification"
+    amount = body.amount if is_typed else row["amount"] or Decimal(0)
     if row["decision_id"]:
         if (row["kind"], row["classification"], row["decided_amount"]) == (kind, body.classification, amount):
             return
@@ -274,8 +262,21 @@ def _decide_one(connection: Connection, member: Member, row: dict[str, Any], bod
            values (%s, %s, %s, %s, %s, %s)""",
         [member.organization_id, row["id"], kind, body.classification, amount, member.user_id],
     )
-    event = "held_row.classified" if kind == "classification" else "held_row.adjusted"
+    event = (
+        "held_row.skipped" if is_skipped else "held_row.classified" if kind == "classification" else "held_row.adjusted"
+    )
     _log(connection, member, event, row["id"], {"classification": body.classification})
+
+
+def decide_saved(connection: Connection, member: Member, upload_id: UUID, said: dict[Place, Decide]) -> None:
+    """What the member already said in the preview, about rows that this transaction saved."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(_ROWS, [member.organization_id, upload_id]).fetchall()
+    found = {(str(row["upload_file_id"]), row["sheet_number"], row["row_number"]): row for row in rows}
+    if set(said) - set(found):
+        raise AppError("One of the rows is not held in this preview. Open the preview again.", 409)
+    for place, body in said.items():
+        _decide_one(connection, member, found[place], body)
 
 
 def _log(connection: Connection, member: Member, event: str, row_id: UUID, details: dict[str, str]) -> None:
@@ -416,14 +417,16 @@ def _settle(item: Earlier) -> None:
     amount = _amount(row)
     is_typed = saved["kind"] == "adjustment"
     # The database asks the same: a classification keeps the amount that was read, and AED is not assumed.
-    fits = (is_typed or amount == saved["amount"]) and row["reason"] != "other_marketplace"
+    is_skipped = saved["classification"] == "left_out"
+    same = (amount or Decimal(0)) == saved["amount"] if is_skipped else amount == saved["amount"]
+    fits = (is_typed or same) and row["reason"] != "other_marketplace"
     if row["reason"]:
-        if is_typed and amount is not None:
+        if is_typed and amount is not None and amount != saved["read_amount"]:
             item.report = [ReadAs(classification=None, amount=amount)]
             item.fate = "conflict" if fits else "cannot_be_kept"
         elif row["reason"] == "other_marketplace":
             item.fate = "kept" if saved["classification"] == "left_out" else "cannot_be_kept"
-        elif row["reason"] == "unsupported_currency" and not is_typed:
+        elif row["reason"] == "unsupported_currency" and not (is_typed or is_skipped):
             item.fate = "cannot_be_kept"
         else:
             item.fate = "kept" if fits else "cannot_be_kept"

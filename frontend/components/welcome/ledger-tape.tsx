@@ -5,16 +5,15 @@ import { cn } from "@/lib/utils";
 
 /** From what was sold to what was paid, one line at a time. Every figure comes from the sample file. */
 export function LedgerTape({ report }: { report: SampleReport }) {
-  const { deductions, held } = report;
-  const heldAmount = held.find((row) => row.amount)?.amount ?? "0.00";
+  const { deductions } = report;
   const rows: { label: string; value: string; kind?: "total" | "open" }[] = [
     { label: "Products sold", value: report.gross_sales },
     { label: "VAT collected", value: report.vat_on_sales },
     { label: "Commission", value: negate(deductions.commission) },
     { label: "Fulfilment", value: negate(deductions.fulfilment) },
     { label: "Refunds", value: negate(deductions.refunds) },
-    { label: "What the app can explain", value: report.net_payout, kind: "total" },
-    { label: "Unknown charge, held for you to check", value: heldAmount, kind: "open" },
+    { label: "What the app can explain", value: sumAmounts([report.net_payout, deductions.unmapped]), kind: "total" },
+    { label: "Unknown charge, on a line of its own", value: negate(deductions.unmapped), kind: "open" },
     { label: "Still missing, and shown as missing", value: sumAmounts([report.stated_total, negate(report.read_total)]), kind: "open" },
     { label: "Paid to the bank", value: report.stated_total, kind: "total" },
   ];

@@ -9,13 +9,16 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAsync } from "@/hooks/use-async";
 import { ApiError, uploadsApi, type UploadsApi } from "@/lib/api";
-import { MARKETPLACE_LABEL, type MarketplaceAccount, type ReportType, type Upload } from "@/lib/types";
+import { MARKETPLACE_LABEL, type ConfirmChoices, type MarketplaceAccount, type ReportType, type Upload } from "@/lib/types";
 import {
-  failureLabel, rawFilesDeleted, readUpload, REPORT, type Choice, type Outcome, type Problems, type Step,
+  failureLabel, hasEnded, rawFilesDeleted, readUpload, REPORT, type Choice, type Outcome, type Problems, type Step,
 } from "@/lib/uploads";
 import { AccountPicker } from "./account-picker";
 import { FilePicker, type ChosenFile } from "./file-picker";
+import { ColumnMatcher } from "./column-matcher";
 import { Progress } from "./progress";
+import { CurrencyQuestion, ReplaceQuestion } from "./questions";
+import type { FileActions } from "./reading-report";
 import { UploadHistory } from "./upload-history";
 import { PreviewView, ResultView } from "./upload-preview";
 import { ViewTitle } from "./view-title";
@@ -25,11 +28,14 @@ type View =
   | { at: "working"; id: string | null; step: Step; detail: string | null }
   | Exclude<Outcome, { at: "preview" | "saved" }>
   /** `others` are reports in the same files that are not saved yet. */
-  | (Extract<Outcome, { at: "saved" }> & { others: ReportType[] })
+  | (Extract<Outcome, { at: "saved" }> & { others: ReportType[]; problems: Problems })
   /** The key belongs to this preview, so every retry of Confirm sends the same one. */
   | (Extract<Outcome, { at: "preview" }> & { key: string; isSaving: boolean; error: string | null })
   /** Something went wrong on the way. The upload still waits on the server. */
   | { at: "stopped"; id: string; message: string };
+
+/** What the person said about the files on screen. */
+type Wish = Omit<Choice, "accountId">;
 
 interface UploadsProps {
   /** A saved upload to show on arrival. */
@@ -72,8 +78,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   const [view, setView] = useState<View>({ at: "start" });
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [chosenAccount, setAccount] = useState("");
-  const [report, setReport] = useState<ReportType | undefined>();
-  const [isAed, setIsAed] = useState(false);
+  const [wish, setWish] = useState<Wish>({});
   const [notice, setNotice] = useState<{ text: string; isError: boolean } | null>(null);
   /** The names stay in this browser. The server knows a file by its content only. */
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -81,6 +86,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   const target = useRef<string | null>(null);
   /** The files of the upload on screen, so that another report in them can follow. Gone with the page. */
   const [sentFiles, setSentFiles] = useState<ChosenFile[]>([]);
+  /** Files that the server did not accept. The others went on without them. */
+  const [notSent, setNotSent] = useState<FileActions["notSent"]>([]);
   /** Reports of those files that are saved. */
   const savedReports = useRef(new Set<ReportType>());
   /** What is running now. Answers to anything older are ignored. */
@@ -116,9 +123,9 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     begin();
     setNotice(next);
     setView({ at: "start" });
-    setReport(undefined);
-    setIsAed(false);
+    setWish({});
     setSentFiles([]);
+    setNotSent([]);
     savedReports.current.clear();
     setCameBack(true);
     reload();
@@ -136,19 +143,26 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       const outcome = await readUpload(client, id, choice, onStep, signal);
       if (signal.aborted) return;
       if (outcome.at === "preview") setView({ ...outcome, key: crypto.randomUUID(), isSaving: false, error: null });
-      else if (outcome.at === "saved") setView({ ...outcome, others: [] });
+      else if (outcome.at === "saved") setView({ ...outcome, others: [], problems: {} });
       else setView(outcome);
     } catch (cause) {
       if (!signal.aborted) setView({ at: "stopped", id, message: messageOf(cause) });
     }
   }
 
-  async function send(chosen = files, wanted = report) {
+  /** Goes on with what the person said, from wherever the upload is. */
+  function goOn(id: string, next: Wish, account = accountId) {
+    setWish(next);
+    void read(id, account ? { accountId: account, ...next } : null, begin());
+  }
+
+  async function send(chosen: ChosenFile[], next: Wish, left: typeof notSent = []) {
     if (!accountId) return setNotice({ text: "Choose the marketplace account first.", isError: true });
     if (chosen.length === 0) return setNotice({ text: "Choose at least one file.", isError: true });
     const signal = begin();
+    setWish(next);
     const problems = new Map<string, string>();
-    const sent = new Set(chosen.filter((file) => file.isSent).map((file) => file.key));
+    const sent = new Map(chosen.flatMap((file) => (file.isSent && file.sha256 ? [[file.key, file.sha256]] : [])));
     const progress = (index: number) => setView({
       at: "working", id: target.current, step: "send", detail: `File ${index + 1} of ${chosen.length}`,
     });
@@ -162,7 +176,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         progress(index);
         try {
           const { sha256 } = await client.addUploadFile(target.current, item.file, item.type, signal);
-          sent.add(item.key);
+          sent.set(item.key, sha256);
           setNames((known) => new Map(known).set(sha256, item.file.name));
         } catch (cause) {
           if (!isRefusal(cause)) throw cause;
@@ -179,28 +193,52 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       }
     }
     if (signal.aborted) return;
-    if (failure || problems.size > 0) {
+    if (failure || sent.size === 0) {
       setFiles(chosen.map((item) => ({
-        ...item, isSent: sent.has(item.key), error: problems.get(item.key) ?? null,
+        ...item, isSent: sent.has(item.key), sha256: sent.get(item.key) ?? null, error: problems.get(item.key) ?? null,
       })));
-      setNotice({
-        text: failure ?? "Remove the files that were not accepted, and try again. The others have arrived.",
-        isError: true,
-      });
+      setNotice({ text: failure ?? "None of these files can be used. The reasons are below.", isError: true });
       setView({ at: "start" });
       return;
     }
     const id = target.current!;
     forgetFiles();
-    setSentFiles(chosen.map((item) => ({ ...item, isSent: false })));
-    await read(id, { accountId, report: wanted }, signal);
+    setSentFiles(chosen.flatMap((item) => {
+      const sha256 = sent.get(item.key);
+      return sha256 ? [{ ...item, isSent: false, sha256 }] : [];
+    }));
+    setNotSent([...left, ...chosen.flatMap((item) => {
+      const reason = problems.get(item.key);
+      return reason ? [{ name: item.file.name, reason }] : [];
+    })]);
+    await read(id, { accountId, ...next }, signal);
   }
 
-  function readOther(next: ReportType) {
-    setReport(next);
-    // A currency was said for one report, not for the next.
-    setIsAed(false);
-    void send(sentFiles, next);
+  /** What was settled about an upload stays settled, so a different reading needs a new one with the same files. */
+  function readAgain(old: Upload, next: Wish) {
+    void client.cancelUpload(old.id).catch(() => {}); // else it ends by itself after 24 hours
+    void send(sentFiles, next, notSent);
+  }
+
+  /** One file in an upload of its own. The upload on screen waits in the list, unless it had only this file. */
+  function readAlone(from: Upload, fileId: string, next: Wish) {
+    const sha = from.files.find((file) => file.id === fileId)?.sha256;
+    const file = sentFiles.find((item) => item.sha256 === sha);
+    if (!file) return;
+    if (from.files.length === 1 && !hasEnded(from)) void client.cancelUpload(from.id).catch(() => {});
+    void send([file], next);
+  }
+
+  function actionsFor(upload: Upload, problems: Problems): FileActions {
+    const isSaved = hasEnded(upload);
+    return {
+      notSent, reasons: problems, canRead: canEdit && sentFiles.length > 0,
+      onMatch: (id) => readAlone(upload, id, {}),
+      onReadAlone: (id) => readAlone(upload, id, {}),
+      // Once the others are saved, reading them again as well would replace them too.
+      onReplace: (id) => (isSaved ? readAlone(upload, id, { replace: true }) : readAgain(upload, { ...wish, replace: true })),
+      ...(!isSaved && { onDates: (monthFirst: boolean) => readAgain(upload, { ...wish, monthFirst }) }),
+    };
   }
 
   async function cancel(id: string | null) {
@@ -230,20 +268,21 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     if (old) void client.cancelUpload(old).then(reload, reload);
   }
 
-  async function confirm(shown: Extract<View, { at: "preview" }>, useReport: string[]) {
+  async function confirm(shown: Extract<View, { at: "preview" }>, choices: ConfirmChoices) {
     if (shown.isSaving || !shown.preview.preview_fingerprint) return;
     const { signal } = run.current;
     setView({ ...shown, isSaving: true, error: null });
     try {
       const { upload, preview_fingerprint: print } = shown.preview;
       // Another choice is another request, so it needs a key of its own.
-      const key = [shown.key, ...useReport.toSorted()].join(".");
-      const result = await client.confirmUpload(upload.id, print, key.length > 200 ? await digest(key) : key, useReport);
+      const said = JSON.stringify(choices);
+      const key = said === "{}" ? shown.key : `${shown.key}.${await digest(said)}`;
+      const result = await client.confirmUpload(upload.id, print, key, choices);
       if (signal.aborted) return;
       savedReports.current.add(result.report_type);
       const others = new Set(shown.preview.unused_sheets.flatMap(({ report_type: kind }) =>
         kind && kind !== "unknown" && !savedReports.current.has(kind) ? [kind] : []));
-      setView({ at: "saved", result, others: sentFiles.length > 0 ? [...others] : [] });
+      setView({ at: "saved", result, others: sentFiles.length > 0 ? [...others] : [], problems: shown.problems });
     } catch (cause) {
       if (!signal.aborted) {
         const lost = cause instanceof ApiError && cause.status === 0;
@@ -288,7 +327,18 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         <PreviewView
           preview={view.preview} account={accountName(view.preview.marketplace_account_id)}
           fileName={fileNames(view.preview.upload)} isSaving={view.isSaving} error={view.error}
-          onConfirm={(useReport) => void confirm(view, useReport)} onCancel={() => void cancel(view.preview.upload.id)}
+          onConfirm={(choices) => void confirm(view, choices)} onCancel={() => void cancel(view.preview.upload.id)}
+          onPeriod={(period) => goOn(view.preview.upload.id, { ...wish, period }, view.preview.marketplace_account_id)}
+          actions={actionsFor(view.preview.upload, view.problems)}
+          onReadSheet={sentFiles.length === 0 ? undefined : ({ file_id: id, sheet_number: sheetNumber, report_type: kind }) => {
+            const sha256 = view.preview.upload.files.find((file) => file.id === id)?.sha256;
+            if (sha256) readAlone(view.preview.upload, id, {
+              sheets: [{ sha256, sheetNumber }], ...(kind && kind !== "unknown" && { report: kind }),
+            });
+          }}
+          onUpload={() => backToStart({
+            text: "The preview is not saved yet. It waits for you under Earlier uploads, for up to 24 hours.", isError: false,
+          })}
         />
       );
 
@@ -297,7 +347,9 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         <ResultView
           result={view.result} client={client} canEdit={canEdit}
           account={accountName(view.result.marketplace_account_id)}
-          fileName={fileNames(view.result.upload)} others={view.others} onRead={readOther} onDone={() => backToStart()}
+          fileName={fileNames(view.result.upload)} others={view.others}
+          onRead={(kind) => void send(sentFiles, { report: kind })} // a currency was said for one report, not for the next
+          actions={actionsFor(view.result.upload, view.problems)} onUpload={() => backToStart()} onDone={() => backToStart()}
         />
       );
 
@@ -313,7 +365,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
           <div className="mt-4 flex flex-wrap gap-2">
             <TactileButton
               className="hover:bg-primary-hover"
-              onClick={() => void read(view.id, accountId ? { accountId, report, currency: isAed ? "AED" : undefined } : null, begin())}
+              onClick={() => goOn(view.id, wish)}
             >
               Try again
             </TactileButton>
@@ -324,35 +376,49 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       );
 
     case "choose": {
+      const onCancel = () => void cancel(view.id);
       const marketplace = accounts.find(({ id }) => id === accountId)?.marketplace;
       const options = (Object.keys(REPORT) as ReportType[])
         .filter((kind) => kind !== "unknown" && [marketplace, null].includes(REPORT[kind].marketplace));
       // A report of the other marketplace is no choice for this account.
-      const chosen = report && options.includes(report) ? report : undefined;
+      const chosen = wish.report && options.includes(wish.report) ? wish.report : undefined;
+      const { found } = view;
+      if (found?.needs === "currency")
+        return <CurrencyQuestion onAed={() => goOn(view.id, { ...wish, currency: "AED" })} onCancel={onCancel} />;
+      if (found?.needs === "replace")
+        return (
+          <ReplaceQuestion
+            found={found} fileName={fileNames(found.upload)} onCancel={onCancel}
+            onReplace={() => goOn(view.id, { ...wish, replace: true })}
+          />
+        );
+      if (found?.needs === "columns")
+        return (
+          <Card className="max-w-3xl">
+            <ViewTitle>Which column is which?</ViewTitle>
+            <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+              The app does not know this layout yet. Check its suggestions once, and it reads the next file like this by
+              itself. For {accountName(found.marketplace_account_id)}. Nothing is saved before you confirm a preview.
+            </p>
+            <ColumnMatcher
+              found={found} fileName={fileNames(found.upload)} reports={options} wished={wish.sheets ?? []} onCancel={onCancel}
+              onMatch={(report, sheets) => goOn(view.id, { ...wish, report, sheets })}
+            />
+          </Card>
+        );
       return (
         <Card className="max-w-2xl">
-          <ViewTitle>{view.message || view.needsCurrency ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
+          <ViewTitle>{view.message ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
           {view.message && <p role="alert" className="mt-1 text-sm">{view.message}</p>}
           <div className="mt-4 space-y-4">
             {picker}
-            {view.needsCurrency && (
-              <label className="flex items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox" checked={isAed} onChange={(event) => setIsAed(event.target.checked)}
-                  className="mt-0.5 size-4 accent-primary"
-                />
-                <span>
-                  Every amount in these files is in AED
-                  <span className="block text-xs text-muted-foreground">
-                    The report does not name a currency, and the app does not assume one.
-                  </span>
-                </span>
-              </label>
-            )}
             {view.message && (
               <div>
                 <Label htmlFor="report-type" className="mb-1.5">Report to save</Label>
-                <Select value={chosen ?? ""} onValueChange={(kind) => setReport(kind as ReportType)}>
+                <Select value={chosen ?? ""} onValueChange={(kind) => {
+                  // Columns that were matched belong to the report before.
+                  setWish((current) => ({ ...current, sheets: undefined, report: kind as ReportType }));
+                }}>
                   <SelectTrigger id="report-type" className="w-full sm:w-80">
                     <SelectValue placeholder="The one in the files" />
                   </SelectTrigger>
@@ -367,12 +433,12 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
             )}
             <div className="flex flex-wrap gap-2">
               <TactileButton
-                className="hover:bg-primary-hover" disabled={!accountId || (view.needsCurrency && !isAed)}
-                onClick={() => void read(view.id, { accountId, report: chosen, currency: isAed ? "AED" : undefined }, begin())}
+                className="hover:bg-primary-hover" disabled={!accountId}
+                onClick={() => goOn(view.id, { ...wish, report: chosen, sheets: chosen && wish.sheets })}
               >
                 Continue
               </TactileButton>
-              <Button variant="outline" onClick={() => void cancel(view.id)}>Cancel this upload</Button>
+              <Button variant="outline" onClick={onCancel}>Cancel this upload</Button>
             </div>
           </div>
         </Card>
@@ -420,7 +486,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
                         setFiles((current) => [...current, ...added]);
                       }}
                     />
-                    <TactileButton className="hover:bg-primary-hover" onClick={() => void send()}>
+                    <TactileButton className="hover:bg-primary-hover" onClick={() => void send(files, wish)}>
                       Read the files
                     </TactileButton>
                   </>
@@ -439,7 +505,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            To rebuild a saved report, upload the same file again while rows of it wait for review. Decisions made by hand
+            To rebuild a saved report, upload the same file again. Decisions made by hand
             are kept, and you see every difference before it is saved.
           </p>
         </div>

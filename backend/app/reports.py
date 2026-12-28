@@ -9,10 +9,12 @@ Before a real seller uses this, all of them must be checked against real exports
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
-from app.inspect_worker import meaning, normal
+from app.inspect_worker import meaning as meaning
+from app.inspect_worker import normal as normal
 from app.marketplace_accounts import Marketplace
 
 ReportType = Literal[
@@ -29,6 +31,7 @@ ReportType = Literal[
     "refund_log",
     "payout_schedule",
     "uae_fee_tax_invoice",
+    "bank_statement",
 ]
 # What the buyers ordered. It holds no statement.
 ORDER_REPORTS: tuple[ReportType, ...] = ("amazon_ae_all_orders", "noon_orders")
@@ -39,6 +42,7 @@ SIDE_REPORTS: tuple[ReportType, ...] = (
     "refund_log",
     "payout_schedule",
     "uae_fee_tax_invoice",
+    "bank_statement",
 )
 
 
@@ -413,10 +417,164 @@ REPORTS: dict[ReportType, Report] = {
         },
         optional=frozenset({"record_kind", "period_start", "period_end", "reason"}),
     ),
+    # Money in, by day. The text of the bank is dropped, because it can name a person.
+    "bank_statement": Report(
+        marketplace=None,
+        title="Bank statement",
+        signature=frozenset({"happened_on", "credit_amount"}),
+        fields={
+            **_any("happened_on", "transaction-date", "value-date", "posting-date", "booking-date"),
+            **_any("record_ref", "reference-number", "reference", "transaction-reference", "bank-reference"),
+            **_any("credit_amount", "credit-amount-(money-in)", "credit", "credit-amount", "money-in", "paid-in"),
+            **_any("debit_amount", "debit-amount-(money-out)", "debit", "debit-amount", "money-out", "paid-out"),
+            "amount": "amount",
+            **_any("currency", "currency", "currency-code"),
+        },
+        optional=frozenset({"record_ref", "debit_amount", "amount"}),
+    ),
 }
 assert set(REPORTS) == set(get_args(ReportType))
 MARKETPLACES: dict[Marketplace, str] = {"amazon_ae": "Amazon.ae", "noon": "Noon"}
-KNOWN_HEADERS = sorted({meaning(header) for report in REPORTS.values() for header in report.fields})
+
+# Other names for a column that sellers, tools and new versions of a report use. They count only if a sheet has no
+# column with a name from the lists above, so they never change how a known layout is read.
+_DATES = (
+    "date",
+    "posting-date",
+    "transaction-date",
+    "posted-on",
+    "created-at",
+    "date-time",
+    "txn-date",
+    "trx-date",
+) + (
+    "date-of-transaction",
+    "entry-date",
+)
+OTHER_NAMES: dict[str, tuple[str, ...]] = {
+    "statement_ref": ("settlement", "settlement-number", "settlement-ref", "statement", "statement-id", "statement-no")
+    + ("statement-number", "statement-reference", "statement-nr", "settlement-id", "report-id"),
+    "payout_ref": ("payout", "payout-number", "payout-reference", "payout-nr", "transfer-id", "batch-id"),
+    "period_start": ("start-date", "from", "from-date", "date-from", "period-from", "statement-start-date"),
+    "period_end": ("end-date", "to", "to-date", "date-to", "period-to", "statement-end-date"),
+    "paid_on": ("payment-date", "paid-on", "transfer-date", "payout-date", "deposit-date", "paid-date"),
+    "statement_date": ("statement-date", "settlement-date", "date"),
+    "currency": ("currency", "currency-code", "ccy", "curr", "currency-unit"),
+    "order_ref": ("order", "order-id", "order-nr", "order-number", "order-ref", "order-reference", "amazon-order-id")
+    + ("marketplace-order-id", "noon-order-id", "noon-order-nr"),
+    "marketplace_sku": ("sku", "seller-sku", "merchant-sku", "msku", "partner-sku", "psku", "product-sku", "item-sku"),
+    "other_sku": ("asin", "noon-sku", "zsku", "product-id"),
+    "line_type": ("type", "transaction-type", "transaction", "entry-type", "trans-type", "event-type")
+    + ("type-of-transaction", "txn-type", "trx-type"),
+    "amount_type": ("amount-type", "category", "amount-category", "charge-type"),
+    "fee_name": ("description", "amount-description", "fee-name", "fee-type", "fee", "fee-description", "details"),
+    "posted_on": _DATES,
+    "posted_at": ("order-date", "purchase-date", "ordered-at", "order-created-at", "order-time", *_DATES),
+    "happened_on": ("status-date", "refunded-on", "returned-on", "invoice-date", *_DATES),
+    "quantity": ("qty", "quantity", "units", "quantity-ordered", "quantity-purchased"),
+    "order_status": ("status", "order-status", "item-status", "order-state", "fulfillment-status"),
+    "amount": ("amount", "total", "value", "net-amount", "item-price", "price", "selling-price", "total-price")
+    + ("item-total", "order-total", "sales-price"),
+    "vat_amount": ("vat", "vat-amount", "tax", "tax-amount", "item-tax", "vat-5%"),
+    "amount_ex_vat": ("net", "net-amount", "amount-excluding-vat", "amount-excl-vat", "subtotal", "taxable-amount"),
+    "sale_amount": ("sales", "gross", "gross-sales", "item-price", "sale-price", "gross-amount", "product-sales")
+    + ("offer-price", "net-proceeds", "selling-price", "sale-amount", "price"),
+    "fee_referral": ("commission", "commissions", "referral", "referral-fee", "noon-commission", "commission-fee")
+    + ("marketplace-commission", "marketplace-fee"),
+    "fee_fulfilment": ("fulfillment", "fulfillment-fee", "fbn-fee", "fbn-fees", "fbn-fulfillment-fee", "fba-fee")
+    + ("fba-fees", "logistics-fee", "logistics-fees", "fulfillment-&-logistics-fee", "fbn-outbound-fee"),
+    "fee_shipping": ("shipping-fee", "delivery-fee", "directship-fee", "shipping"),
+    "fee_payment": ("payment-fee", "cod-fee", "payment-processing-fee"),
+    "fee_storage": ("storage", "storage-fee", "storage-fees"),
+    "fee_advertising": ("advertising", "ads", "ad-spend", "advertising-fee", "advertising-fees"),
+    "fee_vat": ("vat-on-fees", "fee-vat", "vat", "vat-5%", "vat-amount", "fees-vat")
+    + ("vat-on-commission", "vat-on-commissions", "vat-on-fee", "vat-on-noon-fees", "vat-on-referral-fee"),
+    "fee_adjustment": ("adjustment", "adjustments", "penalty", "penalties"),
+    "refund_amount": ("refund", "refunds", "returns", "refund-amount", "refunded-amount"),
+    "net_amount": ("net", "net-amount", "net-payable", "net-payout", "net-total", "total", "total-payment", "payable")
+    + ("payout", "payout-amount", "amount-payable", "net-settlement", "final-payout"),
+    "payout_amount": ("payout", "payout-amount", "net-payout", "net-payout-amount", "amount-paid", "total-amount")
+    + ("transfer-amount", "deposit-amount", "deposit-total"),
+    "reserve_amount": ("reserve", "reserve-amount", "hold", "on-hold", "reserve-held"),
+    "record_ref": ("reference", "ref", "invoice-no", "invoice-number", "tax-invoice-no", "case-id", "refund-id"),
+    "record_status": ("status", "state", "refund-status", "payout-status"),
+    "record_kind": ("type", "kind", "document-type"),
+    "reason": ("reason", "comment", "description"),
+    "credit_amount": ("credit", "credits", "deposit", "deposits", "money-in", "credit-aed", "amount-credited"),
+    "debit_amount": ("debit", "debits", "withdrawal", "withdrawals", "money-out", "debit-aed"),
+}
+KNOWN_HEADERS = sorted(
+    {meaning(header) for report in REPORTS.values() for header in report.fields}
+    | {meaning(name) for names in OTHER_NAMES.values() for name in names}
+)
+
+# What a sheet must have to be read as this report: one column of each group. Everything else can be missing, and the
+# checks that need it then say so.
+NEEDED: dict[ReportType, tuple[tuple[str, ...], ...]] = {
+    "amazon_ae_settlement_v2": (("amount",), ("fee_name", "amount_type", "line_type")),
+    "amazon_ae_all_orders": (("order_ref",), ("posted_at",), ("amount",)),
+    "noon_statement_detail": (("net_amount", "sale_amount"), ("fee_name",)),
+    "noon_transactions": (("net_amount", "sale_amount"), ("line_type", "transaction_ref", "order_ref")),
+    "noon_statement_report": (("net_amount", "sale_amount"), ("order_ref", "statement_ref", "line_type")),
+    "noon_payout_summary": (("payout_amount",), ("payout_ref", "paid_on")),
+    "settlement_overview": (("net_amount",), ("statement_ref", "statement_date", "period_end", "paid_on")),
+    "noon_orders": (("order_ref",), ("posted_at",), ("amount",)),
+    "amazon_fba_returns": (("order_ref",), ("happened_on",)),
+    "amazon_fba_reimbursements": (("happened_on",), ("amount",)),
+    "refund_log": (("happened_on",), ("amount", "record_status"), ("order_ref", "record_ref")),
+    "payout_schedule": (("happened_on",), ("amount",)),
+    "uae_fee_tax_invoice": (("happened_on",), ("amount",)),
+    "bank_statement": (("happened_on",), ("credit_amount", "amount")),
+}
+assert set(NEEDED) == set(REPORTS)
+
+
+# Without one of these, the parts of a row need not add up to its total, and that is no fault of the row.
+_NOON_AMOUNTS = ("sale_amount", "net_amount", "fee_referral", "fee_fulfilment", "fee_vat")
+MAIN_AMOUNTS: dict[ReportType, tuple[str, ...]] = {
+    "noon_transactions": tuple(field for field in _NOON_AMOUNTS if field in REPORTS["noon_transactions"].signature),
+    "noon_statement_report": _NOON_AMOUNTS,
+}
+
+
+def has_needed(kind: ReportType, fields: Iterable[str]) -> bool:
+    present = set(fields)
+    return all(present.intersection(group) for group in NEEDED[kind])
+
+
+def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
+    """For each column the known header that it stands for, or nothing if it is dropped. A name from OTHER_NAMES is used
+    only for a field that no other column holds, and by one column only."""
+    report = REPORTS[kind]
+    names = [report.known(header) or "" for header in headers]
+    held = {report.fields[name] for name in names if name}
+    for field_, others in OTHER_NAMES.items():
+        if field_ in held or field_ not in report.fields.values():
+            continue
+        wanted = [meaning(other) for other in others]
+        free = [(wanted.index(word), i) for i, header in enumerate(headers) if not names[i]
+                if (word := meaning(header)) in wanted]  # fmt: skip
+        if free:
+            names[min(free)[1]] = report.usual_header(field_)
+            held.add(field_)
+    return names
+
+
+def best_guess(headers: list[str], marketplace: Marketplace | None) -> tuple[ReportType | None, bool]:
+    """The report that fits a sheet with unusual names best, and whether it fits well enough to read it. One that fits
+    less well only fills in the form in which a person matches the columns."""
+    best: tuple[tuple[bool, int, int], ReportType] | None = None
+    for place, (kind, report) in enumerate(REPORTS.items()):
+        if report.marketplace and marketplace and report.marketplace != marketplace:
+            continue
+        fields = {report.fields[name] for name in name_columns(kind, headers) if name}
+        lacking = len(report.signature - fields)
+        # Lists have few and common names, so all of their usual columns must be there.
+        fits = has_needed(kind, fields) and (not lacking or (kind not in SIDE_REPORTS and lacking == 1))
+        score = (fits and len(fields) >= 3, len(fields) - 2 * lacking, -place)
+        if len(fields) >= 2 and (best is None or score > best[0]):
+            best = score, kind
+    return (best[1], best[0][0]) if best else (None, False)
 
 
 def recognise(headers: list[str]) -> ReportType | None:

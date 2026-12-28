@@ -12,6 +12,8 @@ from test_profit_errors import AMAZON, NOON, NOON_LISTED, amazon, save_month
 from test_side_lists import SCHEDULE
 from test_validation import FACTS, LINES, report
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 
 def payouts(person, expected=200, **query):
     response = person.get("/v1/payouts", params=JANUARY | query)

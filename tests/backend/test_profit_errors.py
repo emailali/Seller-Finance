@@ -29,6 +29,8 @@ from test_importing import confirm, nothing_saved, previewed, saved
 from test_uploads import refused
 from test_validation import FACTS, line, noon, ready, report, validate
 
+pytestmark = pytest.mark.usefixtures("held_as_before")
+
 SALE = line("Order", "ItemPrice", "Principal", "1000.00")
 SALE_VAT = line("Order", "ItemPrice", "Tax", "50.00")
 COMMISSION = line("Order", "ItemFees", "Commission", "-150.00")

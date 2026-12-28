@@ -130,9 +130,11 @@ def test_a_refund_log_with_every_kind_of_status(owner_browser, owner):
         ("refund", "unknown", "Escalated to team 4", "-7.0000"),  # an unknown status holds nothing up
         ("refund", "pending", "Approved", None),
         ("adjustment", "done", "Completed", "-12.5000"),
+        ("other", "done", "Paid", "30.0000"),  # a kind that the app does not know is listed as such
+        ("refund", "done", "Paid", "-9.0000"),
     ]
     held = [(row["row_number"], row["reason"]) for row in body["held_for_review"]["items"]]
-    assert held == [(8, "unknown_line_type"), (9, "unreadable_amount"), (10, "unreadable_reference")]
+    assert held == [(9, "unreadable_amount")]
 
 
 def test_a_newer_list_replaces_the_same_records(owner_browser, owner):
@@ -144,14 +146,13 @@ def test_a_newer_list_replaces_the_same_records(owner_browser, owner):
     assert records(owner, upload, "record_ref, state") == [("R-1", "done")]
 
 
-def test_the_same_list_is_not_saved_twice(owner_browser, raw_folder):
+def test_the_same_list_is_not_saved_twice_without_a_question(owner_browser):
     content = report(REFUNDS, [refund()], ",")
     saved(owner_browser, content)
     upload = inspected(owner_browser, content)
     account = owner_browser.get("/v1/marketplace-accounts").json()[0]["id"]
     body = identify(owner_browser, upload, account).json()
-    assert (body["upload"]["state"], body["upload"]["failure_code"]) == ("failed", "already_processed")
-    assert stored(raw_folder) == []
+    assert (body["needs"], body["upload"]["state"]) == ("replace", "inspected")
 
 
 def test_a_schedule_of_payouts_and_reserves(owner_browser, owner):
@@ -173,7 +174,7 @@ def test_a_schedule_that_does_not_say_what_it_lists(owner_browser):
     unclear = [name for name in SCHEDULE if name != "Type"]
     row = {"Settlement ID": "S-9", "Scheduled Date": "2026-02-01", "Status": "Held", "Amount": "5", "Currency": "AED"}
     body = validated(owner_browser, report(unclear, [row], ","))
-    assert [item["reason"] for item in body["held_for_review"]["items"]] == ["unknown_line_type"]
+    assert (body["held_for_review"]["rows"], sides(body)) == (0, [("other", "pending", 1, "5.00")])
     named = [name.replace("Amount", "Reserve Amount") for name in unclear]
     body = validated(owner_browser, report(named, [row | {"Reserve Amount": "5"}], ","))
     assert sides(body) == [("reserve", "pending", 1, "5.00")]
@@ -228,12 +229,13 @@ def test_orders_of_noon(owner_browser, owner):
 
     rows = [row("N1", "Delivered"), row("N2", "Returned"), row("N3", "Cancelled"), row("N4", "Processing")]
     upload, body = saved(owner_browser, report(NOON_ORDERS, [*rows, row("N5", "Lost at sea")], ","), "noon")
-    assert (body["report_type"], body["rows"]["converted"]) == ("noon_orders", 2)
+    assert (body["report_type"], body["rows"]["converted"]) == ("noon_orders", 3)
     assert body["rows"]["ignored"] == {"cancelled": 1, "not_shipped": 1}
-    assert [item["label"] for item in body["held_for_review"]["items"]] == ["Lost at sea"]
+    assert body["held_for_review"]["rows"] == 0
     assert order_rows(owner, upload, "order_ref, quantity, order_status") == [
         ("N1", 1, "shipped"),
         ("N2", 1, "returned"),
+        ("N5", 1, "unknown"),
     ]
     assert "noon_orders_layout" in [check["code"] for check in body["to_check_on_a_live_export"]]
 

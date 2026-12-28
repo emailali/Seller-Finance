@@ -247,7 +247,7 @@ def _plain_sku(sku: str) -> str:
 class OrderRow:
     account_id: UUID
     order_ref: str
-    sku: str
+    sku: str | None  # null if the export names no product
     other_sku: str | None
     quantity: int
     sold_on: date
@@ -384,6 +384,8 @@ class _Order:
             return self._own(row), "product_not_named" if named else None
         if row.sku in self.items:
             return self.items[row.sku], None
+        if len(known) == 1 and known[0].sku is None:
+            return known[0], "product_not_named"
         same = [item for item in known if item.sku and _plain_sku(item.sku) == _plain_sku(row.sku)]
         if len(same) == 1:
             return same[0], "product_code_written_differently"
@@ -442,7 +444,9 @@ def stage_of(item: Item, last_statement: date | None) -> tuple[Stage, StageReaso
         return "refund_pending", "refund_not_on_a_statement"
     if "unknown" in refunds:
         return "refund_pending", "refund_status_unknown"
-    if any(side.kind == "return" for side in item.sides) or any(order.status != "shipped" for order in item.orders):
+    if any(side.kind == "return" for side in item.sides) or any(
+        order.status in ("returning", "returned") for order in item.orders
+    ):
         return "refund_pending", "item_returned"
     if item.lines:
         return "settled", None

@@ -149,6 +149,7 @@ def run() -> None:
         report(a, b)
         noon_payouts(a)
         without_currency(a)
+        unknown_layout(a)
         analytics(a, b)
         orders(a, b)
         overview(a, b)
@@ -358,6 +359,7 @@ def report(a: Person, b: Person) -> None:
     rows = [facts.format("88.00"), row.format("Never seen", "-12.50", "2026-01-05")]
     # Without a date and wholly in quotes, as in a file of the product owner that was once held as a whole
     rows.append('"' + row.format("Principal", "100.00", "") + '"')
+    rows.append(row.format("Commission", "unreadable", "2026-01-05"))
     content = "\n".join(["\t".join(SETTLEMENT), *rows])
     status, upload = a.call("POST", UPLOADS)
     if status != 201:
@@ -391,13 +393,12 @@ def report(a: Person, b: Person) -> None:
         if done:
             (statement,) = read["converted"]["statements"]
             gap = (statement["balance"], statement["read_total"], statement["difference"])
-            check("a gap of 0.50 is found", gap == ("failed", "87.50", "-0.50"), gap)
+            check("a gap of 0.50 is found", gap[1:] == ("87.50", "-0.50") and gap[0] != "passed", gap)
             check("a quoted row without a date is read", statement.get("rows_without_date") == 1, statement)
-            labels = [(entry["label"], entry["amount"]) for entry in read["held_for_review"]["unknown_labels"]]
-            check(
-                "an unknown label is held for review", labels == [("Order / ItemPrice / Never seen", "-12.50")], labels
-            )
-            check("and is in no total", [total["amount"] for total in statement["totals"]] == ["100.00"], statement)
+            totals = {total["line_type"]: total["amount"] for total in statement["totals"]}
+            check("an unknown label is a line of its own", totals == {"sale": "100.00", "unmapped": "-12.50"}, totals)
+            reasons = [entry["reason"] for entry in read["held_for_review"]["reasons"]]
+            check("a row without a readable amount is held", reasons == ["unreadable_amount"], reasons)
             check("no buyer is in the answer", "Invented Buyer" not in str(read), read)
         if save(a, b, path):
             held_rows(a, b, path)
@@ -410,7 +411,7 @@ def save(a: Person, b: Person, path: str) -> bool:
     status, shown = a.call("POST", f"{path}/preview")
     counts = shown.get("rows", {})
     both = (counts.get("converted"), counts.get("held_for_review"))
-    check("the preview shows what is converted and what is held", both == (1, 1), (status, shown))
+    check("the preview shows what is converted and what is held", both == (2, 1), (status, shown))
     body = {"preview_fingerprint": shown.get("preview_fingerprint")}
     key = {"Idempotency-Key": f"check-{path[-36:]}"}
     status, _ = b.call("POST", f"{path}/confirm", body, **key)
@@ -441,19 +442,19 @@ def held_rows(a: Person, b: Person, path: str) -> None:
     check("the held row waits for a decision", done, (status, listed))
     if not done:
         return
-    body = {"row_ids": [listed["rows"][0]["id"]], "classification": "other_fees"}
+    body = {"row_ids": [listed["rows"][0]["id"]], "classification": "commission", "amount": "-7.50"}
     status, _ = b.call("GET", f"{path}/held-rows")
     check("B cannot see A's held rows", status == 404, status)
     status, _ = b.call("POST", f"{path}/held-rows/decide", body)
     check("B cannot decide about them", status == 404, status)
-    status, _ = a.call("POST", f"{path}/held-rows/decide", body | {"amount": "-1.00"})
-    check("an amount that was read cannot be typed over", status == 409, status)
+    status, _ = a.call("POST", f"{path}/held-rows/decide", {**body, "amount": None})
+    check("a row without an amount is not accepted as it is", status == 409, status)
     status, listed = a.call("POST", f"{path}/held-rows/decide", body)
     check("the held row can be classified by hand", status == 200 and listed["waiting"] == 0, (status, listed))
-    check("it then counts, and is marked as decided by hand", payout() == ("87.50", 1), payout())
+    check("it then counts, and is marked as decided by hand", payout() == ("80.00", 1), payout())
     status, listed = a.call("POST", f"{path}/held-rows/reopen", {"row_ids": body["row_ids"]})
     check("the decision can be taken back", status == 200 and listed["waiting"] == 1, (status, listed))
-    check("the row then counts nowhere", payout() == ("100.00", 0), payout())
+    check("the row then counts nowhere", payout() == ("87.50", 0), payout())
 
 
 def same_file_again(a: Person, content: bytes, saved_id: str, account_id: str) -> None:
@@ -521,7 +522,7 @@ def without_currency(a: Person) -> None:
         a.call("POST", f"{path}/inspect")
         own = {"marketplace_account_id": account(a)}
         status, found = a.call("POST", f"{path}/identify", own)
-        waits = found.get("needs_currency") is True and found["upload"]["state"] == "inspected"
+        waits = found.get("needs") == "currency" and found["upload"]["state"] == "inspected"
         check("a report without a currency is not taken as AED", status == 200 and waits, (status, found))
         status, found = a.call("POST", f"{path}/identify", own | {"currency": "AED"})
         check("it goes on once a member says so", found.get("report_type") == "settlement_overview", (status, found))
@@ -536,6 +537,33 @@ def without_currency(a: Person) -> None:
     finally:
         status, ended = a.call("POST", f"{path}/cancel")
         check("and the upload can be cancelled", status == 200 and ended["state"] == "cancelled", (status, ended))
+
+
+def unknown_layout(a: Person) -> None:
+    """A table that the app has never seen is matched by hand, and is not refused."""
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("a sixth upload can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    # A new name each time, because a layout is remembered once it was matched
+    content = f"When,What {uuid.uuid4().hex[:8]},Thing,How much\n2026-01-05,Sold,CUP,100.00\n".encode()
+    try:
+        _, file = a.call("POST", f"{path}/files?file_type=csv", content)
+        a.call("POST", f"{path}/inspect")
+        own = {"marketplace_account_id": account(a, "noon")}
+        status, found = a.call("POST", f"{path}/identify", own)
+        check("an unknown layout asks for its columns", found.get("needs") == "columns", (status, found))
+        columns = {"1": "posted_on", "2": "line_type", "3": "marketplace_sku", "4": "net_amount"}
+        chosen = {"file_id": file["id"], "sheet_number": 1, "columns": columns}
+        body = own | {"report_type": "noon_transactions", "currency": "AED", "sheets": [chosen]}
+        status, found = a.call("POST", f"{path}/identify", body)
+        check("and is read once they are matched", found.get("report_type") == "noon_transactions", (status, found))
+        a.call("POST", f"{path}/map")
+        _, read = a.call("POST", f"{path}/validate")
+        check("none of its rows is held", read.get("rows", {}).get("converted") == 1, read)
+    finally:
+        a.call("POST", f"{path}/cancel")
 
 
 def analytics(a: Person, b: Person) -> None:

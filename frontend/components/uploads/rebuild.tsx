@@ -33,7 +33,7 @@ export function RebuildCard({ rebuild, isDone }: { rebuild: Rebuild; isDone: boo
         {isDone
           ? "The new reading took the place of the earlier one, which stays in the history."
           : rebuild.changes_nothing
-            ? "The app reads it exactly as before, so saving it would change nothing."
+            ? "The app reads it exactly as before, so replacing it would change no figure."
             : "Saving puts this reading in the place of the earlier one, so nothing counts twice. The earlier one stays in the history."}
       </p>
       <Table
