@@ -311,6 +311,7 @@ def test_decisions_in_the_preview(owner_browser):
 
     refused(save(owner_browser, upload, shown, rows=[of(8, "sale")]), 409, "cannot be accepted as it is")
     refused(save(owner_browser, upload, shown, rows=[of(9, "sale")]), 409, "can only be skipped")
+    refused(save(owner_browser, upload, shown, rows=[of(8, "left_out") | {"row_number": 2}]), 409, "not held")
     unknown = {"label": "Order / ItemFees / Nothing", "classification": "commission"}
     assert save(owner_browser, upload, shown, labels=[unknown]).status_code in (409, 422)
     assert owner_browser.get(f"/v1/uploads/{upload}").json()["state"] == "previewed", "nothing was saved"

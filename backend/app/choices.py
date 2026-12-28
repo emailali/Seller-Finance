@@ -26,6 +26,7 @@ from app.reports import (
     MAIN_AMOUNTS,
     OTHER_NAMES,
     REPORTS,
+    SIDE_REPORTS,
     ReportType,
     best_guess,
     fingerprint,
@@ -133,7 +134,12 @@ def arrange(
 
 def _good_guess(sheet: Sheet, marketplace: Marketplace) -> ReportType | None:
     kind, is_good = best_guess(sheet.headers, marketplace)
-    return kind if is_good else None
+    if not kind or not is_good:
+        return None
+    # A list of returns or payouts has few and common names. Amounts that nobody reads mean that it is something else.
+    names = name_columns(kind, sheet.headers) if kind in SIDE_REPORTS else []
+    looks = sheet.looks_like or []
+    return None if any(not name and look == "amount" for name, look in zip(names, looks, strict=False)) else kind
 
 
 def _take_the_only_date(sheet: Sheet, kind: ReportType) -> None:

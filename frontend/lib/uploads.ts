@@ -43,7 +43,7 @@ export const SIDE_STATE_LABEL: Record<SideState, string> = {
 /** Why a row was left out on purpose. A newer server may have a reason, so an unknown one is shown as it is. */
 const IGNORED: Record<(typeof IGNORED_REASONS)[number], string> = {
   statement_header: "statement headings", cancelled: "cancelled orders", not_shipped: "orders not shipped yet",
-  already_imported: "already saved before", total_row: "total rows of the sheet", repeated_header: "repeated column names", no_deposit: "bank rows that are no deposit",
+  already_imported: "already saved before", total_row: "total rows of the sheet", note_row: "notes around the table", repeated_header: "repeated column names", no_deposit: "bank rows that are no deposit",
 };
 export const ignoredLabel = (reason: string) => IGNORED[reason as keyof typeof IGNORED] ?? reason.replaceAll("_", " ");
 

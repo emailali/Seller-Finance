@@ -23,7 +23,7 @@ _DECIMAL_COMMA = re.compile(r"([0-9]{1,3}(\.[0-9]{3})+|[0-9]+),[0-9]{1,2}", re.A
 _BLANKS = {"-", "--", "\u2013", "\u2014", "n/a", "na", "#n/a", "nil", "null", "none", "nan"}
 # Other ways to write the same amount: Arabic digits and points, and the longer minus signs
 _SAME_SIGNS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬\u2212\u2013", "0123456789.,--")
-_CURRENCY = re.compile(r"\b(?:AED|DHS?)\b\.?|د\.إ\.?", re.IGNORECASE)
+_CURRENCY = re.compile(r"(?<![^\W\d_])(?:AED|DHS?)(?![^\W\d_])\.?|د\.إ\.?", re.IGNORECASE)  # also AED12.50
 _EXCEL_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?", re.ASCII)
 _EXPONENT = re.compile(r"[0-9](\.[0-9]+)?[eE][+-]?[0-9]{1,2}", re.ASCII)  # 1.2E+3
 _EXCEL_PRECISION = Context(prec=15, rounding=ROUND_HALF_UP)

@@ -127,6 +127,7 @@ export const IGNORED_REASONS = [
   "total_row",
   "repeated_header",
   "no_deposit",
+  "note_row",
 ] as const;
 
 export const BALANCES = [
@@ -154,6 +155,7 @@ export const FILE_NOTES = [
   "files_inside",
   "day_first",
   "month_first",
+  "fees_positive",
 ] as const;
 
 export const SIDE_KINDS = [

@@ -55,7 +55,9 @@ PROBLEMS: dict[Problem, str] = {
 }
 assert set(PROBLEMS) == set(get_args(Problem))
 
-Note = Literal["letters_lost", "broken_rows", "outside_links", "files_inside", "day_first", "month_first"]
+Note = Literal[
+    "letters_lost", "broken_rows", "outside_links", "files_inside", "day_first", "month_first", "fees_positive"
+]
 """Something odd about a file that was read all the same."""
 NOTES: dict[Note, str] = {
     "letters_lost": "Some letters could not be read, because the file is not in UTF-8. Rows that need them are held.",
@@ -64,6 +66,7 @@ NOTES: dict[Note, str] = {
     "files_inside": "The workbook has other files inside it. They were not opened.",
     "day_first": "Dates such as 01/02/2026 were read with the day first, as in the UAE.",
     "month_first": "Dates such as 01/02/2026 were read with the month first, as you chose.",
+    "fees_positive": "This file prints fees without a minus sign. They were read as amounts taken from the payout.",
 }
 assert set(NOTES) == set(get_args(Note))
 

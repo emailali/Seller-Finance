@@ -666,6 +666,8 @@ def read_everything(
                     problems[file_id] = ReportFileProblem(code="too_many_statements", detail=detail)
                 if book.reader.has_unclear_days:
                     found.notes.append("month_first" if choices.month_first else "day_first")
+                if book.reader.amazon.has_positive_fees:
+                    found.notes.append("fees_positive")
 
         findings = open_files(files, store, request, visit)
         problems = file_problems(findings) | problems

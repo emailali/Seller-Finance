@@ -9,6 +9,7 @@ Before a real seller uses this, all of them must be checked against real exports
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal, get_args
@@ -54,11 +55,14 @@ class Report:
     fields: dict[str, str]  # header to allowlisted field. Headers with the same field are other names for one column
     optional: frozenset[str] = frozenset()  # fields
     _by_meaning: dict[str, str] = field(init=False, default_factory=dict)
+    _in_one_word: dict[str, str] = field(init=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         for header, name in self.fields.items():
             if self.fields[self._by_meaning.setdefault(meaning(header), header)] != name:
                 raise ValueError(f"{header} is too similar to another column of the {self.title}")
+            for word in _in_one_word(header):
+                self._in_one_word.setdefault(word, header)
 
     def known(self, header: str) -> str | None:
         """The name in `fields` for a header from a file, or None if the column is dropped."""
@@ -66,7 +70,11 @@ class Report:
         if name in self.fields:
             return name
         wanted = meaning(header)
-        return self._by_meaning.get(wanted) or self._by_typo(wanted)
+        return (
+            self._by_meaning.get(wanted)
+            or next((self._in_one_word[word] for word in _in_one_word(header) if word in self._in_one_word), None)
+            or self._by_typo(wanted)
+        )
 
     def _by_typo(self, wanted: str) -> str | None:
         """Forgives one wrong, missing, extra or swapped letter in a long header, if only one column is that close."""
@@ -85,6 +93,12 @@ class Report:
 
     def usual_header(self, field: str) -> str:
         return next(header for header, known in self.fields.items() if known == field)
+
+
+def _in_one_word(header: str) -> tuple[str, str]:
+    """For "orderid" and "penaltiesadj": with and without what `meaning` changes."""
+    word = re.sub(r"[\W_]+", "", header.casefold())
+    return meaning(header).replace("-", "").removesuffix("aed"), word.removesuffix("aed") or word
 
 
 def _is_one_typo(one: str, other: str) -> bool:
@@ -506,6 +520,7 @@ OTHER_NAMES: dict[str, tuple[str, ...]] = {
 KNOWN_HEADERS = sorted(
     {meaning(header) for report in REPORTS.values() for header in report.fields}
     | {meaning(name) for names in OTHER_NAMES.values() for name in names}
+    | {meaning(word) for report in REPORTS.values() for header in report.fields for word in _in_one_word(header)}
 )
 
 # What a sheet must have to be read as this report: one column of each group. Everything else can be missing, and the
@@ -551,9 +566,12 @@ def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
     for field_, others in OTHER_NAMES.items():
         if field_ in held or field_ not in report.fields.values():
             continue
-        wanted = [meaning(other) for other in others]
-        free = [(wanted.index(word), i) for i, header in enumerate(headers) if not names[i]
-                if (word := meaning(header)) in wanted]  # fmt: skip
+        wanted: dict[str, int] = {}
+        for rank, other in enumerate(others):
+            for word in (meaning(other), *_in_one_word(other)):
+                wanted.setdefault(word, rank)
+        free = [(min(ranks), i) for i, header in enumerate(headers) if not names[i]
+                if (ranks := [wanted[w] for w in (meaning(header), *_in_one_word(header)) if w in wanted])]  # fmt: skip
         if free:
             names[min(free)[1]] = report.usual_header(field_)
             held.add(field_)

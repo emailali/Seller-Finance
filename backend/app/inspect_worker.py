@@ -153,7 +153,11 @@ def words(text: str) -> list[str]:
 def meaning(header: str) -> str:
     """Two headers with the same meaning are the same column. "Including VAT" stays a difference, and so does another
     currency. AED can go, because no report is in any other, and each row still has to say its currency."""
-    return "-".join(word for word in words(header) if word not in ("aed", "and"))
+    header = re.sub(r"^\s*[0-9]{1,2}[.)]\s+", "", header)  # "3. Order ID"
+    header = re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", header)  # OrderId
+    found = [word for word in words(header) if word not in ("aed", "and")]
+    # In a header in two languages, the English one is enough
+    return "-".join([word for word in found if word.isascii()] or found)
 
 
 # What both kinds of file share

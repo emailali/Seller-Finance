@@ -136,6 +136,12 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **No currency:** Identify answers `needs: "currency"` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
   in `upload_batches.member_currency`.
 - **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.
+- **Other layouts of a known report** are held to one rule: the same figures, and no row held. `tests/backend/test_layout_drift.py` writes the two
+  sample reports of the product owner in 80 other ways (order and names of columns, dates, amounts, signs, separators, encodings, Excel
+  sheets) and compares each with the original. A real export that is read wrongly gets a case there first.
+- **Fees without a minus sign:** each Noon row tells by its own total. An Amazon settlement is read that way only if no fee of a sale is below
+  zero and its amounts do not give the stated total. `file_notes` then has `fees_positive`.
+- **Notes and totals around a table** are counted under `rows.ignored` as `note_row` and `total_row`.
 - **Headers with one typo** are accepted if they have at least 8 letters and are like one known name only. The preview shows which field each
   header was taken for.
 - **Everything else is converted or held.** An odd row, label or header never ends an upload (the product owner's rule of 2026-12-24).
