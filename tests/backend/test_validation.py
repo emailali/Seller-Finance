@@ -311,6 +311,7 @@ def test_orders(owner_browser):
         "orders": 4,
         "quantity": 8,
         "item_price": "200.00",
+        "discount": None,
         "vat": "2.38",
         "item_price_includes_vat": None,
     }

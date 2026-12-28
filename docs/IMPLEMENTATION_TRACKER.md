@@ -153,6 +153,7 @@ All approved by the product owner on 2026-12-23.
 | D34 | A saved report can always be read again with "Replace / rebuild anyway". The member sees both readings first, nothing counts twice, and the earlier version stays. This replaces the refusal of identical reports in D22 |
 | D35 | A held row can be accepted, edited or skipped in the preview or later. A typed amount is saved as a manual adjustment next to the one that was read, and never makes a balance check pass. This widens D21 |
 | D36 | `01/02/2026` is read with the day first, as in the UAE, unless other dates of the file prove the opposite or the member says so. The preview says which way was used |
+| D37 | The amount of an order row is the value of all its units before discounts: Noon's `Gross Order Value`. `Seller Discount` is kept apart and never taken off. `Unit Price` is read only if no column has the value of the row, and is then multiplied by the quantity. If only `Customer Paid` is there, it is the amount and the discount is not read. A remembered match of `Unit Price` as the amount is corrected |
 
 ## Days 1 to 30
 

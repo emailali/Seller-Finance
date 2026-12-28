@@ -119,7 +119,7 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Noon statement detail report | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/new-statement-detail-report) |
   | Noon transactions export | [Noon's help page](https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view), and the other names that the product owner noted |
   | Settlement overview | The product owner's own table. It fits an account of either marketplace |
-  | Noon orders | Noon describes its orders export without printing the headers, so the names are likely ones. To check on a live export |
+  | Noon orders | Noon describes its orders export without printing the headers, so the names are likely ones. To check on a live export. The amount is the value of all units, never the price of one (D37) |
   | Amazon FBA customer returns, FBA reimbursements | Names in public descriptions of these reports. To check on a live export |
   | Refund or adjustment log, payout or reserve schedule | Any table that names an order or a statement, a status, a date and an amount |
   | Tax invoice for fees | The sheet `UAE_Fee_Tax_Invoice` of the demo workbook |

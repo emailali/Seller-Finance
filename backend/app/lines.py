@@ -41,9 +41,9 @@ from app.cells import (
 from app.inspect_worker import meaning
 from app.inspection import Cell
 from app.money import money_context, to_money
-from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
+from app.reports import AFTER_DISCOUNT, ORDER_REPORTS, SIDE_REPORTS, UNIT_PRICES, ReportType
 
-RULES_VERSION = "2026-12-28.1"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-28.2"  # change it with every change to how a row is understood
 
 LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment", "unmapped"]
 Reason = Literal[
@@ -217,7 +217,7 @@ class Payout:
 @dataclass(frozen=True)
 class Order:
     quantity: int
-    item_price: Decimal  # as printed. Whether VAT is in it is not known yet
+    item_price: Decimal  # of all units, before the discount, as printed. Whether VAT is in it is not known yet
     vat: Decimal | None
     status: OrderStatus = "shipped"
     other_sku: str | None = None
@@ -662,6 +662,9 @@ def read_order(row: _Row, kind: ReportType) -> Outcome:
         raise row.no_amount("amount")
     if not count or count < 0:
         raise row.no_amount("quantity")
+    header = row.record.headers.get("amount")
+    if header in UNIT_PRICES:
+        row.amount *= count
     row.posted_on, row.posted_at = row.day("posted_at")
     return row.done(
         order=Order(
@@ -671,7 +674,8 @@ def read_order(row: _Row, kind: ReportType) -> Outcome:
             status,
             sku(row.record.cells.get("other_sku")),
             _extra(row, "shipping_amount", "gift_wrap_amount"),
-            _extra(row, "item_discount", "shipping_discount"),
+            # What the customer paid has the discount taken off already
+            None if header in AFTER_DISCOUNT else _extra(row, "item_discount", "shipping_discount"),
         )
     )
 

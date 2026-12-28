@@ -115,7 +115,9 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
           <dl className="space-y-1.5 text-sm">
             {([
               ["Orders", formatCount(orders.orders)], ["Units", formatCount(orders.quantity)],
-              ["Item price", <Money key="p" value={orders.item_price} />], ["Item tax", <Money key="t" value={orders.vat} />],
+              ["Order value", <Money key="p" value={orders.item_price} />],
+              ...(orders.discount == null ? [] : [["Seller discount, not taken off", <Money key="d" value={orders.discount} />] as const]),
+              ["Item tax", <Money key="t" value={orders.vat} />],
             ] as const).map(([label, value]) => (
               <div key={label} className="flex justify-between gap-4">
                 <dt>{label}</dt>
@@ -123,7 +125,7 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
               </div>
             ))}
           </dl>
-          <p className="mt-2 text-xs text-muted-foreground">It is not known yet whether the item price includes VAT.</p>
+          <p className="mt-2 text-xs text-muted-foreground">It is not known yet whether the order value includes VAT.</p>
         </>
       )}
       {payouts.length > 0 && (

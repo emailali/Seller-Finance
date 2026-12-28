@@ -303,8 +303,9 @@ def test_no_known_column_can_hold_buyer_data():
     never = set("buyer customer recipient phone email address city state postal country iban bank awb contract".split())
     for kind, report in reports.REPORTS.items():
         for header in report.fields:
-            # An amount, and the reference of a payment in the seller's own bank statement
-            if (kind, header) != ("bank_statement", "bank-reference") and header != "net-bank-deposit":
+            # Amounts, and the reference of a payment in the seller's own bank statement
+            allowed = {"net-bank-deposit", *reports.AFTER_DISCOUNT}
+            if (kind, header) != ("bank_statement", "bank-reference") and header not in allowed:
                 assert not never & set(re.split(r"[^a-z]+", header)), header
 
 

@@ -374,6 +374,7 @@ function checkReading(body: Json) {
     const orders = object(converted.orders, "orders");
     for (const key of ["orders", "quantity"]) count(orders[key], `orders.${key}`, 0);
     for (const key of ["item_price", "vat"]) amount(orders[key], `orders.${key}`);
+    if (orders.discount != null) amount(orders.discount, "orders.discount");
     if (orders.item_price_includes_vat !== null) fail("orders.item_price_includes_vat");
   }
 

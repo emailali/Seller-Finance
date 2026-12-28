@@ -329,7 +329,7 @@ export interface Reading {
     payouts: { payout_ref: string; paid_on: string | null; amount: string }[];
     /** Null means that nobody knows yet whether the item price includes VAT. Say so next to it. */
     orders: {
-      orders: number; quantity: number; item_price: string; vat: string; item_price_includes_vat: null;
+      orders: number; quantity: number; item_price: string; discount: string | null; vat: string; item_price_includes_vat: null;
     } | null;
     /** Lists such as returns, refunds, reserves and tax invoices. Their amounts are in no other total. */
     side_records: SideTotal[];

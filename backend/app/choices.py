@@ -24,9 +24,11 @@ from app.inspection import Findings, Sheet
 from app.marketplace_accounts import Marketplace
 from app.reports import (
     MAIN_AMOUNTS,
+    ORDER_REPORTS,
     OTHER_NAMES,
     REPORTS,
     SIDE_REPORTS,
+    UNIT_PRICES,
     ReportType,
     best_guess,
     fingerprint,
@@ -116,7 +118,7 @@ def arrange(
                 raise AppError("Say which report the columns belong to.", 422)
             _by_hand(sheet, wanted, choice.columns)
         elif saved := remembered.get(fingerprint(sheet.headers)):
-            _by_hand(sheet, *saved)
+            _by_hand(sheet, saved[0], _better_amount(sheet, *saved))
         elif kind := recognise(sheet.headers) or _good_guess(sheet, marketplace):
             sheet.report, sheet.names = kind, name_columns(kind, sheet.headers)
             _take_the_only_date(sheet, kind)
@@ -130,6 +132,19 @@ def arrange(
         if len(helpers) < len(numbers):
             for number in helpers:
                 found.sheets[number - 1].is_used = False
+
+
+def _better_amount(sheet: Sheet, kind: ReportType, columns: dict[int, str]) -> dict[int, str]:
+    """An older match can have the price of one unit as the amount, next to a column with the value of the whole row."""
+    known = REPORTS[kind].known
+    chosen = next((number for number, field in columns.items() if field == "amount"), None)
+    if kind not in ORDER_REPORTS or not chosen or chosen > len(sheet.headers):
+        return columns
+    if known(sheet.headers[chosen - 1]) not in UNIT_PRICES:
+        return columns
+    names = name_columns(kind, sheet.headers)
+    better = next((i for i, name in enumerate(names, 1) if name and REPORTS[kind].fields[name] == "amount"), chosen)
+    return {number: field for number, field in columns.items() if number not in (chosen, better)} | {better: "amount"}
 
 
 def _good_guess(sheet: Sheet, marketplace: Marketplace) -> ReportType | None:

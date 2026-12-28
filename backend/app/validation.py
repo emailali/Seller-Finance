@@ -152,7 +152,8 @@ class PayoutFound(BaseModel):
 class OrdersFound(BaseModel):
     orders: int
     quantity: int
-    item_price: Money
+    item_price: Money  # the value of all units, before discounts
+    discount: Money | None = None  # apart from it, and never taken off. Null if the report does not say it
     vat: Money
     item_price_includes_vat: None = None  # not known until it is checked on a real export
 
@@ -444,6 +445,8 @@ class Book:
             self._orders.quantity += row.order.quantity
             self._orders.item_price += row.order.item_price
             self._orders.vat += row.order.vat or ZERO
+            if row.order.discount is not None:
+                self._orders.discount = (self._orders.discount or ZERO) + row.order.discount
         if row.side:
             total = self._sides[row.side.kind, row.side.state]
             total[0] += 1

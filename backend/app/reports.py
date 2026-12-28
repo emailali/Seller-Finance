@@ -122,6 +122,11 @@ def _fee(field: str, *headers: str) -> dict[str, str]:
 
 _PARTNER_SKU = _any("marketplace_sku", "partner-sku", "partner-skus", "partner-skus/skus")
 
+# What an orders report can call the money of a row, the best first. Only one of them is read (see `_one_amount`).
+_ORDER_TOTALS = ("gross-order-value", "gross-order-amount", "gross-value", "order-value", "line-total", "gross-amount")
+AFTER_DISCOUNT = ("customer-paid", "customer-paid-amount", "amount-paid-by-customer", "paid-by-customer", "buyer-paid")
+UNIT_PRICES = ("unit-price", "price-per-unit", "unit-selling-price", "price-per-item", "item-unit-price")
+
 REPORTS: dict[ReportType, Report] = {
     "amazon_ae_settlement_v2": Report(
         marketplace="amazon_ae",
@@ -161,7 +166,7 @@ REPORTS: dict[ReportType, Report] = {
             "asin": "other_sku",
             "quantity": "quantity",
             "currency": "currency",
-            "item-price": "amount",
+            **_any("amount", "item-price", *UNIT_PRICES),
             "item-tax": "vat_amount",
             "shipping-price": "shipping_amount",
             "gift-wrap-price": "gift_wrap_amount",
@@ -331,7 +336,8 @@ REPORTS: dict[ReportType, Report] = {
             **_any("order_status", "status", "order-status", "item-status"),
             "quantity": "quantity",
             **_any("currency", "currency", "currency-code"),
-            **_any("amount", "offer-price", "item-price", "selling-price", "price"),
+            **_any("amount", *_ORDER_TOTALS, *AFTER_DISCOUNT),
+            **_any("amount", "offer-price", "item-price", "selling-price", "price", *UNIT_PRICES),
             **_any("shipping_amount", "shipping-price", "shipping-charge"),
             **_any("item_discount", "seller-discount", "coupon-discount"),
         },
@@ -562,6 +568,11 @@ def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
     only for a field that no other column holds, and by one column only."""
     report = REPORTS[kind]
     names = [report.known(header) or "" for header in headers]
+    unit_prices = {}
+    if kind in ORDER_REPORTS:
+        _one_amount(report, names)
+        unit_prices = {i: name for i, name in enumerate(names) if name in UNIT_PRICES}
+        names = ["" if name in UNIT_PRICES else name for name in names]
     held = {report.fields[name] for name in names if name}
     for field_, others in OTHER_NAMES.items():
         if field_ in held or field_ not in report.fields.values():
@@ -575,7 +586,22 @@ def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
         if free:
             names[min(free)[1]] = report.usual_header(field_)
             held.add(field_)
+    if "amount" not in held:  # no column has the money of the whole row
+        for i, name in unit_prices.items():
+            names[i] = name
     return names
+
+
+def _one_amount(report: Report, names: list[str]) -> None:
+    """Keeps the best of several columns with money. An export can have the price of one unit, the value of all units
+    and what the customer paid next to each other."""
+    order = list(report.fields)
+    amounts = [i for i, name in enumerate(names) if name and report.fields[name] == "amount"]
+    for i in sorted(amounts, key=lambda i: order.index(names[i]))[1:]:
+        names[i] = ""
+    if "marketplace_sku" not in (held := {report.fields[name] for name in names if name}) and "other_sku" in held:
+        if "sku" in names and "noon-sku" in names:  # then the plain one is the seller's own
+            names[names.index("sku")] = report.usual_header("marketplace_sku")
 
 
 def best_guess(headers: list[str], marketplace: Marketplace | None) -> tuple[ReportType | None, bool]:
