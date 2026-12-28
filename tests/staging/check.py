@@ -150,6 +150,7 @@ def run() -> None:
         noon_payouts(a)
         without_currency(a)
         unknown_layout(a)
+        order_amounts(a)
         analytics(a, b)
         orders(a, b)
         overview(a, b)
@@ -562,6 +563,31 @@ def unknown_layout(a: Person) -> None:
         a.call("POST", f"{path}/map")
         _, read = a.call("POST", f"{path}/validate")
         check("none of its rows is held", read.get("rows", {}).get("converted") == 1, read)
+    finally:
+        a.call("POST", f"{path}/cancel")
+
+
+def order_amounts(a: Person) -> None:
+    """An order of two units counts with the value of both, and not with the price of one."""
+    status, upload = a.call("POST", UPLOADS)
+    if status != 201:
+        check("an upload for the orders can be started", False, (status, upload))
+        return
+    path = f"{UPLOADS}/{upload['id']}"
+    content = (
+        "Order Number,SKU,Partner SKU,Order Date,Quantity,Unit Price (AED),Gross Order Value (AED),"
+        "Seller Discount (AED),Customer Paid (AED),Order Status,Currency\n"
+        f"N-{uuid.uuid4().hex[:8]},Z1,CUP,2026-01-05,2,50.00,100.00,10.00,90.00,Delivered,AED\n"
+    ).encode()
+    try:
+        a.call("POST", f"{path}/files?file_type=csv", content)
+        a.call("POST", f"{path}/inspect")
+        a.call("POST", f"{path}/identify", {"marketplace_account_id": account(a, "noon")})
+        a.call("POST", f"{path}/map")
+        _, read = a.call("POST", f"{path}/validate")
+        orders = (read.get("converted") or {}).get("orders") or {}
+        found = tuple(orders.get(name) for name in ("quantity", "item_price", "discount"))
+        check("two units of 50.00 are an order of 100.00", found == (2, "100.00", "10.00"), found)
     finally:
         a.call("POST", f"{path}/cancel")
 
