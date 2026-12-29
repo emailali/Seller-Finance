@@ -681,8 +681,9 @@ def orders(a: Person, b: Person) -> None:
     check("its page shows the statement and the refund", right and len(detail["statements"]) == 1, (status, detail))
     status, _ = b.call("GET", one)
     check("B cannot see the order", status == 404, status)
-    refs = [{row["order_ref"] for row in person.call("GET", path)[1]["items"]} for person in (a, b)]
-    check("B sees no order of A", not refs[0] & refs[1], refs)
+    # By account, because two shops can upload the same sample file and then have the same order numbers
+    accounts = [{row["account_id"] for row in person.call("GET", path)[1]["items"]} for person in (a, b)]
+    check("B sees no order of A", bool(accounts[0]) and not accounts[0] & accounts[1], accounts)
     status, _ = Person().call("GET", path)
     check("nobody sees orders without signing in", status == 401, status)
 

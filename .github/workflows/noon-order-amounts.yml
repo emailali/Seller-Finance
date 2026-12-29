@@ -1,0 +1,22 @@
+name: Check Noon order amounts
+
+# Started by hand only. Reads what is saved of Noon orders and changes nothing. Prints no names.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Noon order amounts
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: psql "$MIGRATION_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/checks/noon_order_amounts.sql
