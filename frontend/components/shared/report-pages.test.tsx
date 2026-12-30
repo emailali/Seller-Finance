@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import type { FinanceApi, ReportQuery } from "@/lib/api";
-import type { FeesPage, Payout, PayoutPage, Product, ProductPage } from "@/lib/types";
+import type { FeesPage, Payout, PayoutPage, Product, ProductPage, Reconciliation } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({ api: {} as Record<string, unknown>, role: "owner" }));
 vi.mock("@/lib/api", async (original) => ({
@@ -17,10 +17,11 @@ vi.mock("@/components/session/session-provider", () => ({ useSession: () => ({ o
 
 import { FiltersProvider } from "@/components/layout/filters-provider";
 import { Fees } from "@/components/fees/fees";
+import { MonthCheck } from "@/components/payouts/month-check";
 import { Payouts } from "@/components/payouts/payouts";
 import { Products } from "@/components/products/products";
 import { ApiError } from "@/lib/api";
-import { checkFees, checkPayout, checkPayouts, checkProducts } from "@/lib/contract-reports";
+import { checkFees, checkPayout, checkPayouts, checkProducts, checkReconciliation } from "@/lib/contract-reports";
 
 const payout = (more: Partial<Payout> = {}): Payout => ({
   account_id: "a-1", account: "Main shop", marketplace: "amazon_ae", payout_ref: "S-1", origin: "statement", upload_id: "u-1",
@@ -234,4 +235,50 @@ test("the checks refuse amounts that are not exact, and a result with costs miss
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   assert.equal(checkPayout({ ...payout(), state: "on_the_moon" }).state, "unknown");
   warn.mockRestore();
+});
+
+const month = ({ from, to, marketplace }: ReportQuery, more: Partial<Reconciliation> = {}): Reconciliation => ({
+  period: { from, to }, marketplace, state: "incomplete", problems: 0,
+  statements: [{
+    account_id: "a-1", account: "Main shop", statement_ref: "STMT-1", ended_on: "2026-12-04", is_saved: true, read: "85.00", stated: null,
+    difference: null, held_rows: 0, charged: "15.00", invoiced: null, invoice_difference: null, payout: "cannot_check", invoices: "cannot_check",
+  }],
+  payouts: [], arrived: 0, arrived_amount: "0.00", not_due: 0, not_due_amount: "0.00", bank_until: null, balances: [], orders: null, stock: null, ...more,
+});
+
+test("a check without its report never reads as a pass", async () => {
+  use({ getReconciliation: async (query) => checkReconciliation(month(query)) });
+  show(<MonthCheck />);
+  await screen.findByText("Some checks need a report");
+  // The first check is in the table twice: in its column, and under the number on a phone
+  assert.equal(screen.getAllByText("Cannot be checked").length, 5);
+  assert.equal(screen.queryByText("Matches"), null);
+});
+
+test("the month check says what does not match, and what is not due yet", async () => {
+  const row = { account_id: "a-1", account: "Main shop", bank_ref: null, received: null, received_on: null, by_amount: false };
+  use({ getReconciliation: async (query) => checkReconciliation(month(query, {
+    state: "differs", problems: 2, bank_until: "2026-12-30", not_due: 1, not_due_amount: "45.00",
+    payouts: [
+      { ...row, statement_ref: "STMT-1", amount: "85.00", day: "2026-12-05", is_sent: true, state: "missing" },
+      { ...row, statement_ref: "STMT-2", amount: "45.00", day: "2027-01-03", is_sent: false, state: "not_due" },
+    ],
+    orders: {
+      delivered: 3, on_statements: 2, not_yet: 0, missing: 1, outcome: "differs",
+      items: [{ account: "Main shop", order_ref: "NA7", item_ref: "NA7-1", delivered_on: "2026-12-03" }],
+    },
+  })) });
+  show(<MonthCheck />);
+  await screen.findByText("Something does not match");
+  screen.getByText("Not at the bank");
+  screen.getByText("Not due yet");
+  screen.getByText("NA7-1");
+});
+
+test("the month check stays away without any report", async () => {
+  const asked = vi.fn(async (query: ReportQuery) => checkReconciliation(month(query, { state: "empty", statements: [] })));
+  use({ getReconciliation: asked });
+  show(<MonthCheck />);
+  await waitFor(() => assert.ok(asked.mock.calls.length > 0));
+  assert.equal(screen.queryByText("Month check"), null);
 });

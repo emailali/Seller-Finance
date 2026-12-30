@@ -251,7 +251,7 @@ class OrderRow:
     other_sku: str | None
     quantity: int
     sold_on: date
-    price: Decimal
+    price: Decimal | None  # null if the export has no amounts
     status: str
     shipping: Decimal | None
     discount: Decimal | None
@@ -478,14 +478,14 @@ def charged_of(item: Item, marketplace: str) -> Charged | None:
                 marketplace_paid=paid,
                 buyer_paid=products + shipping + vat - rebates if is_split and not has_refund else None,
             )
-        if not item.orders:
+        if all(order.price is None for order in item.orders):
             return None
 
         def total(values: list[Decimal | None]) -> Decimal | None:
             known = [value for value in values if value is not None]
             return sum(known, ZERO) if known else None
 
-        price = sum((order.price for order in item.orders), ZERO)
+        price = total([order.price for order in item.orders]) or ZERO
         charge, discount = (
             total([order.shipping for order in item.orders]), total([order.discount for order in item.orders])
         )  # fmt: skip
@@ -536,7 +536,9 @@ class View:
                 is_partly_refunded=bool(refund) and -refund < item.amount("sale"),
                 match=match_of(item),
                 match_reasons=sorted(item.reasons),
-                order_price=sum((order.price for order in item.orders), ZERO) if item.orders else None,
+                order_price=sum((order.price or ZERO for order in item.orders), ZERO)
+                if any(order.price is not None for order in item.orders)
+                else None,
                 net_in_range=item.amount(only=self.in_range),
                 net_total=item.amount(),
                 refund_total=refund,
@@ -648,13 +650,23 @@ class _Loader:
             **asked,
         )
         lines = self._ask(
-            f"""select statement_id, order_ref, marketplace_sku as sku, line_type, fee_name,
+            f"""with parcel as (  -- a shipment with one product, so a fee for the shipment is of that product
+                  select statement_id, awb_ref, min(marketplace_sku) as sku from app.statement_lines
+                  where organization_id = %(organization)s and statement_id = any(%(statements)s)
+                    and awb_ref is not null and {_PLAIN.format("order_ref")} = any(%(refs)s)
+                  group by 1, 2 having count(distinct marketplace_sku) = 1
+                ), line as (
+                  select l.*, coalesce(l.marketplace_sku, p.sku) as code from app.statement_lines l
+                  left join parcel p on p.statement_id = l.statement_id and p.awb_ref = l.awb_ref
+                  where l.organization_id = %(organization)s and l.statement_id = any(%(statements)s)
+                    and {_PLAIN.format("l.order_ref")} = any(%(refs)s)
+                )
+                select statement_id, order_ref, code as sku, line_type, fee_name,
                   sum(amount_inc_vat) as amount, min(posted_on) as first_on, max(posted_on) as last_on,
                   coalesce(vat_source = 'derived', false) as derived, amount_ex_vat is null as is_open,
                   sum(amount_ex_vat) as net,
                   sum(amount_inc_vat - round(amount_inc_vat / (1 + %(rate)s::numeric), 2)) as possible_vat
-                from app.statement_lines where organization_id = %(organization)s
-                  and statement_id = any(%(statements)s) and {_PLAIN.format("order_ref")} = any(%(refs)s)
+                from line
                 group by 1, 2, 3, 4, 5, derived, is_open, amount_inc_vat < 0 order by 1, 2, 3, 4, 5""",
             rate=STANDARD_RATE,
             **asked,
@@ -747,6 +759,7 @@ class _Loader:
             """select kind, state, count(*) as rows, coalesce(sum(amount), 0) as amount,
                  count(*) filter (where amount is null) as rows_without_amount
                from app.side_records where organization_id = %(organization)s and superseded_at is null
+                 and kind not in ('statement_total', 'balance', 'stock_count')
                  and marketplace_account_id = any(%(accounts)s)
                  and (state = 'pending' or happened_on between %(start)s and %(end)s)
                group by 1, 2""",

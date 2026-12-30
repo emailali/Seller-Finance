@@ -1,11 +1,11 @@
 import {
-  BALANCES, COST_STATES, DATA_STATUSES, DEDUCTIONS, EXPECTED_FROM, PAYOUT_ORIGINS, PAYOUT_STATES, SELLER_MARKETPLACES,
+  ARRIVALS, BALANCES, CHECK_OUTCOMES, COST_STATES, DATA_STATUSES, DEDUCTIONS, EXPECTED_FROM, PAYOUT_ORIGINS, PAYOUT_STATES, SELLER_MARKETPLACES,
   SIDE_STATES,
 } from "./codes.ts";
 import {
   amount, checkFigure, count, day, fail, flag, known, list, object, oneOf, orNull, text, type Json,
 } from "./contract.ts";
-import type { FeesPage, Payout, PayoutPage, ProductCost, ProductPage } from "./types.ts";
+import type { FeesPage, Payout, PayoutPage, ProductCost, ProductPage, Reconciliation } from "./types.ts";
 
 /** The checks of the Payouts, Fees and Products pages. See contract.ts for what they are for. */
 function percent(value: unknown, field: string) {
@@ -68,6 +68,63 @@ export function checkPayouts(value: unknown): PayoutPage {
   }
   count(body.planned_total, "planned_total", 0);
   return value as PayoutPage;
+}
+
+export function checkReconciliation(value: unknown): Reconciliation {
+  const body = object(value, "reconciliation");
+  const period = object(body.period, "period");
+  for (const key of ["from", "to"]) day(period[key], `period.${key}`);
+  oneOf(body.marketplace, ["all", ...SELLER_MARKETPLACES], "marketplace");
+  oneOf(body.state, ["empty", "differs", "incomplete", "matches"], "state");
+  for (const key of ["problems", "arrived", "not_due"]) count(body[key], key, 0);
+  for (const key of ["arrived_amount", "not_due_amount"]) amount(body[key], key);
+  orNull(body.bank_until, day, "bank_until");
+  for (const part of list(body.statements, "statements")) {
+    const row = object(part, "statements");
+    for (const key of ["account_id", "account", "statement_ref"]) text(row[key], `statements.${key}`);
+    day(row.ended_on, "statements.ended_on");
+    flag(row.is_saved, "statements.is_saved");
+    count(row.held_rows, "statements.held_rows", 0);
+    for (const key of ["read", "stated", "difference", "charged", "invoiced", "invoice_difference"]) orNull(row[key], amount, `statements.${key}`);
+    // An outcome that this page does not know must never read as a pass
+    for (const key of ["payout", "invoices"]) known(row, key, CHECK_OUTCOMES, "cannot_check", `statements.${key}`);
+  }
+  for (const part of list(body.payouts, "payouts")) {
+    const row = object(part, "payouts");
+    for (const key of ["account_id", "account"]) text(row[key], `payouts.${key}`);
+    for (const key of ["statement_ref", "bank_ref"]) orNull(row[key], text, `payouts.${key}`);
+    amount(row.amount, "payouts.amount");
+    day(row.day, "payouts.day");
+    for (const key of ["is_sent", "by_amount"]) flag(row[key], `payouts.${key}`);
+    known(row, "state", ARRIVALS, "unknown", "payouts.state");
+    orNull(row.received, amount, "payouts.received");
+    orNull(row.received_on, day, "payouts.received_on");
+  }
+  for (const part of list(body.balances, "balances")) {
+    const row = object(part, "balances");
+    for (const key of ["account_id", "account"]) text(row[key], `balances.${key}`);
+    for (const key of ["opening", "closing", "calculated", "difference"]) orNull(row[key], amount, `balances.${key}`);
+    known(row, "outcome", CHECK_OUTCOMES, "cannot_check", "balances.outcome");
+  }
+  if (body.orders !== null) {
+    const orders = object(body.orders, "orders");
+    for (const key of ["delivered", "on_statements", "not_yet", "missing"]) count(orders[key], `orders.${key}`, 0);
+    known(orders, "outcome", CHECK_OUTCOMES, "cannot_check", "orders.outcome");
+    for (const part of list(orders.items, "orders.items")) {
+      const item = object(part, "orders.items");
+      for (const key of ["account", "order_ref"]) text(item[key], `orders.items.${key}`);
+      orNull(item.item_ref, text, "orders.items.item_ref");
+      day(item.delivered_on, "orders.items.delivered_on");
+    }
+  }
+  if (body.stock !== null) {
+    const stock = object(body.stock, "stock");
+    for (const key of ["payments", "on_statements"]) count(stock[key], `stock.${key}`, 0);
+    for (const key of ["units_lost", "units_found"]) if (stock[key] !== null) count(stock[key], `stock.${key}`, 0);
+    for (const key of ["amount", "amount_on_statements", "difference"]) amount(stock[key], `stock.${key}`);
+    known(stock, "outcome", CHECK_OUTCOMES, "cannot_check", "stock.outcome");
+  }
+  return value as Reconciliation;
 }
 
 export function checkFees(value: unknown): FeesPage {

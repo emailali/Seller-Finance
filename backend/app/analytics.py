@@ -27,7 +27,7 @@ from app.expenses import BusinessDate
 from app.lines import LineType
 from app.marketplace_accounts import Marketplace
 from app.money import Money, money_context, to_money
-from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType
+from app.reports import COST_LISTS, ORDER_REPORTS, SIDE_REPORTS, ReportType
 from app.sessions import CurrentMember
 from app.vat import STANDARD_RATE
 
@@ -268,6 +268,7 @@ class Source:
     start: date | None
     end: date
     stated: Decimal | None = None
+    is_stated_by_account: bool = False  # the total is on the statement of account, and not on the statement itself
     not_counted: NotCounted | None = None
     gross: Decimal = ZERO
     net: Decimal = ZERO
@@ -399,6 +400,13 @@ def meaning(marketplace: str, line_type: str, name: str | None, amount: Decimal)
     return _deduction(line_type, words) or "sale"
 
 
+# Amazon's and Noon's names for what they pay for lost and damaged stock, and for corrections of it
+_FOR_LOST_STOCK = {key(name) for name in ("WAREHOUSE_DAMAGE", "WAREHOUSE_LOST", "Lost/Found inventory fee")} | {
+    key(name)
+    for name in ("Damaged inventory fee", "Lost RTV fee", "Recon Adjustment fee", "Forced dispute fee adjustment")
+}
+
+
 def _deduction(line_type: str, words: str) -> DeductionKey | None:
     """None for the sale of a product. An amount that raises the payout is a deduction below zero."""
     if line_type == "sale":
@@ -410,7 +418,7 @@ def _deduction(line_type: str, words: str) -> DeductionKey | None:
     if line_type == "adjustment":
         if words == "shippingcredit":
             return "shipping_credits"
-        if "reimburs" in words or words in ("warehousedamage", "warehouselost"):
+        if "reimburs" in words or words in _FOR_LOST_STOCK:
             return "reimbursements"
         return "penalties" if "penalt" in words else "adjustments"
     if line_type == "unmapped":
@@ -454,7 +462,7 @@ def choose(sources: Iterable[Source]) -> None:
             if source.kind in ORDER_REPORTS:
                 source.not_counted = "orders"
             else:
-                source.not_counted = "side_list" if source.kind in SIDE_REPORTS else "no_statement"
+                source.not_counted = "side_list" if source.kind in SIDE_REPORTS + COST_LISTS else "no_statement"
     for source in sorted((s for s in sources if s.counts and s.kind in order), key=lambda s: order[s.kind]):
         same_days = (
             other
@@ -821,10 +829,20 @@ def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: 
                 own.converted_rows += 1
         elif own and row["report_type"] == "noon_transactions":
             own.converted_rows += 1  # a payout is a row of this export, and none of its lines
+    totals = {
+        (row["marketplace_account_id"], row["statement_ref"]): row["amount"]
+        for row in cursor.execute(
+            """select marketplace_account_id, statement_ref, sum(amount) as amount from app.side_records
+               where organization_id = %s and kind = 'statement_total' and superseded_at is null group by 1, 2""",
+            [organization_id],
+        )
+    }
     confirmed = confirmed_at_bank(cursor, organization_id)
     for source in by_id.values():
         if source.kind in ("noon_statement_report", "noon_statement_detail") and source.ref:
             source.listed_payout = listed.get((source.account_id, source.ref))
+            if source.stated is None and (total := totals.get((source.account_id, source.ref))) is not None:
+                source.stated, source.is_stated_by_account = total, True
         if source.ref and source.is_one_deposit:
             source.bank = confirmed.get((source.account_id, payout_number(source.kind, source.ref)))
 

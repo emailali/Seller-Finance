@@ -14,6 +14,13 @@ export function todayInUae(now = new Date()): string {
 
 export const addDays = (iso: string, days: number) => toIso(toUtc(iso) + days * DAY);
 export const startOfMonth = (iso: string) => `${iso.slice(0, 7)}-01`;
+/** The whole months of these days. Null without any day. */
+export function monthsOf(days: string[]): Period | null {
+  const sorted = days.toSorted();
+  const last = sorted.at(-1);
+  if (!last) return null;
+  return { from: startOfMonth(sorted[0]), to: addDays(startOfMonth(addDays(startOfMonth(last), 31)), -1) };
+}
 export const daysInPeriod = ({ from, to }: Period) => (toUtc(to) - toUtc(from)) / DAY + 1;
 export const isInPeriod = (iso: string, { from, to }: Period) => iso >= from && iso <= to;
 /** Dated after today in the UAE, so not an actual cost yet. */

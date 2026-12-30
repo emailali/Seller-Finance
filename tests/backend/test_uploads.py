@@ -140,7 +140,7 @@ def test_the_list_shows_open_uploads_first_and_the_limits(owner_browser):
     cancel(owner_browser, new)
     body = owner_browser.get(PATH).json()
     assert [upload["id"] for upload in body["uploads"]] == [old, new]
-    assert body["limits"] == {"max_file_bytes": 20 * 1024 * 1024, "max_files": 10, "file_types": ["csv", "xlsx"]}
+    assert body["limits"] == {"max_file_bytes": 20 * 1024 * 1024, "max_files": 20, "file_types": ["csv", "xlsx"]}
 
 
 # Size
@@ -245,23 +245,23 @@ def test_a_compressed_request_is_refused(owner_browser):
 # How much and how fast
 
 
-def test_ten_files_in_one_upload(owner_browser):
+def test_twenty_files_in_one_upload(owner_browser):
     upload = start(owner_browser)
-    for number in range(10):
+    for number in range(uploads.MAX_FILES):
         assert send(owner_browser, upload, CSV + str(number).encode()).status_code == 201
-    refused(send(owner_browser, upload, CSV + b"one more"), 409, "at most 10 files")
+    refused(send(owner_browser, upload, CSV + b"one more"), 409, "at most 20 files")
     assert send(owner_browser, upload, CSV + b"3").status_code == 200, "a retry is not a new file"
 
 
-def test_ten_open_uploads(owner_browser):
-    opened = [start(owner_browser) for _ in range(10)]
-    refused(owner_browser.post(PATH), 409, "10 open uploads")
+def test_twenty_open_uploads(owner_browser):
+    opened = [start(owner_browser) for _ in range(uploads.MAX_OPEN_UPLOADS)]
+    refused(owner_browser.post(PATH), 409, "20 open uploads")
     cancel(owner_browser, opened[0])
     start(owner_browser)
 
 
 def test_the_last_place_goes_to_one_of_several_requests(owner_browser):
-    for _ in range(9):
+    for _ in range(uploads.MAX_OPEN_UPLOADS - 1):
         start(owner_browser)
     with ThreadPoolExecutor(4) as pool:
         statuses = sorted(answer.status_code for answer in pool.map(owner_browser.post, [PATH] * 4))

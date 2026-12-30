@@ -10,7 +10,7 @@ owner, and real seller data may not enter before the first three are done.
 | Days 1 to 29 of the plan | Done and live on staging |
 | Technical lines of Gate S | 11 of 11 passed, evidence in `SECURITY_REVIEW.md` |
 | Gate S | **Not passed.** The reviewer's sign-off is open |
-| Check of real marketplace files | **Open**, 9 questions |
+| Check of real marketplace files | **Open**, 11 questions |
 | Production | **Does not exist yet.** The addresses in use belong to staging |
 
 While Gate S is open, the app keeps saying that the removal of raw files is planned, and the tests hold that wording in place.
@@ -18,7 +18,7 @@ While Gate S is open, the app keeps saying that the removal of raw files is plan
 ## Before real seller data
 
 - [ ] **Security reviewer signs off.** Give them `SECURITY_REVIEW.md` and `SECURITY_THREAT_MODEL.md`. Name and date: ______________________
-- [ ] **Compare real exports**, from your own accounts, with the 9 questions under "Open checks on a live export" in
+- [ ] **Compare real exports**, from your own accounts, with the 11 questions under "Open checks on a live export" in
   `IMPLEMENTATION_TRACKER.md`. Do it on your computer. The files hold buyer data, so none may be uploaded or sent to anybody.
 - [ ] **Decide on production:** its addresses, where the data may be kept, and paid plans:
   - Render: a paid instance for both services. A sleeping free one stops the cleanup and tells Google to stay away.

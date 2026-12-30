@@ -198,7 +198,34 @@ class Table:
         best = max(rows, key=names, default=(0, {}))
         if names(best) >= KNOWN_NAMES:
             return best
+        if balance := _header_of_a_balance(rows):
+            return balance
         return max(rows, key=lambda row: len(row[1]), default=(0, {}))
+
+
+def _header_of_a_balance(rows: list[tuple[int, dict[int, str]]]) -> tuple[int, dict[int, str]] | None:
+    """A balance names its lines in the first column, and nothing in the header above them. It gets a name here."""
+    if len({meaning(cells.get(1, "")[:SHOWN_CHARACTERS]) for _, cells in rows} & _BALANCE_LINES) < KNOWN_NAMES:
+        return None
+    start = next(i for i, (_, cells) in enumerate(rows) if meaning(cells.get(1, "")) in _BALANCE_LINES)
+    if start and "total" in {meaning(cell) for place, cell in rows[start - 1][1].items() if place > 1}:
+        number, cells = rows[start - 1]
+        return number, cells | {1: _BALANCE_LINE}
+    return None
+
+
+_BALANCE_LINE = "Balance line"
+_BALANCE_LINES = {meaning(name) for name in ("Opening Balance", "Net Proceeds", "Payouts", "Closing Balance")}
+
+
+def _says_aed(rows: list[tuple[int, dict[int, Any]]], header: int, texts: dict[int, str]) -> bool:
+    """Whether a line above the table says "Currency: AED". No other word of those lines leaves this process."""
+    for number, cells in rows:
+        if number < header:
+            words_ = [(texts[cell] if isinstance(cell, int) else cell).strip().casefold() for cell in cells.values()]
+            if words_[-1:] == ["aed"] and words_[0].startswith("currency") or words_ == ["currency: aed"]:
+                return True
+    return False
 
 
 _PRICE = re.compile(
@@ -250,6 +277,7 @@ def _describe(
         "headers": [names.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, width + 1)],
         "looks_like": [_looks_like(columns[place]) for place in columns],
         "formula_cells": formulas,
+        "says_aed": _says_aed(table.first, number, texts or {}),
     }
 
 

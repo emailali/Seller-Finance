@@ -16,6 +16,7 @@ from typing import Literal, get_args
 
 from app.inspect_worker import meaning as meaning
 from app.inspect_worker import normal as normal
+from app.inspect_worker import words
 from app.marketplace_accounts import Marketplace
 
 ReportType = Literal[
@@ -33,6 +34,10 @@ ReportType = Literal[
     "payout_schedule",
     "uae_fee_tax_invoice",
     "bank_statement",
+    "noon_statement_of_account",
+    "noon_fee_documents",
+    "noon_stock_report",
+    "product_costs",
 ]
 # What the buyers ordered. It holds no statement.
 ORDER_REPORTS: tuple[ReportType, ...] = ("amazon_ae_all_orders", "noon_orders")
@@ -44,16 +49,23 @@ SIDE_REPORTS: tuple[ReportType, ...] = (
     "payout_schedule",
     "uae_fee_tax_invoice",
     "bank_statement",
+    "noon_statement_of_account",
+    "noon_fee_documents",
+    "noon_stock_report",
 )
+# What a unit costs the seller. No marketplace makes it, and it says nothing about a day or an order.
+COST_LISTS: tuple[ReportType, ...] = ("product_costs",)
 
 
 @dataclass(frozen=True)
 class Report:
     marketplace: Marketplace | None  # None if it can be of either
     title: str
-    signature: frozenset[str]  # a sheet with a column for each of these fields is this report
+    signature: frozenset[str]  # a sheet with a column for each of these fields is this report. Empty if only layouts do
     fields: dict[str, str]  # header to allowlisted field. Headers with the same field are other names for one column
     optional: frozenset[str] = frozenset()  # fields
+    # Sheets of this report that look different from each other. Each has the known headers that tell it, all of them.
+    layouts: tuple[frozenset[str], ...] = ()
     _by_meaning: dict[str, str] = field(init=False, default_factory=dict)
     _in_one_word: dict[str, str] = field(init=False, default_factory=dict)
 
@@ -91,6 +103,14 @@ class Report:
             for field in dict.fromkeys(self.fields.values())
         }
 
+    def is_layout(self, headers: list[str]) -> bool:
+        names = {self.known(header) for header in headers}
+        return any(layout <= names for layout in self.layouts)
+
+    def is_found_in(self, headers: list[str]) -> bool:
+        found = self.found(headers)
+        return bool(self.signature) and all(found[field] for field in self.signature) or self.is_layout(headers)
+
     def usual_header(self, field: str) -> str:
         return next(header for header, known in self.fields.items() if known == field)
 
@@ -126,6 +146,21 @@ _PARTNER_SKU = _any("marketplace_sku", "partner-sku", "partner-skus", "partner-s
 _ORDER_TOTALS = ("gross-order-value", "gross-order-amount", "gross-value", "order-value", "line-total", "gross-amount")
 AFTER_DISCOUNT = ("customer-paid", "customer-paid-amount", "amount-paid-by-customer", "paid-by-customer", "buyer-paid")
 UNIT_PRICES = ("unit-price", "price-per-unit", "unit-selling-price", "price-per-item", "item-unit-price")
+
+# What a cost list can call the full cost of one unit, the best first. The cost of one part, such as freight, is none.
+_UNIT_COSTS = (
+    *(
+        "landed-unit-cost",
+        "landed-cost",
+        "landed-unit-cost-(aed,-excl.-vat)",
+        "landed-cost-per-unit",
+        "total-unit-cost",
+    ),
+    *("unit-cost", "cost-per-unit", "cost-of-goods", "cogs", "cost-price", "product-cost", "item-cost", "cost"),
+    *("purchase-price", "purchase-cost", "supplier-cost"),
+)
+# inspect_worker.py gives this name to the first column of a balance, whose rows are "Opening Balance" and so on
+BALANCE_LINE = "balance-line"
 
 REPORTS: dict[ReportType, Report] = {
     "amazon_ae_settlement_v2": Report(
@@ -188,6 +223,10 @@ REPORTS: dict[ReportType, Report] = {
             "item-nr": "item_ref",
             **_any("transaction_ref", "reference-number", "reference-nr"),
             **_PARTNER_SKU,
+            **_any("other_sku", "sku", "noon-sku"),  # for a row without the seller's own code
+            **_any("awb_ref", "awb-nr", "awb"),  # some fees are for a shipment, and name no product
+            "id-partner": "partner_ref",
+            "shipped-date": "shipped_on",
             "fee-name": "fee_name",
             "item-status": "order_status",
             "ordered-date": "ordered_on",
@@ -203,6 +242,7 @@ REPORTS: dict[ReportType, Report] = {
             "other-amounts": "other_amount",
             "total-payment": "net_amount",
         },
+        optional=frozenset({"other_sku", "awb_ref", "partner_ref", "shipped_on"}),
     ),
     # https://helpcenter.noon.partners/en/category/finance-and-payments/understanding-the-transaction-view
     # The other names were noted by the product owner. Payouts and balance transfers are rows of this report too.
@@ -332,7 +372,11 @@ REPORTS: dict[ReportType, Report] = {
             **_any("order_ref", "order-nr", "order-number", "order-id"),
             **_PARTNER_SKU,
             **_any("other_sku", "noon-sku", "sku"),
-            **_any("posted_at", "order-date", "ordered-date", "order-timestamp", "ordered-on"),
+            **_any("posted_at", "order-date", "ordered-date", "order-timestamp", "ordered-on", "order-placed-at"),
+            **_any("item_ref", "item-nr", "item-number", "order-item-id"),
+            **_any("awb_ref", "awb-nr", "awb"),
+            **_any("delivered_on", "delivered-at", "delivered-date"),
+            "id-partner": "partner_ref",
             **_any("order_status", "status", "order-status", "item-status"),
             "quantity": "quantity",
             **_any("currency", "currency", "currency-code"),
@@ -341,7 +385,10 @@ REPORTS: dict[ReportType, Report] = {
             **_any("shipping_amount", "shipping-price", "shipping-charge"),
             **_any("item_discount", "seller-discount", "coupon-discount"),
         },
-        optional=frozenset({"other_sku", "quantity", "shipping_amount", "item_discount"}),
+        optional=frozenset({"other_sku", "quantity", "shipping_amount", "item_discount"})
+        | {"item_ref", "awb_ref", "delivered_on", "partner_ref"},
+        # One export has a row for each item, and no amounts. Its names are from a third-party list of fields.
+        layouts=(frozenset({"order-nr", "item-nr", "item-status", "order-placed-at"}),),
     ),
     # The next two are lists that sellers and tools keep, with the usual names of their columns. The log comes before
     # Amazon's returns report, which has no amounts.
@@ -444,13 +491,98 @@ REPORTS: dict[ReportType, Report] = {
         signature=frozenset({"happened_on", "credit_amount"}),
         fields={
             **_any("happened_on", "transaction-date", "value-date", "posting-date", "booking-date"),
-            **_any("record_ref", "reference-number", "reference", "transaction-reference", "bank-reference"),
+            **_any("record_ref", "bank-transaction-id", "transaction-id", "reference-number", "reference"),
+            **_any("record_ref", "transaction-reference", "bank-reference"),
             **_any("credit_amount", "credit-amount-(money-in)", "credit", "credit-amount", "money-in", "paid-in"),
             **_any("debit_amount", "debit-amount-(money-out)", "debit", "debit-amount", "money-out", "paid-out"),
             "amount": "amount",
             **_any("currency", "currency", "currency-code"),
         },
         optional=frozenset({"record_ref", "debit_amount", "amount"}),
+    ),
+    # The month in several sheets: the total of each statement, the payouts, and the balance. It repeats money that the
+    # statements hold line by line, so it only checks them. Sheet names and layouts are not confirmed.
+    "noon_statement_of_account": Report(
+        marketplace="noon",
+        title="Noon statement of account (layout not confirmed)",
+        signature=frozenset(),
+        fields={
+            **_any("record_ref", "reference-number", "bank-transaction-id"),
+            **_any("happened_on", "date", "initiation-date"),
+            "transaction-type": "record_kind",
+            "statement-number": "statement_ref",
+            "net-proceeds": "sale_amount",
+            "fees": "fee_total",
+            **_any("amount", "total", "transferred-amount"),
+            BALANCE_LINE: "fee_name",
+        },
+        layouts=(
+            frozenset({"reference-number", "transaction-type", "net-proceeds", "fees", "total"}),
+            frozenset({"statement-number", "initiation-date", "transferred-amount", "bank-transaction-id"}),
+            frozenset({BALANCE_LINE, "total"}),
+        ),
+    ),
+    # A list of the documents, and the lines of each. The lines count if the file has them.
+    "noon_fee_documents": Report(
+        marketplace="noon",
+        title="Noon fee invoices and credit notes (layout not confirmed)",
+        signature=frozenset(),
+        fields={
+            **_any("record_ref", "document", "document-number"),
+            "document-type": "record_kind",
+            **_any("statement_ref", "transaction", "statement-number"),
+            **_any("happened_on", "date", "statement-date"),
+            "description": "reason",
+            "e-invoicing-status": "record_status",
+            **_any("amount_ex_vat", "amount-excl.-vat", "amount-excluding-vat"),
+            "vat-amount": "vat_amount",
+            **_any("amount", "total-amount", "total-incl.-vat"),
+        },
+        layouts=(
+            frozenset({"document", "transaction", "total-amount", "e-invoicing-status"}),
+            frozenset({"document-number", "document-type", "statement-number", "vat-amount", "total-incl.-vat"}),
+        ),
+    ),
+    # What Noon paid for lost and damaged stock, and the units that it counted.
+    "noon_stock_report": Report(
+        marketplace="noon",
+        title="Noon stock reconciliation (layout not confirmed)",
+        signature=frozenset(),
+        fields={
+            "statement-number": "statement_ref",
+            "reference-number": "record_ref",
+            "fee-type": "reason",
+            **_PARTNER_SKU,
+            **_any("other_sku", "sku", "noon-sku"),
+            **_any("barcode", "pbarcode", "p-barcode"),
+            "recon-month": "period_month",
+            "quantity": "quantity",
+            "amount": "amount",
+            "currency": "currency",
+            "id-partner": "partner_ref",
+            "warehouse-code": "record_kind",
+            "opening-stock": "units_opening",
+            "lost-and-found": "units_lost",
+            "closing-stock": "units_closing",
+        },
+        layouts=(
+            frozenset({"opening-stock", "lost-and-found", "closing-stock"}),
+            frozenset({"statement-number", "reference-number", "fee-type", "recon-month", "amount"}),
+        ),
+    ),
+    # The last one, because a sheet with a date or an order is something else (see `is_cost_list`).
+    "product_costs": Report(
+        marketplace=None,
+        title="Product costs",
+        signature=frozenset({"unit_cost"}),
+        fields={
+            **_any("marketplace_sku", "seller-sku", "partner-sku", "merchant-sku", "msku", "sku"),
+            **_any("other_sku", "noon-sku", "asin"),
+            **_any("barcode", "barcode", "ean", "pbarcode"),
+            **_any("unit_cost", *_UNIT_COSTS),
+            **_any("currency", "currency", "currency-code"),
+        },
+        optional=frozenset({"marketplace_sku", "other_sku", "barcode", "currency"}),
     ),
 }
 assert set(REPORTS) == set(get_args(ReportType))
@@ -521,6 +653,7 @@ OTHER_NAMES: dict[str, tuple[str, ...]] = {
     "record_kind": ("type", "kind", "document-type"),
     "reason": ("reason", "comment", "description"),
     "credit_amount": ("credit", "credits", "deposit", "deposits", "money-in", "credit-aed", "amount-credited"),
+    "awb_ref": ("awb", "awb-number", "airway-bill", "tracking-number"),
     "debit_amount": ("debit", "debits", "withdrawal", "withdrawals", "money-out", "debit-aed"),
 }
 KNOWN_HEADERS = sorted(
@@ -539,13 +672,17 @@ NEEDED: dict[ReportType, tuple[tuple[str, ...], ...]] = {
     "noon_statement_report": (("net_amount", "sale_amount"), ("order_ref", "statement_ref", "line_type")),
     "noon_payout_summary": (("payout_amount",), ("payout_ref", "paid_on")),
     "settlement_overview": (("net_amount",), ("statement_ref", "statement_date", "period_end", "paid_on")),
-    "noon_orders": (("order_ref",), ("posted_at",), ("amount",)),
+    "noon_orders": (("order_ref",), ("posted_at",), ("amount", "item_ref")),
     "amazon_fba_returns": (("order_ref",), ("happened_on",)),
     "amazon_fba_reimbursements": (("happened_on",), ("amount",)),
     "refund_log": (("happened_on",), ("amount", "record_status"), ("order_ref", "record_ref")),
     "payout_schedule": (("happened_on",), ("amount",)),
     "uae_fee_tax_invoice": (("happened_on",), ("amount",)),
     "bank_statement": (("happened_on",), ("credit_amount", "amount")),
+    "noon_statement_of_account": (("amount",), ("record_ref", "statement_ref", "fee_name")),
+    "noon_fee_documents": (("record_ref",), ("happened_on",), ("amount",)),
+    "noon_stock_report": (("amount", "units_lost"), ("record_ref", "barcode")),
+    "product_costs": (("marketplace_sku", "other_sku"), ("unit_cost",)),
 }
 assert set(NEEDED) == set(REPORTS)
 
@@ -569,6 +706,10 @@ def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
     report = REPORTS[kind]
     names = [report.known(header) or "" for header in headers]
     unit_prices = {}
+    if kind in COST_LISTS:
+        _keep_the_best(report, names, "unit_cost")
+    if kind == "bank_statement":  # the day of the transaction, and not the day that counts for interest
+        _keep_the_best(report, names, "happened_on")
     if kind in ORDER_REPORTS:
         _one_amount(report, names)
         unit_prices = {i: name for i, name in enumerate(names) if name in UNIT_PRICES}
@@ -595,13 +736,26 @@ def name_columns(kind: ReportType, headers: list[str]) -> list[str]:
 def _one_amount(report: Report, names: list[str]) -> None:
     """Keeps the best of several columns with money. An export can have the price of one unit, the value of all units
     and what the customer paid next to each other."""
-    order = list(report.fields)
-    amounts = [i for i, name in enumerate(names) if name and report.fields[name] == "amount"]
-    for i in sorted(amounts, key=lambda i: order.index(names[i]))[1:]:
-        names[i] = ""
+    _keep_the_best(report, names, "amount")
     if "marketplace_sku" not in (held := {report.fields[name] for name in names if name}) and "other_sku" in held:
         if "sku" in names and "noon-sku" in names:  # then the plain one is the seller's own
             names[names.index("sku")] = report.usual_header("marketplace_sku")
+
+
+def _keep_the_best(report: Report, names: list[str], field: str) -> None:
+    order = list(report.fields)
+    found = [i for i, name in enumerate(names) if name and report.fields[name] == field]
+    for i in sorted(found, key=lambda i: order.index(names[i]))[1:]:
+        names[i] = ""
+
+
+def is_cost_list(headers: list[str]) -> bool:
+    """A product code and a cost for one unit. With a date, an order or a statement, it is a list of something else."""
+    others = {"date", "order", "statement", "invoice", "settlement", "payout", "quantity", "qty"}
+    return not any(others.intersection(words(header)) for header in headers) and has_needed(
+        "product_costs",
+        {REPORTS["product_costs"].fields[name] for name in name_columns("product_costs", headers) if name},
+    )
 
 
 def best_guess(headers: list[str], marketplace: Marketplace | None) -> tuple[ReportType | None, bool]:
@@ -610,6 +764,8 @@ def best_guess(headers: list[str], marketplace: Marketplace | None) -> tuple[Rep
     best: tuple[tuple[bool, int, int], ReportType] | None = None
     for place, (kind, report) in enumerate(REPORTS.items()):
         if report.marketplace and marketplace and report.marketplace != marketplace:
+            continue
+        if not report.signature or (kind in COST_LISTS and not is_cost_list(headers)):
             continue
         fields = {report.fields[name] for name in name_columns(kind, headers) if name}
         lacking = len(report.signature - fields)
@@ -623,8 +779,7 @@ def best_guess(headers: list[str], marketplace: Marketplace | None) -> tuple[Rep
 
 def recognise(headers: list[str]) -> ReportType | None:
     for kind, report in REPORTS.items():
-        found = report.found(headers)
-        if all(found[field] for field in report.signature):
+        if report.is_found_in(headers) and (kind not in COST_LISTS or is_cost_list(headers)):
             return kind
     return None
 
@@ -644,6 +799,8 @@ def field_of(kind: ReportType, header: str) -> str | None:
 def missing(kind: ReportType, headers: list[str]) -> list[str]:
     """Shown to the person. The rows are still read, and those that need the column are held for review."""
     report = REPORTS[kind]
+    if report.is_layout(headers):  # another sheet or export of this report has the others
+        return []
     return [
         report.usual_header(field)
         for field, names in report.found(headers).items()

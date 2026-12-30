@@ -56,6 +56,8 @@ converted into a line of the type `unmapped` and no longer held, so the payout i
 - The meaning of an Amazon line comes from three columns together: `transaction-type`, `amount-type` and `amount-description`.
 - A Noon row holds several amounts. Validate must check that they add up to the row's own total, so that an amount in a column that
   was dropped is noticed.
+- Noon's payments for lost and damaged stock, and corrections of them, are reimbursements. A row of a delivered item whose net proceeds are
+  negative is a partial refund, whatever its label (D44). A live export must confirm both.
 - Noon's statement detail report states its fees without VAT and gives the VAT as separate lines. Real transactions exports can say
   "including VAT" in the header instead. The stored mapping keeps the header that was found, so Validate can tell. It never guesses.
 

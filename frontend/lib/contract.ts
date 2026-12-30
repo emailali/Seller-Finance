@@ -290,6 +290,7 @@ export function checkIdentification(value: unknown): Identification {
       known(problem, "code", [...FILE_PROBLEMS, ...REPORT_PROBLEMS], "unknown", "files.problem.code");
       text(problem.detail, "files.problem.detail");
     }
+    file.reports = list(file.reports ?? [], "files.reports").filter((kind) => (REPORT_TYPES as readonly unknown[]).includes(kind));
     for (const part of list(file.sheets, "files.sheets")) {
       const sheet = object(part, "sheets");
       if (sheet.name !== null) text(sheet.name, "sheets.name");
@@ -374,10 +375,14 @@ function checkReading(body: Json) {
     const orders = object(converted.orders, "orders");
     for (const key of ["orders", "quantity"]) count(orders[key], `orders.${key}`, 0);
     for (const key of ["item_price", "vat"]) amount(orders[key], `orders.${key}`);
+    orders.without_price ??= 0;
+    count(orders.without_price, "orders.without_price", 0);
     if (orders.discount != null) amount(orders.discount, "orders.discount");
     if (orders.item_price_includes_vat !== null) fail("orders.item_price_includes_vat");
   }
 
+  converted.costs ??= null;
+  if (converted.costs !== null) count(object(converted.costs, "costs").products, "costs.products", 0);
   converted.side_records ??= [];
   checkSides(converted.side_records, "side_records");
   // An upload that was saved earlier has none of these.
@@ -538,6 +543,10 @@ export function checkPreview(value: unknown): Preview {
     orNull(sheet.sheet, text, "unused_sheets.sheet");
     if (sheet.report_type !== null) known(sheet, "report_type", REPORT_TYPES, "unknown", "unused_sheets.report_type");
   }
+  body.seller ??= { found: [], known: [], is_other: false };
+  const seller = object(body.seller, "seller");
+  for (const key of ["found", "known"]) for (const number of list(seller[key], `seller.${key}`)) text(number, `seller.${key}`);
+  flag(seller.is_other, "seller.is_other");
   return value as Preview;
 }
 

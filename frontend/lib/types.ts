@@ -1,6 +1,7 @@
 import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
+  ARRIVALS, CHECK_OUTCOMES,
   BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, COST_STATES, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
   FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, PAYOUT_ORIGINS, PAYOUT_STATES, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
@@ -280,6 +281,8 @@ export interface Identification {
     file_id: string;
     problem: { code: (typeof REPORT_PROBLEMS)[number] | Unknown; detail: string } | null;
     sheets: ReportSheet[];
+    /** All reports that Identify saw in the file. Map repeats only the one of this upload. */
+    reports: ReportType[];
   }[];
 }
 
@@ -329,10 +332,12 @@ export interface Reading {
     payouts: { payout_ref: string; paid_on: string | null; amount: string }[];
     /** Null means that nobody knows yet whether the item price includes VAT. Say so next to it. */
     orders: {
-      orders: number; quantity: number; item_price: string; discount: string | null; vat: string; item_price_includes_vat: null;
+      orders: number; quantity: number; item_price: string; without_price: number; discount: string | null; vat: string; item_price_includes_vat: null;
     } | null;
     /** Lists such as returns, refunds, reserves and tax invoices. Their amounts are in no other total. */
     side_records: SideTotal[];
+    /** Products of a cost list. A cost is no money of a statement. */
+    costs: { products: number } | null;
     /** The marketplace's own labels of the lines of type "unmapped", most frequent first. */
     unmapped_labels: { label: string | null; rows: number; amount: DecimalString }[];
   };
@@ -477,6 +482,8 @@ export interface Preview extends Validation {
   missing_columns: SheetColumns[];
   /** Nothing of these is saved. One with a report type can be saved with an upload of its own. */
   unused_sheets: UnusedSheet[];
+  /** The seller numbers in the files and in the saved reports. If they differ, Confirm needs `otherSeller`. */
+  seller: { found: string[]; known: string[]; is_other: boolean };
 }
 
 export interface UnusedSheet {
@@ -515,6 +522,8 @@ export interface ConfirmChoices {
   labels?: LabelDecision[];
   /** Saves a rebuild that changes nothing. */
   rebuildAnyway?: boolean;
+  /** The files name another seller than the saved ones, and they belong to this account all the same. */
+  otherSeller?: boolean;
 }
 
 /** What was saved, as it was at that moment. */
@@ -986,4 +995,48 @@ export interface ProductPage {
   products_total: number;
   can_change: boolean;
   latest_statement_on: string | null;
+}
+
+export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
+/** Do the statements, the statement of account, invoices, bank, orders and stock payments say the same? */
+export interface Reconciliation {
+  period: Period;
+  marketplace: Marketplace;
+  state: "empty" | "differs" | "incomplete" | "matches";
+  problems: number;
+  statements: {
+    account_id: string; account: string; statement_ref: string; ended_on: string;
+    /** False if only the statement of account has it. */
+    is_saved: boolean;
+    read: DecimalString | null; stated: DecimalString | null; difference: DecimalString | null; held_rows: number;
+    /** Fees with their VAT, less credits. */
+    charged: DecimalString | null; invoiced: DecimalString | null; invoice_difference: DecimalString | null;
+    payout: CheckOutcome; invoices: CheckOutcome;
+  }[];
+  payouts: {
+    account_id: string; account: string; statement_ref: string | null; bank_ref: string | null;
+    amount: DecimalString; day: string; is_sent: boolean; state: (typeof ARRIVALS)[number] | Unknown;
+    received: DecimalString | null; received_on: string | null;
+    /** The bank statement has no such number, but one deposit of just this amount. */
+    by_amount: boolean;
+  }[];
+  arrived: number;
+  arrived_amount: DecimalString;
+  not_due: number;
+  not_due_amount: DecimalString;
+  /** The last day that a saved bank statement covers. */
+  bank_until: string | null;
+  balances: {
+    account_id: string; account: string; opening: DecimalString | null; closing: DecimalString | null;
+    calculated: DecimalString | null; difference: DecimalString | null; outcome: CheckOutcome;
+  }[];
+  orders: {
+    delivered: number; on_statements: number; not_yet: number; missing: number;
+    items: { account: string; order_ref: string; item_ref: string | null; delivered_on: string }[];
+    outcome: CheckOutcome;
+  } | null;
+  stock: {
+    payments: number; amount: DecimalString; on_statements: number; amount_on_statements: DecimalString;
+    difference: DecimalString; units_lost: number | null; units_found: number | null; outcome: CheckOutcome;
+  } | null;
 }

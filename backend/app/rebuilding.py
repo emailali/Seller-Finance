@@ -149,7 +149,7 @@ def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | N
             with_sku += len(row["lines"]) if row["sku"] else 0
             if order := row["order"]:
                 found = (
-                    *(1, order["quantity"], order["item_price"], order["status"] != "shipped"),
+                    *(1, order["quantity"], order["item_price"] or 0, order["status"] != "shipped"),
                     *(order["other_sku"] is not None, order["shipping"] or 0, order["discount"] or 0),
                 )
                 orders = [total + Decimal(value) for total, value in zip(orders, found, strict=True)]

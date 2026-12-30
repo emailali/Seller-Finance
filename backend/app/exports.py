@@ -169,7 +169,8 @@ def statement_lines(asked: Asked) -> Table:
     header = (
         *_STATEMENT, "Report type", "Sheet", "Row", "Posted on", "Order", "Product code", "Line type", "Label",
         "Amount without VAT (AED)", "VAT (AED)", "Amount with VAT (AED)", "VAT treatment", "VAT source",
-        "Where it comes from", "Counts in the figures",
+        "Where it comes from", "Counts in the figures", "Item", "Shipment", "Reference number",
+        "Marketplace SKU", "Shipped on", "Delivered on",
     )  # fmt: skip
     with asked.cursor() as cursor:
         _, now = asked.sources(cursor)
@@ -184,13 +185,14 @@ def statement_lines(asked: Asked) -> Table:
         found = asked.stream(
             """select l.statement_id, l.sheet_number, l.row_number, l.component, l.posted_on, l.order_ref,
                       l.marketplace_sku, l.line_type, l.fee_name, l.amount_ex_vat, l.vat_amount, l.amount_inc_vat,
-                      l.vat_treatment, l.vat_source, 'report' as origin, l.id
+                      l.vat_treatment, l.vat_source, 'report' as origin, l.id, l.item_ref, l.awb_ref, l.record_ref,
+                      l.other_sku, l.shipped_on, l.delivered_on
                from app.statement_lines l
                where l.organization_id = %(organization)s and l.statement_id = any(%(statements)s)
                union all
                select held.statement_id, held.sheet_number, held.row_number, 0, held.posted_on, held.order_ref,
                       held.marketplace_sku, decision.classification, held.fee_name, null, null, decision.amount,
-                      'unknown', null, decision.kind, decision.id
+                      'unknown', null, decision.kind, decision.id, null, null, null, null, null, null
                from app.held_row_decisions decision
                join app.quarantined_lines held
                  on held.organization_id = decision.organization_id and held.id = decision.quarantined_line_id
@@ -205,7 +207,8 @@ def statement_lines(asked: Asked) -> Table:
                 *_of_statement(source), source.kind, row["sheet_number"], row["row_number"], row["posted_on"],
                 row["order_ref"], row["marketplace_sku"], row["line_type"], row["fee_name"], row["amount_ex_vat"],
                 row["vat_amount"], row["amount_inc_vat"], row["vat_treatment"], row["vat_source"],
-                origins[row["origin"]], _COUNTS[source.not_counted],
+                origins[row["origin"]], _COUNTS[source.not_counted], row["item_ref"], row["awb_ref"],
+                row["record_ref"], row["other_sku"], row["shipped_on"], row["delivered_on"],
             )  # fmt: skip
 
     return header, rows()
@@ -369,7 +372,7 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
         "upload_batches",
         (
             "id", "marketplace_account_id", "state", "report_type", "failure_code", "member_currency", "created_by",
-            "created_at", "confirmed_by", "confirmed_at",
+            "created_at", "confirmed_by", "confirmed_at", "seller_refs",
         ),
         "created_at, id",
     ),
@@ -395,7 +398,8 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
         (
             "id", "statement_id", "upload_file_id", "sheet_number", "row_number", "component", "posted_on",
             "order_ref", "marketplace_sku", "line_type", "fee_name", "amount_ex_vat", "vat_amount", "amount_inc_vat",
-            "vat_rate", "vat_treatment", "vat_source", "currency",
+            "vat_rate", "vat_treatment", "vat_source", "currency", "item_ref", "awb_ref", "record_ref", "other_sku",
+            "shipped_on", "delivered_on",
         ),
         "statement_id, sheet_number, row_number, component, id",
     ),
@@ -421,6 +425,7 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
             "id", "marketplace_account_id", "upload_file_id", "sheet_number", "row_number", "order_ref",
             "marketplace_sku", "other_sku", "quantity", "sold_on", "amount_inc_vat", "price_includes_vat",
             "printed_vat", "shipping_amount", "discount_amount", "order_status", "currency", "superseded_at",
+            "item_ref", "awb_ref", "delivered_on",
         ),
         "sold_on, id",
     ),
@@ -430,7 +435,7 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
             "id", "marketplace_account_id", "upload_file_id", "sheet_number", "row_number", "kind", "state",
             "status_text", "record_ref", "statement_ref", "order_ref", "marketplace_sku", "other_sku", "label",
             "quantity", "happened_on", "period_start", "period_end", "amount", "vat_amount", "currency",
-            "superseded_at",
+            "superseded_at", "units",
         ),
         "happened_on, id",
     ),
@@ -500,7 +505,9 @@ def write_everything(file: IO[bytes], connection: Connection, organization_id: U
         archive.writestr("README.txt", _READ_ME)
         for name, (table, columns, order) in RECORDS.items():
             # Names from the list above only, never from a request
-            chosen = ", ".join(f"{one}::text" if one in ("snapshot", "details") else one for one in columns)
+            chosen = ", ".join(
+                f"{one}::text" if one in ("snapshot", "details", "seller_refs") else one for one in columns
+            )
             query = f"select {chosen} from app.{table} where organization_id = %(organization)s order by {order}"
             found = _stream(connection, query, {"organization": organization_id})
             with archive.open(f"{name}.csv", "w", force_zip64=True) as part:

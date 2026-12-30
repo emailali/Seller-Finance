@@ -40,6 +40,7 @@ from app.expenses import IdempotencyKey, hash_of
 from app.identification import Identified, earlier_uploads, first_code, identified_as
 from app.lines import RULES_VERSION
 from app.money import Money, MoneyInput, money_context
+from app.products import save_costs
 from app.rebuilding import ReadingBefore, Rebuild, Side, prior_reading, read_now
 from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType, missing
 from app.requests import RequestBody
@@ -115,6 +116,15 @@ class Preview(Validation):
     dropped_columns: list[SheetColumns]
     missing_columns: list[SheetColumns]  # only sheets that lack one
     unused_sheets: list[UnusedSheet]
+    seller: "SellerCheck"
+
+
+class SellerCheck(BaseModel):
+    """The number that the marketplace gives a seller stands in some reports. It keeps the files of clients apart."""
+
+    found: list[str]  # in these files
+    known: list[str]  # in what was saved for this account before
+    is_other: bool  # then Confirm needs `other_seller`
 
 
 class ImportResult(Reading):
@@ -152,6 +162,7 @@ class ConfirmUpload(RequestBody):
     use_report: Annotated[list[UUID], Field(max_length=10_000)] = []
     rows: Annotated[list[RowDecision], Field(max_length=MAX_ROWS)] = []
     labels: Annotated[list[LabelDecision], Field(max_length=100)] = []
+    other_seller: bool = False  # the member knows that the files name another seller than the saved ones
     rebuild_anyway: bool = False  # saves a reading that is the same as the earlier one
 
 
@@ -164,6 +175,7 @@ class _Plan:
     fingerprint: str
     decisions: list[Earlier]
     rebuild: Rebuild | None
+    seller: SellerCheck
 
 
 router = APIRouter(prefix="/v1/uploads", tags=["uploads"])
@@ -192,7 +204,8 @@ def preview_upload(
             again = preview_upload(upload_id, member, store, request)
             return again.model_copy(update={"problems": problems | again.problems})
         used = [(file_id, sheet) for file_id, found in findings.items() for sheet in used_sheets(found, kind)]
-        plan = _Plan([], Replaces(statements=[], order_lines=0), "", [], None)
+        nobody = SellerCheck(found=[], known=[], is_other=False)
+        plan = _Plan([], Replaces(statements=[], order_lines=0), "", [], None, nobody)
         needs_period = not problems and book.needs_period
         if problems:
             refuse_upload(member, upload_id, files, steps, first_code(problems), store)
@@ -216,6 +229,7 @@ def preview_upload(
             can_repeat=choices.replace,
             replaces=plan.replaces,
             rebuild=plan.rebuild,
+            seller=plan.seller,
             decisions=[item.review() for item in plan.decisions],
             dropped_columns=[
                 SheetColumns(
@@ -264,6 +278,8 @@ def confirm_upload(
         wanted["use_report"] = sorted(map(str, body.use_report))
     if body.rows or body.labels or body.rebuild_anyway:
         wanted["decisions"] = body.model_dump_json(include={"rows", "labels", "rebuild_anyway"})
+    if body.other_seller:
+        wanted["other_seller"] = True
     request_hash = hash_of(wanted)
     with member.transaction() as connection:
         if _is_retry(connection, member, upload_id, idempotency_key, request_hash):
@@ -309,6 +325,12 @@ def confirm_upload(
                 plan = _plan(connection, member, book, upload_id, files, identified, body.use_report)
                 if plan.fingerprint != body.preview_fingerprint:
                     raise AppError(_CHANGED, 409)
+                if plan.seller.is_other and not body.other_seller:
+                    raise AppError(
+                        "These files name another seller than the reports saved for this account. Choose the right "
+                        "account, or say that the files belong here.",
+                        409,
+                    )
                 means_it = choices.replace or body.rebuild_anyway or body.rows or body.labels
                 if plan.rebuild and plan.rebuild.changes_nothing and not means_it:
                     raise AppError(
@@ -494,6 +516,10 @@ def _plan(
         orders, orders_digest = row
     statement_ids = [row[0] for row in old]
     decisions = earlier_decisions(connection, organization, statement_ids)
+    seller = _seller(connection, organization, upload_id, book)
+    repeated = _saved_numbers(connection, book, statement_ids) if book.kind == "noon_statement_detail" else []
+    for again in repeated:
+        book.keep_apart(again, again["refs"]["record"], "duplicate_reference")
     compare(book, decisions, refs, {str(file[0]): file[2] for file in files})
     raw = book.fingerprint(
         [
@@ -503,6 +529,8 @@ def _plan(
             [str(upload) for upload in rebuilds],
             [[str(item.id), item.fate] for item in decisions],
             [sides, sides_digest],
+            [place_of(again) for again in repeated],
+            seller.is_other,
         ]
     )
     prior = prior_reading(connection, organization, rebuilds) if rebuilds else None
@@ -517,7 +545,54 @@ def _plan(
         fingerprint=raw,
         decisions=decisions,
         rebuild=_rebuild(book, rebuilds, prior, decisions) if prior else None,
+        seller=seller,
     )
+
+
+def _seller(connection: Connection, organization: UUID, upload_id: UUID, book: Book) -> SellerCheck:
+    row = connection.execute(
+        """select coalesce(array_agg(distinct number order by number), '{}') from app.upload_batches b,
+             unnest(b.seller_refs) as number
+           where b.organization_id = %s and b.marketplace_account_id = %s and b.state = 'processed' and b.id <> %s""",
+        [organization, book.account_id, upload_id],
+    ).fetchone()
+    assert row
+    found, known = sorted(book.reader.sellers), list(row[0])
+    return SellerCheck(found=found, known=known, is_other=not set(found) <= set(known) if known else len(found) > 1)
+
+
+def _saved_numbers(connection: Connection, book: Book, replaced: list[UUID]) -> list["Row"]:
+    """The rows whose reference number, item and amount are saved already on another statement of this account."""
+    connection.execute("create temp table new_numbers (record text, item text, amount numeric) on commit drop")
+    rows = [row for row in book.kept_rows() if row["lines"] and row["refs"] and row["refs"]["record"]]
+    for some in batched(rows, _AT_ONCE):
+        connection.execute(
+            "insert into pg_temp.new_numbers select * from unnest(%s::text[], %s::text[], %s::numeric[])",
+            [
+                [row["refs"]["record"] for row in some],
+                [row["refs"]["item"] or row["order_ref"] for row in some],
+                [row["amount"] for row in some],
+            ],
+        )
+    saved = connection.execute(
+        """select distinct new.record, new.item, new.amount from pg_temp.new_numbers new
+           join lateral (
+             select sum(l.amount_inc_vat) as amount, min(coalesce(l.item_ref, l.order_ref)) as item
+             from app.statement_lines l join app.statements s
+               on s.organization_id = l.organization_id and s.id = l.statement_id
+             where l.organization_id = (select organization_id from app.marketplace_accounts where id = %s)
+               and l.record_ref = new.record and s.marketplace_account_id = %s and s.superseded_at is null
+               and s.id <> all(%s)
+             group by l.upload_file_id, l.sheet_number, l.row_number
+           ) old on old.amount = new.amount and old.item is not distinct from new.item""",
+        [book.account_id, book.account_id, replaced],
+    ).fetchall()
+    known = {(record, item, amount) for record, item, amount in saved}
+    return [
+        row
+        for row in rows
+        if known and (row["refs"]["record"], row["refs"]["item"] or row["order_ref"], Decimal(row["amount"])) in known
+    ]
 
 
 # The order lines that an import replaces
@@ -555,12 +630,20 @@ def _side_key(row: "Row") -> str:
     return " ".join(filter(None, ("row", row["order_ref"], _safe_sku(row["sku"]), row["posted_on"])))
 
 
+def _side_keys(rows: Iterable["Row"]) -> Iterator[tuple[str, str]]:
+    for row in rows:
+        side = row["side"]
+        yield side["kind"], _side_key(row)
+        if side["kind"] == "payout" and side["record_ref"] and side["statement_ref"]:
+            yield "payout", f"statement {side['statement_ref']}"  # it was only expected until now
+
+
 def _load_sides(connection: Connection, book: Book) -> None:
     connection.execute("create temp table new_sides (kind text, same text) on commit drop")
     for rows in batched((row for row in book.kept_rows() if row["side"]), _AT_ONCE):
         connection.execute(
             "insert into pg_temp.new_sides select distinct * from unnest(%s::text[], %s::text[])",
-            [[row["side"]["kind"] for row in rows], [_side_key(row) for row in rows]],
+            [list(column) for column in zip(*_side_keys(rows), strict=True)],
         )
 
 
@@ -662,6 +745,11 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
         _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
         _insert(connection, "side_records", _SIDES, _side_records(organization, book.account_id, rows))
         _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
+    save_costs(connection, member, book.account_id, (row for row in book.kept_rows() if row["cost"]))
+    connection.execute(
+        "update app.upload_batches set seller_refs = %s where organization_id = %s and id = %s",
+        [plan.seller.found, organization, upload_id],
+    )
 
     carry_over(connection, member, upload_id, plan.decisions)
     rebuilt = [str(upload) for upload in replaced]
@@ -744,6 +832,12 @@ _LINES: Columns = _PLACE | {
     "vat_treatment": "text",
     "vat_source": "text",
     "currency": "text",
+    "item_ref": "text",
+    "awb_ref": "text",
+    "record_ref": "text",
+    "other_sku": "text",
+    "shipped_on": "date",
+    "delivered_on": "date",
 }
 _ORDERS: Columns = _PLACE | {
     "marketplace_account_id": "uuid",
@@ -758,6 +852,9 @@ _ORDERS: Columns = _PLACE | {
     "shipping_amount": "numeric",
     "discount_amount": "numeric",
     "currency": "text",
+    "item_ref": "text",
+    "awb_ref": "text",
+    "delivered_on": "date",
 }
 _SIDES: Columns = _PLACE | {
     "marketplace_account_id": "uuid",
@@ -777,6 +874,7 @@ _SIDES: Columns = _PLACE | {
     "amount": "numeric",
     "vat_amount": "numeric",
     "currency": "text",
+    "units": "int4",
 }
 _HELD: Columns = _PLACE | {
     "statement_id": "uuid",
@@ -835,7 +933,14 @@ def _lines(
                 known.treatment,
                 known.source,
                 "AED",
+                *_refs(row, "item", "awb", "record"),
+                _safe_sku(_refs(row, "other_sku")[0]),
+                *_refs(row, "shipped_on", "delivered_on"),
             )
+
+
+def _refs(row: Row, *names: str) -> list[str | None]:
+    return [(row["refs"] or {}).get(name) for name in names]
 
 
 def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
@@ -856,6 +961,7 @@ def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterat
                 order["shipping"],
                 order["discount"],
                 "AED",
+                *_refs(row, "item", "awb", "delivered_on"),
             )
 
 
@@ -880,6 +986,7 @@ def _side_records(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> 
                 side["amount"],
                 side["vat"],
                 None if side["amount"] is None else "AED",
+                side["units"],
             )
 
 

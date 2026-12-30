@@ -34,7 +34,7 @@ from app.inspection import NOTES, PROBLEMS, Findings, Note, Pick, Rows, Sheet, r
 from app.lines import RULES_VERSION, ZERO, Layout, LineType, Outcome, Reader, Reason, Record, SideKind, SideState
 from app.money import Money, money_context
 from app.raw_files import RawFileStore
-from app.reports import ORDER_REPORTS, REPORTS, SIDE_REPORTS, ReportType
+from app.reports import COST_LISTS, ORDER_REPORTS, REPORTS, SIDE_REPORTS, ReportType
 from app.sessions import CurrentMember
 from app.uploads import (
     RawFiles,
@@ -70,6 +70,7 @@ REASONS: dict[Reason, str] = {
     "period_already_imported": "An earlier import ends on this day, so this row may already be saved.",
     "other_marketplace": "This row is from another marketplace, so it must not count for this account.",
     "duplicate_row": "Another file or sheet of this upload has exactly the same row.",
+    "duplicate_reference": "Another row has the same reference number, item and amount, so this money may count twice.",
     "broken_row": "The cells of this row cannot be told apart, because a quotation mark is in the wrong place.",
     "member_decision": "The app can read this row now, but an earlier decision of a member took its place.",
 }
@@ -84,6 +85,8 @@ ToCheck = Literal[
     "amazon_fee_vat",
     "noon_orders_layout",
     "amazon_side_layouts",
+    "noon_account_layouts",
+    "noon_partial_refunds",
 ]
 _ALL_NOON: tuple[ReportType, ...] = (
     "noon_statement_detail",
@@ -109,6 +112,16 @@ TO_CHECK: tuple[tuple[ToCheck, tuple[ReportType, ...], str], ...] = (
         "amazon_side_layouts",
         ("amazon_fba_returns", "amazon_fba_reimbursements"),
         "Whether the returns and reimbursements reports of Amazon.ae have the headers that Amazon documents.",
+    ),
+    (
+        "noon_account_layouts",
+        ("noon_statement_of_account", "noon_fee_documents", "noon_stock_report"),
+        "Which sheets and headers this report of Noon really has. Noon does not publish them.",
+    ),
+    (
+        "noon_partial_refunds",
+        ("noon_statement_detail",),
+        "How Noon shows a partial refund, and whether it gives the referral fee back when an item is returned.",
     ),
 )
 
@@ -153,9 +166,16 @@ class OrdersFound(BaseModel):
     orders: int
     quantity: int
     item_price: Money  # the value of all units, before discounts
+    without_price: int = 0  # rows of an export that has no amounts
     discount: Money | None = None  # apart from it, and never taken off. Null if the report does not say it
     vat: Money
     item_price_includes_vat: None = None  # not known until it is checked on a real export
+
+
+class CostsFound(BaseModel):
+    """Products with what one unit costs. No money of a statement."""
+
+    products: int
 
 
 class SideTotal(BaseModel):
@@ -174,6 +194,7 @@ class Converted(BaseModel):
     payouts: list[PayoutFound]
     orders: OrdersFound | None
     side_records: list[SideTotal] = []
+    costs: CostsFound | None = None
     unmapped_labels: list["UnknownLabel"] = []  # in the lines of type "unmapped". The most frequent ones
 
 
@@ -213,7 +234,7 @@ Action = Literal[
 
 
 def action_for(kind: ReportType, reason: Reason, amount: Decimal | None, *, has_statement: bool) -> Action:
-    if kind in (*ORDER_REPORTS, *SIDE_REPORTS, "noon_payout_summary") or not has_statement:
+    if kind in (*ORDER_REPORTS, *SIDE_REPORTS, *COST_LISTS, "noon_payout_summary") or not has_statement:
         return "upload_again"
     if reason == "other_marketplace":
         return "skip_only"
@@ -312,7 +333,7 @@ class Book:
         self.statements: dict[str | None, Statement] = {}
         self.payouts: list[PayoutFound] = []
         self._rows = rows
-        self._kept_apart: dict[Place, str | None] = {}
+        self._kept_apart: dict[Place, tuple[Reason, str | None]] = {}
         basis = [RULES_VERSION, kind, str(account_id), member_currency, said.model_dump_json()]
         self._digest = hashlib.sha256(json.dumps(basis).encode())
         self.rows_read = self._converted = 0
@@ -365,6 +386,8 @@ class Book:
             "payout": row.payout and [row.payout.payout_ref, _text(row.payout.paid_on), str(row.payout.amount)],
             "order": row.order and {name: _json(value) for name, value in vars(row.order).items()},
             "side": row.side and {name: _json(value) for name, value in vars(row.side).items()},
+            "cost": row.cost and {name: _json(value) for name, value in vars(row.cost).items()},
+            "refs": row.refs and {name: _json(value) for name, value in vars(row.refs).items()},
             "ignored": row.ignored,
             "reason": row.reason,
             "name": row.name,
@@ -388,12 +411,14 @@ class Book:
             row = json.loads(line)
             place = place_of(row)
             if place in self._kept_apart:
-                row |= {"lines": [], "reason": "member_decision", "name": self._kept_apart[place]}
+                reason, name = self._kept_apart[place]
+                row |= {"lines": [], "reason": reason, "name": name}
             yield row
 
-    def keep_apart(self, row: dict[str, Any], label: str | None) -> None:
-        """Holds a row that was converted, because a member's decision about it goes first. Call it once for a row."""
-        self._kept_apart[place_of(row)] = label
+    def keep_apart(self, row: dict[str, Any], label: str | None, reason: Reason = "member_decision") -> None:
+        """Holds a row that was converted, because a member's decision about it goes first, or because the same money is
+        saved already. Call it once for a row."""
+        self._kept_apart[place_of(row)] = reason, label
         amount = Decimal(row["amount"])
         statement = self.statements[row["statement"]]
         with money_context():
@@ -408,16 +433,16 @@ class Book:
             self._converted -= 1
             statement.without_date -= row["posted_on"] is None
             statement.held += amount
-            self._reasons["member_decision"][0] += 1
-            self._reasons["member_decision"][1] += amount
+            self._reasons[reason][0] += 1
+            self._reasons[reason][1] += amount
         if len(self._held) < SHOWN:
             held = HeldRow(
                 file_id=UUID(row["file"]),
                 sheet_number=row["sheet"],
                 sheet=None,
                 row_number=row["row"],
-                reason="member_decision",
-                detail=REASONS["member_decision"],
+                reason=reason,
+                detail=REASONS[reason],
                 label=label,
                 order_ref=row["order_ref"],
                 posted_on=row["posted_on"],
@@ -443,7 +468,8 @@ class Book:
         if row.order:
             self._orders.orders += 1
             self._orders.quantity += row.order.quantity
-            self._orders.item_price += row.order.item_price
+            self._orders.item_price += row.order.item_price or ZERO
+            self._orders.without_price += row.order.item_price is None
             self._orders.vat += row.order.vat or ZERO
             if row.order.discount is not None:
                 self._orders.discount = (self._orders.discount or ZERO) + row.order.discount
@@ -456,7 +482,7 @@ class Book:
         if row.payout:
             found = PayoutFound(payout_ref=row.payout.payout_ref, paid_on=row.payout.paid_on, amount=row.payout.amount)
             self.payouts.append(found)
-        if self.kind not in ORDER_REPORTS + SIDE_REPORTS:
+        if self.kind not in ORDER_REPORTS + SIDE_REPORTS + COST_LISTS:
             self._add_to_statement(self.statements.setdefault(row.statement, Statement()), row)
 
     def _add_to_statement(self, statement: Statement, row: Outcome) -> None:
@@ -544,6 +570,7 @@ class Book:
                     SideTotal(kind=kind, state=state, rows=int(rows), amount=amount, rows_without_amount=int(without))
                     for (kind, state), (rows, amount, without) in sorted(self._sides.items())
                 ],
+                costs=CostsFound(products=self._converted) if self.kind in COST_LISTS else None,
             ),
             "held_for_review": HeldForReview(
                 rows=sum(int(count) for count, _ in self._reasons.values()),

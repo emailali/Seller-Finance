@@ -38,8 +38,8 @@ from app.sessions import CurrentMember, Member
 
 logger = logging.getLogger(__name__)
 
-MAX_FILES = 10
-MAX_OPEN_UPLOADS = 10
+MAX_FILES = 20  # a month of one client: statements, orders, invoices, the bank and more
+MAX_OPEN_UPLOADS = 20
 MAX_WAITING_BYTES = 200 * 1024 * 1024  # all raw files of one organization together
 SHOWN = 50
 

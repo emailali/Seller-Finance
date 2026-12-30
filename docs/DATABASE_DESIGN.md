@@ -52,7 +52,7 @@ must stay inside the organization.
 | 19 | `audit_events` | Security events: sign-in, export, delete, role change | organization_members |
 | 20 | `sessions` | Signed-in browsers: hashed token, user, chosen organization, expiry, end | organization_members |
 | 21 | `held_row_decisions` | What a member decided about a held row, and who took it back (Day 22) | quarantined_lines, organization_members |
-| 22 | `side_records` | Rows of lists next to the statements: returns, refunds, adjustments, reimbursements, reserves, planned payouts, tax invoices for fees | marketplace_accounts, upload_files |
+| 22 | `side_records` | Rows of lists next to the statements: returns, refunds, adjustments, reimbursements, reserves, planned payouts, tax invoices for fees, bank deposits, and the totals and balances of a statement of account | marketplace_accounts, upload_files |
 
 Advisor flags are computed from these tables and not stored. Fee-type rules live in versioned backend code, so a
 calculation run can name the exact rules it used.
@@ -199,6 +199,10 @@ without a currency column, and empty otherwise.
 Migration 19 added `side_records`, `statement_lines.marketplace_sku`, `upload_files.refused_code`, the reason `broken_row`, the mapping fields of the
 new reports, and four facts of an order: `order_status`, `other_sku`, `shipping_amount` and `discount_amount`. Its indexes compare order numbers
 without `-`, `_` and capitals, in the same way as `plain` in `lifecycle.py`.
+
+Migration 25 added what links the reports of one month: `item_ref`, `awb_ref`, `record_ref`, `other_sku` and two dates on `statement_lines`, `item_ref`,
+`awb_ref` and `delivered_on` on `order_lines`, the lists `statement_total`, `balance` and `stock_count` in `side_records`, the reason
+`duplicate_reference`, and `upload_batches.seller_refs`. An order row can now have no amount, because Noon's orders export may print none.
 
 The shown result of an import is kept in `calculation_runs` with `engine_version = 'import-1'`. It is not a calculation of a report.
 

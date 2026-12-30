@@ -127,7 +127,9 @@ def arrange(
     for number, sheet in enumerate(found.sheets, start=1):
         if sheet.is_used:
             by_kind[sheet.report].append(number)
-    for numbers in by_kind.values():
+    for kind, numbers in by_kind.items():
+        if kind and REPORTS[kind].layouts and not REPORTS[kind].signature:
+            continue  # its sheets have layouts of their own, and each is a part of the report
         helpers = [n for n in numbers if n not in choice_of and _HELPERS.search(found.sheets[n - 1].name or "")]
         if len(helpers) < len(numbers):
             for number in helpers:

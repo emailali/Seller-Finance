@@ -6,6 +6,7 @@ does not know is shown once and never stored.
 Identify never ends an upload because this app does not know a report. It answers what it needs to know, and waits.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NamedTuple
 from uuid import UUID
@@ -93,6 +94,7 @@ class ReportFile(BaseModel):
     file_id: UUID
     problem: ReportFileProblem | None
     sheets: list[ReportSheet]
+    reports: list[ReportType] = []  # all that Identify saw in the file. Each is saved by an upload of its own
 
 
 class Identification(BaseModel):
@@ -230,8 +232,11 @@ def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request:
 def _states_currency(kind: ReportType, sheet: Sheet) -> bool:
     """True also for a report that has no amounts. An empty column says nothing, and a header can say it."""
     fields = REPORTS[kind].fields
-    if "currency" not in fields.values() or _says_aed(sheet) or sheet.rows <= 1:
+    if "currency" not in fields.values() or sheet.says_aed or _says_aed(sheet) or sheet.rows <= 1:
         return True
+    amounts = {"amount", "credit_amount"} & set(fields.values())
+    if amounts and not any(name and fields[name] in amounts for name in sheet.names):
+        return True  # an export of orders or stock without any amounts
     looks = sheet.looks_like or ["text"] * len(sheet.names)
     return any(
         name and fields[name] == "currency" and look != "empty" for name, look in zip(sheet.names, looks, strict=False)
@@ -241,8 +246,10 @@ def _states_currency(kind: ReportType, sheet: Sheet) -> bool:
 def _says_aed(sheet: Sheet) -> bool:
     """Such as "Amount (AED)", in a sheet without a column for the currency."""
     has_column = any(name and "currency" in name for name in sheet.names)
+    if sheet.says_aed and not has_column:
+        return True
     return not has_column and any(
-        name and "aed" in normal(header).replace("(", "-").replace(")", "-").split("-")
+        name and "aed" in re.split(r"[\W_]+", normal(header))
         for name, header in zip(sheet.names, sheet.headers, strict=False)
     )
 
@@ -251,7 +258,7 @@ def _does_not_fit(found: Findings, kind: ReportType) -> ReportFileProblem:
     other = next((sheet.report for sheet in found.sheets if sheet.report and sheet.report != kind), None)
     if other:
         return ReportFileProblem(
-            code="other_report", detail=f"This is the {REPORTS[other].title}. Each upload saves one report."
+            code="other_report", detail=f"This is the {REPORTS[other].title}. It is saved as a report of its own."
         )
     return ReportFileProblem(code="unknown_report", detail="No known report was recognised. Match its columns once.")
 
@@ -500,6 +507,7 @@ def _answer(
                 file_id=file_id,
                 problem=problems.get(file_id),
                 sheets=[show(number, sheet) for number, sheet in enumerate(found.sheets, start=1)],
+                reports=list(dict.fromkeys(sheet.report for sheet in found.sheets if sheet.is_used and sheet.report)),
             )
             for file_id, found in findings.items()
         ],

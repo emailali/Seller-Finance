@@ -28,6 +28,7 @@ const STATE: Record<PayoutState, { status: DataStatus; label: string }> = {
 };
 export const EXPECTED_FROM: Record<Payout["expected_from"], string> = {
   statement: "Total stated by the statement",
+  account_statement: "Total on the statement of account",
   list: "Amount on Noon's list of payouts",
   worked_out: "Sum of the rows, because no report states a total",
   export: "Payout row of a transactions export",

@@ -22,6 +22,10 @@ export const REPORT: Record<ReportType, { title: string; marketplace: Marketplac
   payout_schedule: { title: "Payout or reserve schedule", marketplace: null },
   uae_fee_tax_invoice: { title: "Tax invoice for marketplace fees", marketplace: null },
   bank_statement: { title: "Bank statement", marketplace: null },
+  noon_statement_of_account: { title: "Noon statement of account", marketplace: "noon" },
+  noon_fee_documents: { title: "Noon invoices and credit notes", marketplace: "noon" },
+  noon_stock_report: { title: "Noon stock reconciliation", marketplace: "noon" },
+  product_costs: { title: "Product costs", marketplace: null },
   unknown: { title: "Report that this page does not know yet", marketplace: null },
 };
 
@@ -34,6 +38,7 @@ export const LINE_LABEL: Record<LineTotal["line_type"], string> = {
 export const SIDE_LABEL: Record<SideKind, string> = {
   return: "Returned items", refund: "Refunds", adjustment: "Adjustments", reimbursement: "Reimbursements",
   reserve: "Reserves", payout: "Payouts", fee_invoice: "Tax invoices for fees", bank_credit: "Money that arrived at the bank",
+  statement_total: "Totals of the statements", balance: "Opening and closing balance", stock_count: "Counted stock",
   other: "Records of another kind", unknown: "Other records",
 };
 export const SIDE_STATE_LABEL: Record<SideState, string> = {
@@ -43,7 +48,7 @@ export const SIDE_STATE_LABEL: Record<SideState, string> = {
 /** Why a row was left out on purpose. A newer server may have a reason, so an unknown one is shown as it is. */
 const IGNORED: Record<(typeof IGNORED_REASONS)[number], string> = {
   statement_header: "statement headings", cancelled: "cancelled orders", not_shipped: "orders not shipped yet",
-  already_imported: "already saved before", total_row: "total rows of the sheet", note_row: "notes around the table", repeated_header: "repeated column names", no_deposit: "bank rows that are no deposit",
+  already_imported: "already saved before", total_row: "total rows of the sheet", note_row: "notes around the table", repeated_header: "repeated column names", no_deposit: "bank rows that are no deposit", repeats_statement: "rows that repeat another one",
 };
 export const ignoredLabel = (reason: string) => IGNORED[reason as keyof typeof IGNORED] ?? reason.replaceAll("_", " ");
 
@@ -75,7 +80,7 @@ export const HELD_LABEL: Record<HeldReason, string> = {
   unreadable_reference: "Reference unreadable", missing_sku: "No product code", unsupported_currency: "Other currency",
   amounts_do_not_add_up: "Does not add up", conflicting_signs: "Signs disagree", conflicting_columns: "Columns disagree",
   conflicting_statement_facts: "Statement facts disagree", duplicate_payout: "Payout appears twice",
-  period_already_imported: "Period already saved", other_marketplace: "Other marketplace", duplicate_row: "Appears twice",
+  period_already_imported: "Period already saved", other_marketplace: "Other marketplace", duplicate_row: "Appears twice", duplicate_reference: "Reference already counted",
   member_decision: "Set apart by you", broken_row: "Broken row", unknown: "Needs review",
 };
 
@@ -105,6 +110,8 @@ const FIELD: Record<string, string> = {
   stated_total: "Total of the statement", marketplace_name: "Marketplace", shipping_amount: "Shipping paid by the buyer",
   shipping_vat: "VAT on shipping", gift_wrap_amount: "Gift wrap", item_discount: "Discount on the item",
   shipping_discount: "Discount on shipping", record_ref: "Reference", record_kind: "Kind of record", record_status: "Status",
+  awb_ref: "Shipment number (AWB)", shipped_on: "Shipping date", partner_ref: "Seller number (id_partner)", unit_cost: "Cost of one unit",
+  barcode: "Barcode", period_month: "Month", units_opening: "Units at the start", units_lost: "Units lost or found", units_closing: "Units at the end",
   reason: "Reason", credit_amount: "Money in (credit)", debit_amount: "Money out (debit)",
 };
 export function fieldLabel(field: string): string {
@@ -218,6 +225,8 @@ const sheetChoices = (wishes: SheetWish[], upload: Upload, sheetsOf: ReadonlyMap
  */
 export async function readUpload(
   client: UploadsApi, id: string, choice: Choice | null, onStep: (step: Step) => void, signal: AbortSignal,
+  /** What the server saw in the files, before any answer that it may need. */
+  onFound?: (found: Identification) => void,
 ): Promise<Outcome> {
   let upload = await client.getUpload(id);
   let problems: Problems = {};
@@ -241,6 +250,7 @@ export async function readUpload(
           if (wishes.length > 0 && sheetsOf.size === 0) // It was opened before, so the number of sheets is not known here.
             for (const file of (await client.inspectUpload(id)).files) sheetsOf.set(file.file_id, file.sheets.length);
           const found = await client.identifyUpload(id, { accountId, report, currency, monthFirst, replace, sheets: sheetChoices(wishes, upload, sheetsOf) });
+          onFound?.(found);
           if (found.needs === "unknown") throw new Error(NEWER);
           if (found.needs) return { at: "choose", id, message: null, found };
           ({ upload } = found);

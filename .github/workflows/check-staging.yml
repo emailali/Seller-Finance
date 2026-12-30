@@ -21,7 +21,7 @@ jobs:
     name: Sign-in, separation and expenses
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       CHECK_PASSWORD: ${{ secrets.STAGING_CHECK_PASSWORD }}
     steps:

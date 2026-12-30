@@ -22,6 +22,7 @@ import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 API = os.environ.get("CHECK_API_URL", "https://api.ledgerpulse.org")
 ORIGIN = os.environ.get("CHECK_ORIGIN", "https://app.ledgerpulse.org")
@@ -151,6 +152,7 @@ def run() -> None:
         without_currency(a)
         unknown_layout(a)
         order_amounts(a)
+        month_of_files(a, b)
         analytics(a, b)
         orders(a, b)
         overview(a, b)
@@ -590,6 +592,78 @@ def order_amounts(a: Person) -> None:
         check("two units of 50.00 are an order of 100.00", found == (2, "100.00", "10.00"), found)
     finally:
         a.call("POST", f"{path}/cancel")
+
+
+MONTH = Path(__file__).parents[1] / "fixtures" / "noon_month"
+SHOP = "Month of files (check)"
+
+
+def month_of_files(a: Person, b: Person) -> None:
+    """Ten invented files at once, as the upload page sends them: each report gets an upload of its own."""
+    _, accounts = a.call("GET", ACCOUNTS)
+    own = next((one["id"] for one in accounts if one["display_name"] == SHOP), None)
+    if own is None:
+        own = a.call("POST", ACCOUNTS, {"marketplace": "noon", "display_name": SHOP})[1]["id"]
+    files = [path.read_bytes() for path in sorted(MONTH.glob("*.xlsx"))]
+    check("the ten files are here", len(files) == 10, len(files))
+    reports: list[list[str]] = [[] for _ in files]
+    done: list[str] = []
+    kinds: list[str | None] = [None]
+    while kinds:
+        kind = kinds.pop(0)
+        mine = [file for file, some in zip(files, reports, strict=True) if kind is None or kind in some]
+        status, upload = a.call("POST", UPLOADS)
+        if status != 201:
+            check("an upload for each report can be started", False, (status, upload))
+            return
+        path = f"{UPLOADS}/{upload['id']}"
+        try:
+            for file in mine:
+                a.call("POST", f"{path}/files?file_type=xlsx", file)
+            a.call("POST", f"{path}/inspect")
+            said = {"marketplace_account_id": own, "replace": True} | ({"report_type": kind} if kind else {})
+            status, found = a.call("POST", f"{path}/identify", said)
+            if status != 200 or found["needs"]:
+                check(f"{kind or 'the first report'} is recognised", False, (status, found))
+                return
+            if kind is None:
+                reports = [file["reports"] for file in found["files"]]
+                check("no file is set aside", all(reports), reports)
+                kind = found["report_type"]
+                kinds = [one for one in dict.fromkeys(one for some in reports for one in some) if one != kind]
+            a.call("POST", f"{path}/map")
+            a.call("POST", f"{path}/validate")
+            status, shown = a.call("POST", f"{path}/preview")
+            fingerprint = shown.get("preview_fingerprint") if status == 200 else None
+            check(
+                f"every row of {kind} is understood",
+                fingerprint and not shown["rows"]["held_for_review"],
+                (status, shown),
+            )
+            body = {"preview_fingerprint": fingerprint, "rebuild_anyway": True}
+            status, saved = a.call("POST", f"{path}/confirm", body, Idempotency_Key=f"check-{path[-36:]}")
+            check(f"{kind} is saved", status == 200, (status, saved))
+            done.append(kind)
+        finally:
+            a.call("POST", f"{path}/cancel")
+    check("the files hold seven reports", len(done) == 7, done)
+    address = "/v1/reconciliation?from=2026-11-01&to=2026-11-30&marketplace=noon"
+    status, seen = a.call("GET", address)
+    if status != 200:
+        check("the month check answers", False, (status, seen))
+        return
+    check("every report of the month matches the others", (seen["state"], seen["problems"]) == ("matches", 0), seen)
+    gaps = [(one["difference"], one["invoice_difference"]) for one in seen["statements"]]
+    check("four statements match the account and the invoices", gaps == [("0.00", "0.00")] * 4, gaps)
+    bank = (seen["arrived"], seen["arrived_amount"], seen["not_due_amount"])
+    check("four payouts are at the bank and one is not due", bank == (4, "36864.86", "9551.18"), bank)
+    closing = [(one["closing"], one["calculated"]) for one in seen["balances"]]
+    check("the closing balance is as stated", closing == [("9551.18", "9551.18")], closing)
+    _, figures = a.call("GET", "/v1/analytics?from=2026-11-01&to=2026-11-30&marketplace=noon")
+    net = figures["figures"]["net_payout"]["amount"]
+    check("sending the same files again changes no total", net == "36569.67", net)
+    _, foreign = b.call("GET", address)
+    check("B sees nothing of it", foreign.get("state") == "empty", foreign)
 
 
 def analytics(a: Person, b: Person) -> None:

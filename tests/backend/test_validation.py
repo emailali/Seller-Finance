@@ -311,6 +311,7 @@ def test_orders(owner_browser):
         "orders": 4,
         "quantity": 8,
         "item_price": "200.00",
+        "without_price": 0,
         "discount": None,
         "vat": "2.38",
         "item_price_includes_vat": None,
@@ -586,6 +587,8 @@ def test_the_open_checks_are_shown_with_every_result(owner_browser):
         "amazon_fee_vat",
         "noon_orders_layout",
         "amazon_side_layouts",
+        "noon_account_layouts",
+        "noon_partial_refunds",
     }
 
 

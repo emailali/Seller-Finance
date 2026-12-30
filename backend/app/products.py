@@ -366,6 +366,11 @@ def _listing(cursor: Cursor[dict[str, Any]], organization_id: UUID, code: Code) 
     ).fetchone()
     if not found:
         raise AppError("This product code is on no saved report of the account. Reload the page.", 404)
+    return _remember(cursor, organization_id, code)
+
+
+def _remember(cursor: Cursor[dict[str, Any]], organization_id: UUID, code: Code) -> dict[str, Any]:
+    asked = [organization_id, *code]
     cursor.execute(
         """insert into app.product_listings (organization_id, marketplace_account_id, marketplace_sku)
            values (%s, %s, %s) on conflict do nothing""",
@@ -385,21 +390,27 @@ def _product(cursor: Cursor[dict[str, Any]], organization_id: UUID, code: Code) 
     listing = _listing(cursor, organization_id, code)
     if listing["product_id"]:
         return UUID(str(listing["product_id"]))
+    product = _new_product(cursor, organization_id, code[1])
+    _set_product(cursor, organization_id, listing["id"], product)
+    return product
+
+
+def _new_product(cursor: Cursor[dict[str, Any]], organization_id: UUID, code: str) -> UUID:
+    """Under the same name as its code, if no other product has it."""
     taken = {
         row["sku"]
         for row in cursor.execute(
             "select sku from app.products where organization_id = %s and starts_with(sku, %s)",
-            [organization_id, code[1][:90]],
+            [organization_id, code[:90]],
         )
     }
-    name, number = code[1], 2
+    name, number = code, 2
     while name in taken:
-        name, number = f"{code[1][:90]} ({number})", number + 1
+        name, number = f"{code[:90]} ({number})", number + 1
     row = cursor.execute(
         "insert into app.products (organization_id, sku) values (%s, %s) returning id", [organization_id, name]
     ).fetchone()
     assert row
-    _set_product(cursor, organization_id, listing["id"], row["id"])
     return UUID(str(row["id"]))
 
 
@@ -466,6 +477,56 @@ def take_cost_back(cost_id: UUID, member: CurrentMember) -> None:
         if not known:
             raise AppError("This cost was not found. Reload the page.", 404)
         _void(connection, member, cost_id)
+
+
+ALWAYS = date(2000, 1, 1)
+
+
+def save_costs(connection: Connection, member: Member, account_id: UUID, rows: Iterable[dict[str, Any]]) -> None:
+    """From a list of costs, which names no day. The first cost of a product applies to all of its sales. A different
+    one applies from today, so that the past does not change without anyone saying so."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        organization_id, today = member.organization_id, None
+        for row in rows:
+            if today is None:
+                _lock(cursor, organization_id)
+                found = cursor.execute("select app.uae_today() as today").fetchone()
+                assert found
+                today = found["today"]
+            codes = [code for code in (row["sku"], row["cost"]["other_sku"]) if code]
+            product = _product_of_codes(cursor, organization_id, account_id, codes)
+            cost = Decimal(row["cost"]["unit_cost"])
+            live = cursor.execute(
+                """select id, unit_cost, effective_from from app.product_costs
+                   where organization_id = %s and product_id = %s and voided_at is null and effective_from <= %s
+                   order by effective_from desc limit 1""",
+                [organization_id, product, today],
+            ).fetchone()
+            if live and live["unit_cost"] == cost:
+                continue
+            if live and live["effective_from"] == today:
+                _void(connection, member, live["id"])
+            saved = cursor.execute(
+                """insert into app.product_costs (organization_id, product_id, unit_cost, effective_from, created_by)
+                   values (%s, %s, %s, %s, %s) returning id""",
+                [organization_id, product, cost, today if live else ALWAYS, member.user_id],
+            ).fetchone()
+            assert saved
+            event = "product.cost_saved"
+            record(connection, organization_id, member.user_id, event, entity=("product_cost", saved["id"]))
+
+
+def _product_of_codes(
+    cursor: Cursor[dict[str, Any]], organization_id: UUID, account_id: UUID, codes: list[str]
+) -> UUID:
+    """One product for the seller's own code and the marketplace's. A code that already has a product keeps it."""
+    listings = [_remember(cursor, organization_id, (account_id, code)) for code in codes]
+    known = next((listing["product_id"] for listing in listings if listing["product_id"]), None)
+    product = UUID(str(known)) if known else _new_product(cursor, organization_id, codes[0])
+    for listing in listings:
+        if not listing["product_id"]:
+            _set_product(cursor, organization_id, listing["id"], product)
+    return product
 
 
 def _has_costs(cursor: Cursor[dict[str, Any]], organization_id: UUID, product: UUID) -> bool:

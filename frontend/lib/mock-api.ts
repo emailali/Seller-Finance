@@ -166,6 +166,7 @@ export const mockApi: FinanceApi = {
   getAnalytics: async () => null,
   listOrders: async () => null,
   getPayouts: async () => null,
+  getReconciliation: async () => null,
   getFees: async () => null,
   getProducts: async () => null,
   confirmPayout: noServer,

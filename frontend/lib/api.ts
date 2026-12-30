@@ -3,7 +3,7 @@ import {
   checkMarketplaceAccounts, checkMe, checkOverview, checkPasswordSaved, checkUpload, checkUploadFile, checkUploadList, checkValidation,
   checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
-import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts } from "./contract-reports";
+import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts, checkReconciliation } from "./contract-reports";
 import type { Issue } from "./issues";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
@@ -11,7 +11,7 @@ import type {
   AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
   Classification, ConfirmChoices, HeldRows, SheetChoice, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
-  FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage,
+  FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage, Reconciliation,
 } from "./types";
 
 export interface ReportQuery extends Period {
@@ -51,6 +51,8 @@ export interface FinanceApi {
   getOrder(accountId: string, orderRef: string): Promise<OrderDetail>;
   /** This and the two below are null on sample data, which has no statements. */
   getPayouts(query: ReportQuery): Promise<PayoutPage | null>;
+  /** What the saved reports of the range say about each other. Null on sample data, too. */
+  getReconciliation(query: ReportQuery): Promise<Reconciliation | null>;
   getFees(query: ReportQuery): Promise<FeesPage | null>;
   getProducts(query: ReportQuery): Promise<ProductPage | null>;
   /** What the member saw on the bank statement. Fails with 409 if the payout is confirmed or changed meanwhile. */
@@ -253,6 +255,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     getOrder: (accountId, orderRef) =>
       request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}`, checkOrder),
     getPayouts: (query) => request(`/v1/payouts?${range(query)}`, checkPayouts).catch(orNullOn(404)),
+    getReconciliation: (query) => request(`/v1/reconciliation?${range(query)}`, checkReconciliation).catch(orNullOn(404)),
     getFees: (query) => request(`/v1/fees?${range(query)}`, checkFees).catch(orNullOn(404)),
     getProducts: (query) => request(`/v1/products?${range(query)}`, checkProducts).catch(orNullOn(404)),
     confirmPayout: ({ account_id, payout_ref, expected }, bank_amount, received_on) =>
@@ -315,6 +318,7 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       method: "POST", key, body: {
         preview_fingerprint: previewFingerprint, use_report: choices.useReport ?? [], rows: choices.rows ?? [],
         labels: choices.labels ?? [], rebuild_anyway: choices.rebuildAnyway ?? false,
+        other_seller: choices.otherSeller ?? false,
       },
     }),
     uploadResult: (id) => request(`${upload(id)}/result`, checkImportResult),

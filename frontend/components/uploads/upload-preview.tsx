@@ -62,7 +62,7 @@ function NotRead({ preview, fileName, onReadSheet }: {
               <li key={`${sheet.file_id}:${sheet.sheet_number}`} className="wrap-anywhere">
                 <span className="text-muted-foreground">{where(fileName, sheet)} ({rowsText(sheet.rows)}):</span>{" "}
                 {sheet.report_type && sheet.report_type !== "unknown"
-                  ? `${REPORT[sheet.report_type].title}. Each upload saves one report, so this one can follow after it.`
+                  ? `${REPORT[sheet.report_type].title}. It is saved as a report of its own.`
                   : "not a report that the app knows."}
                 {onReadSheet && sheet.rows > 1 && (
                   <Button
@@ -107,7 +107,8 @@ export function PreviewView({
   const [labels, setLabels] = useState<ReadonlyMap<string, Classification>>(new Map());
   const rows = new Map(preview.held_for_review.items.map((row) => [keyOf(row), row]));
   const counted = [...said.values()].filter(({ classification }) => classification !== "left_out").length;
-  const { rebuild } = preview;
+  const { rebuild, seller } = preview;
+  const [isMine, setIsMine] = useState(false);
   const [useReport, setUseReport] = useState<ReadonlySet<string>>(new Set());
   const conflicts = preview.decisions.filter(({ fate }) => fate === "conflict").length;
   const isSame = rebuild?.changes_nothing === true && !preview.can_repeat && useReport.size + said.size + labels.size === 0;
@@ -121,6 +122,7 @@ export function PreviewView({
     }) }),
     ...(labels.size > 0 && { labels: sorted(labels).map(([label, classification]) => ({ label, classification })) }),
     ...(isSame && { rebuildAnyway: true }),
+    ...(seller.is_other && { otherSeller: true }),
   });
   const choose = (id: string, report: boolean) => setUseReport((current) => {
     const next = new Set(current);
@@ -153,6 +155,20 @@ export function PreviewView({
           />
         }
       />
+      {seller.is_other && (
+        <Card aria-labelledby="seller-title" className="border-status-estimated/50">
+          <h3 id="seller-title" className="font-semibold">Is this the right account?</h3>
+          <p className="mt-1 max-w-prose text-sm">
+            {seller.known.length > 0
+              ? <>These files name seller <span className="num">{seller.found.join(", ")}</span>. The reports saved for {account} name <span className="num">{seller.known.join(", ")}</span>.</>
+              : <>These files name more than one seller: <span className="num">{seller.found.join(", ")}</span>.</>}
+          </p>
+          <label className="mt-3 flex items-start gap-2.5 text-sm">
+            <input type="checkbox" checked={isMine} onChange={(event) => setIsMine(event.target.checked)} className="mt-0.5 size-4 accent-primary" />
+            They belong to {account}
+          </label>
+        </Card>
+      )}
       {canSave && <Replaced replaces={preview.replaces} isDone={false} />}
       <NotRead preview={preview} fileName={fileName} onReadSheet={onReadSheet} />
       <Card aria-labelledby="confirm-title">
@@ -184,7 +200,7 @@ export function PreviewView({
         {error && <p role="alert" className="mt-3 text-sm text-status-discrepancy-ink">{error}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {canSave && (
-            <TactileButton onClick={confirm} aria-disabled={isSaving} className="hover:bg-primary-hover">
+            <TactileButton onClick={confirm} aria-disabled={isSaving} disabled={seller.is_other && !isMine} className="hover:bg-primary-hover">
               {isSaving ? "Saving…" : isSame ? "Replace / rebuild anyway" : "Confirm and save"}
             </TactileButton>
           )}
@@ -265,7 +281,7 @@ export function ResultView({ result, client, canEdit, account, fileName, others,
         <Card aria-labelledby="others-title">
           <h3 id="others-title" className="font-semibold">These files hold more</h3>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            Each upload saves one report. Go on with the next one, and you see its preview before anything is saved.
+            Each report is saved on its own. Go on with the next one, and you see its preview before anything is saved.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {others.map((report) => (

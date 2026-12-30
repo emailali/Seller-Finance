@@ -53,7 +53,7 @@ test("start, add files, read back and cancel", async () => {
   await owner.run((api) => api.listUploads());
   const { uploads, limits } = checkUploadList(owner.last.json);
   assert.deepEqual(checkWire(uploads[0]).files, [file]);
-  assert.deepEqual(limits, { max_file_bytes: 20971520, max_files: 10, file_types: [...UPLOAD_FILE_TYPES] });
+  assert.deepEqual(limits, { max_file_bytes: 20971520, max_files: 20, file_types: [...UPLOAD_FILE_TYPES] });
 
   const cancelled = await owner.run((api) => api.cancelUpload(started.id));
   checkWire(owner.last.json);
@@ -364,6 +364,14 @@ test("a payout is confirmed at the bank, and taken back", async () => {
   await owner.run((api) => api.takeBackPayout(said));
   const after = await owner.run((api) => api.getPayouts(january));
   assert.deepEqual([after?.payouts[0].state, after?.payouts[0].taken_back.length], ["waiting", 1]);
+});
+
+test("the month check has the statement, and what is missing stays open", async () => {
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const month = await owner.run((api) => api.getReconciliation(january));
+  assert.equal(owner.last.status, 200);
+  assert.deepEqual(owner.last.json, month);
+  assert.ok(month && month.state !== "matches");
 });
 
 test("the fees and refunds are the ones of the analytics", async () => {

@@ -87,6 +87,10 @@ export const REPORT_TYPES = [
   "payout_schedule",
   "uae_fee_tax_invoice",
   "bank_statement",
+  "noon_statement_of_account",
+  "noon_fee_documents",
+  "noon_stock_report",
+  "product_costs",
 ] as const;
 
 export const LINE_TYPES = [
@@ -115,6 +119,7 @@ export const HELD_REASONS = [
   "period_already_imported",
   "other_marketplace",
   "duplicate_row",
+  "duplicate_reference",
   "member_decision",
   "broken_row",
 ] as const;
@@ -127,6 +132,7 @@ export const IGNORED_REASONS = [
   "total_row",
   "repeated_header",
   "no_deposit",
+  "repeats_statement",
   "note_row",
 ] as const;
 
@@ -146,6 +152,8 @@ export const LIVE_CHECKS = [
   "amazon_fee_vat",
   "noon_orders_layout",
   "amazon_side_layouts",
+  "noon_account_layouts",
+  "noon_partial_refunds",
 ] as const;
 
 export const FILE_NOTES = [
@@ -168,6 +176,9 @@ export const SIDE_KINDS = [
   "fee_invoice",
   "bank_credit",
   "other",
+  "statement_total",
+  "balance",
+  "stock_count",
 ] as const;
 
 export const SIDE_STATES = [
@@ -342,6 +353,7 @@ export const PAYOUT_ORIGINS = [
 
 export const EXPECTED_FROM = [
   "statement",
+  "account_statement",
   "list",
   "worked_out",
   "export",
@@ -352,6 +364,21 @@ export const PAYOUT_STATES = [
   "differs",
   "waiting",
   "no_deposit_due",
+] as const;
+
+export const ARRIVALS = [
+  "arrived",
+  "amount_differs",
+  "not_due",
+  "on_the_way",
+  "missing",
+  "no_bank_statement",
+] as const;
+
+export const CHECK_OUTCOMES = [
+  "matches",
+  "differs",
+  "cannot_check",
 ] as const;
 
 export const COST_STATES = [
@@ -488,6 +515,10 @@ export const REPORT_FIELDS = {
       "item_ref",
       "transaction_ref",
       "marketplace_sku",
+      "other_sku",
+      "awb_ref",
+      "partner_ref",
+      "shipped_on",
       "fee_name",
       "order_status",
       "ordered_on",
@@ -646,6 +677,10 @@ export const REPORT_FIELDS = {
       "marketplace_sku",
       "other_sku",
       "posted_at",
+      "item_ref",
+      "awb_ref",
+      "delivered_on",
+      "partner_ref",
       "order_status",
       "quantity",
       "currency",
@@ -661,7 +696,8 @@ export const REPORT_FIELDS = {
         "posted_at"
       ],
       [
-        "amount"
+        "amount",
+        "item_ref"
       ]
     ]
   },
@@ -793,6 +829,99 @@ export const REPORT_FIELDS = {
       [
         "credit_amount",
         "amount"
+      ]
+    ]
+  },
+  "noon_statement_of_account": {
+    "fields": [
+      "record_ref",
+      "happened_on",
+      "record_kind",
+      "statement_ref",
+      "sale_amount",
+      "fee_total",
+      "amount",
+      "fee_name"
+    ],
+    "needed": [
+      [
+        "amount"
+      ],
+      [
+        "record_ref",
+        "statement_ref",
+        "fee_name"
+      ]
+    ]
+  },
+  "noon_fee_documents": {
+    "fields": [
+      "record_ref",
+      "record_kind",
+      "statement_ref",
+      "happened_on",
+      "reason",
+      "record_status",
+      "amount_ex_vat",
+      "vat_amount",
+      "amount"
+    ],
+    "needed": [
+      [
+        "record_ref"
+      ],
+      [
+        "happened_on"
+      ],
+      [
+        "amount"
+      ]
+    ]
+  },
+  "noon_stock_report": {
+    "fields": [
+      "statement_ref",
+      "record_ref",
+      "reason",
+      "marketplace_sku",
+      "other_sku",
+      "barcode",
+      "period_month",
+      "quantity",
+      "amount",
+      "currency",
+      "partner_ref",
+      "record_kind",
+      "units_opening",
+      "units_lost",
+      "units_closing"
+    ],
+    "needed": [
+      [
+        "amount",
+        "units_lost"
+      ],
+      [
+        "record_ref",
+        "barcode"
+      ]
+    ]
+  },
+  "product_costs": {
+    "fields": [
+      "marketplace_sku",
+      "other_sku",
+      "barcode",
+      "unit_cost",
+      "currency"
+    ],
+    "needed": [
+      [
+        "marketplace_sku",
+        "other_sku"
+      ],
+      [
+        "unit_cost"
       ]
     ]
   }

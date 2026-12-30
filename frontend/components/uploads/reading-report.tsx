@@ -88,7 +88,7 @@ const LINE_COLUMNS: Column<LineTotal>[] = [
 ];
 
 function Converted({ reading: { rows, converted } }: { reading: Reading }) {
-  const { totals, payouts, orders, side_records: sides } = converted;
+  const { totals, payouts, orders, side_records: sides, costs } = converted;
   const ignored = Object.entries(rows.ignored);
   return (
     <Card aria-labelledby="converted-title" className="min-w-0">
@@ -115,7 +115,8 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
           <dl className="space-y-1.5 text-sm">
             {([
               ["Orders", formatCount(orders.orders)], ["Units", formatCount(orders.quantity)],
-              ["Order value", <Money key="p" value={orders.item_price} />],
+              ["Order value", orders.without_price === orders.orders && orders.orders > 0
+                ? <span key="p" className="font-sans text-muted-foreground">Not in this export</span> : <Money key="p" value={orders.item_price} />],
               ...(orders.discount == null ? [] : [["Seller discount, not taken off", <Money key="d" value={orders.discount} />] as const]),
               ["Item tax", <Money key="t" value={orders.vat} />],
             ] as const).map(([label, value]) => (
@@ -126,6 +127,15 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
             ))}
           </dl>
           <p className="mt-2 text-xs text-muted-foreground">It is not known yet whether the order value includes VAT.</p>
+        </>
+      )}
+      {costs && (
+        <>
+          <Sub>Product costs</Sub>
+          <p className="text-sm">{formatCount(costs.products)} {costs.products === 1 ? "product has" : "products have"} a cost for one unit.</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            The first cost of a product applies to all of its sales. A different one later applies from the day you save it.
+          </p>
         </>
       )}
       {payouts.length > 0 && (
@@ -170,7 +180,7 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
             ]}
           />
           <p className="mt-2 text-xs text-muted-foreground">
-            They show where an order stands. They change no payout, because the statements have the same money.
+            They are compared with the statements. They change no payout, because the statements have the same money.
           </p>
         </>
       )}

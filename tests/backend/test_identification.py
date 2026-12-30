@@ -83,6 +83,10 @@ KEPT = {
         "order-nr": "order_ref",
         "item-nr": "item_ref",
         "reference-number": "transaction_ref",
+        "id-partner": "partner_ref",
+        "awb-nr": "awb_ref",
+        "sku": "other_sku",
+        "shipped-date": "shipped_on",
         "partner-sku": "marketplace_sku",
         "fee-name": "fee_name",
         "item-status": "order_status",
@@ -284,7 +288,6 @@ def test_every_field_is_allowed_by_the_database(owner):
 
 DROPPED = {
     "amazon_ae_all_orders": "product-name ship-city ship-state ship-postal-code ship-country",
-    "noon_statement_detail": "awb_nr sku shipped_date",
     "noon_transactions": "Contract Title",
     "noon_statement_report": "Product Title|Noon SKU|Status",
     "noon_payout_summary": "Bank Account (IBAN)|Bank Reference",
@@ -303,8 +306,9 @@ def test_no_known_column_can_hold_buyer_data():
     never = set("buyer customer recipient phone email address city state postal country iban bank awb contract".split())
     for kind, report in reports.REPORTS.items():
         for header in report.fields:
-            # Amounts, and the reference of a payment in the seller's own bank statement
-            allowed = {"net-bank-deposit", *reports.AFTER_DISCOUNT}
+            # Amounts, numbers of payments to the seller, and the shipment number, which names nobody. It ties a fee of
+            # Noon for a whole shipment to its product.
+            allowed = {"net-bank-deposit", "bank-transaction-id", "awb", "awb-nr", *reports.AFTER_DISCOUNT}
             if (kind, header) != ("bank_statement", "bank-reference") and header not in allowed:
                 assert not never & set(re.split(r"[^a-z]+", header)), header
 
@@ -395,7 +399,8 @@ def test_a_workbook_with_several_reports(owner_browser, account):
         ("Orders", "amazon_ae_all_orders", True, 29),
         ("Bank", None, False, 0),
     ]
-    assert map_columns(owner_browser, upload).json()["files"] == body["files"]
+    assert body["files"][0]["reports"] == ["amazon_ae_settlement_v2", "amazon_ae_all_orders"]
+    assert map_columns(owner_browser, upload).json()["files"][0]["sheets"] == sheets
 
 
 def test_a_report_that_is_not_there(owner_browser, account):

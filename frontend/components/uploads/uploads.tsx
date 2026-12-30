@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/session/session-provider";
 import { Card } from "@/components/shared/card";
@@ -16,6 +17,7 @@ import {
 import { AccountPicker } from "./account-picker";
 import { FilePicker, type ChosenFile } from "./file-picker";
 import { ColumnMatcher } from "./column-matcher";
+import { Folder, isReady, split, unusable, type Part, type PartOutcome } from "./folder";
 import { Progress } from "./progress";
 import { CurrencyQuestion, ReplaceQuestion } from "./questions";
 import type { FileActions } from "./reading-report";
@@ -32,7 +34,9 @@ type View =
   /** The key belongs to this preview, so every retry of Confirm sends the same one. */
   | (Extract<Outcome, { at: "preview" }> & { key: string; isSaving: boolean; error: string | null })
   /** Something went wrong on the way. The upload still waits on the server. */
-  | { at: "stopped"; id: string; message: string };
+  | { at: "stopped"; id: string | null; message: string }
+  /** The list of all reports of one drop of files. */
+  | { at: "folder" };
 
 /** What the person said about the files on screen. */
 type Wish = Omit<Choice, "accountId">;
@@ -56,6 +60,14 @@ export function Uploads({ openId }: UploadsProps) {
 }
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : "Something went wrong.");
+/** The key stays with the preview, whichever way it is confirmed. */
+const keyed = (outcome: Outcome): PartOutcome => (outcome.at === "preview" ? { ...outcome, key: crypto.randomUUID() } : outcome);
+function viewOf(outcome: PartOutcome): Extract<View, { at: "preview" | "saved" | "choose" | "ended" | "stopped" }> {
+  if (outcome.at === "preview") return { ...outcome, key: outcome.key ?? crypto.randomUUID(), isSaving: false, error: null };
+  if (outcome.at === "left_out") throw new Error("There is nothing to show.");
+  if (outcome.at === "saved") return { ...outcome, others: [], problems: {} };
+  return outcome;
+}
 /** Short enough for an idempotency key. */
 async function digest(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -92,11 +104,21 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   const savedReports = useRef(new Set<ReportType>());
   /** What is running now. Answers to anything older are ignored. */
   const run = useRef(new AbortController());
+  /** Each report of the files, if they hold more than one. */
+  const [parts, setParts] = useState<Part[] | null>(null);
+  const [badFiles, setBadFiles] = useState<{ name: string; reason: string }[]>([]);
+  /** The one of them that is on screen by itself. */
+  const openPart = useRef<string | null>(null);
+  /** Goes on with the others while one is on screen. */
+  const folderRun = useRef(new AbortController());
   /** Then the first heading takes the focus, because the button that had it is gone. */
   const [cameBack, setCameBack] = useState(false);
   useEffect(() => {
     if (openId) void read(openId, null, begin());
-    return () => run.current.abort();
+    return () => {
+      run.current.abort();
+      folderRun.current.abort();
+    };
     // Only on arrival. The page starts afresh for another id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -119,8 +141,32 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     return run.current.signal;
   }
 
+  const patch = (key: string, more: Partial<Part>) =>
+    setParts((current) => current && current.map((part) => (part.key === key ? { ...part, ...more } : part)));
+
+  /** Shows what an upload came to, and keeps it for the list if it is one report of several. */
+  function show(next: Extract<View, { at: "preview" | "saved" | "choose" | "ended" | "stopped" }>, more: Partial<Part> = {}) {
+    setView(next);
+    if (openPart.current) patch(openPart.current, { ...more, outcome: next });
+  }
+
+  function backToFolder(outcome?: PartOutcome) {
+    begin();
+    if (openPart.current && outcome) patch(openPart.current, { outcome });
+    openPart.current = null;
+    target.current = null;
+    setView({ at: "folder" });
+    reload();
+  }
+
+  const leave = () => (openPart.current ? backToFolder() : backToStart());
+
   function backToStart(next: typeof notice = null) {
     begin();
+    folderRun.current.abort();
+    openPart.current = null;
+    setParts(null);
+    setBadFiles([]);
     setNotice(next);
     setView({ at: "start" });
     setWish({});
@@ -142,12 +188,89 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     try {
       const outcome = await readUpload(client, id, choice, onStep, signal);
       if (signal.aborted) return;
-      if (outcome.at === "preview") setView({ ...outcome, key: crypto.randomUUID(), isSaving: false, error: null });
-      else if (outcome.at === "saved") setView({ ...outcome, others: [], problems: {} });
-      else setView(outcome);
+      show(viewOf(outcome));
     } catch (cause) {
-      if (!signal.aborted) setView({ at: "stopped", id, message: messageOf(cause) });
+      if (!signal.aborted) show({ at: "stopped", id, message: messageOf(cause) });
     }
+  }
+
+  /** The first reading of these files. If they hold several reports, each gets an upload of its own from here on. */
+  async function readAll(id: string, choice: Choice, chosen: ChosenFile[], signal: AbortSignal) {
+    let list: Part[] = [];
+    const nameOf = (upload: Upload, fileId: string) => {
+      const sha = upload.files.find((file) => file.id === fileId)?.sha256;
+      return chosen.find((file) => file.sha256 === sha)?.file.name ?? "A file";
+    };
+    const { accountId: account, ...wished } = choice;
+    let first: PartOutcome;
+    try {
+      first = keyed(await readUpload(client, id, choice, (step) => {
+        if (list.length > 0) patch(list[0].key, { step });
+        else setView({ at: "working", id, step, detail: null });
+      }, signal, (found) => {
+        const made = list.length > 0 ? [] : split(found, chosen, wished);
+        if (made.length < 2) return;
+        list = made;
+        // Opening one of them must not stop the others
+        folderRun.current = run.current;
+        run.current = new AbortController();
+        setParts(made);
+        setBadFiles(unusable(found, nameOf));
+        setView({ at: "folder" });
+      }));
+    } catch (cause) {
+      first = { at: "stopped", id, message: messageOf(cause) };
+    }
+    if (signal.aborted) return;
+    if (list.length === 0) return show(viewOf(first));
+    patch(list[0].key, { step: null, outcome: first });
+    for (const part of list.slice(1)) {
+      let own: string | null = null;
+      try {
+        patch(part.key, { step: "send" });
+        own = (await client.startUpload()).id;
+        for (const { file, type } of part.files) await client.addUploadFile(own, file, type, signal);
+        const outcome = await readUpload(client, own, { accountId: account, ...part.wish }, (step) => patch(part.key, { step }), signal);
+        if (signal.aborted) return;
+        patch(part.key, { step: null, outcome: keyed(outcome) });
+      } catch (cause) {
+        if (signal.aborted) return;
+        patch(part.key, { step: null, outcome: { at: "stopped", id: own, message: messageOf(cause) } });
+      }
+    }
+  }
+
+  function openReport(part: Part) {
+    const { outcome } = part;
+    if (!outcome || outcome.at === "left_out") return;
+    openPart.current = part.key;
+    setSentFiles(part.files);
+    setNotSent([]);
+    setWish(part.wish);
+    if (outcome.at === "stopped") {
+      const choice = { accountId, ...part.wish };
+      if (outcome.id) void read(outcome.id, choice, begin());
+      else void send(part.files, part.wish);
+    } else setView(viewOf(outcome));
+  }
+
+  async function saveAll() {
+    const { signal } = folderRun.current;
+    for (const part of (parts ?? []).filter(isReady)) {
+      if (part.outcome?.at !== "preview") continue;
+      const { preview, key = part.key } = part.outcome;
+      patch(part.key, { step: "save" });
+      try {
+        const result = await client.confirmUpload(preview.upload.id, preview.preview_fingerprint!, key, {});
+        patch(part.key, { step: null, outcome: { at: "saved", result } });
+      } catch (cause) {
+        // The preview stays, so that the report can be opened and saved by itself. Its key makes sure of one import.
+        const message = `It was not saved. ${messageOf(cause)}`;
+        patch(part.key, { step: null, outcome: { at: "stopped", id: preview.upload.id, message } });
+      }
+      if (signal.aborted) return;
+    }
+    reload();
   }
 
   /** Goes on with what the person said, from wherever the upload is. */
@@ -211,7 +334,12 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       const reason = problems.get(item.key);
       return reason ? [{ name: item.file.name, reason }] : [];
     })]);
-    await read(id, { accountId, ...next }, signal);
+    const isWhole = !openPart.current && !next.report && !next.sheets;
+    if (!isWhole) return read(id, { accountId, ...next }, signal);
+    await readAll(id, { accountId, ...next }, chosen.flatMap((item) => {
+      const sha256 = sent.get(item.key);
+      return sha256 ? [{ ...item, sha256 }] : [];
+    }), signal);
   }
 
   /** What was settled about an upload stays settled, so a different reading needs a new one with the same files. */
@@ -244,9 +372,10 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   async function cancel(id: string | null) {
     begin();
     if (id === target.current) forgetFiles();
-    if (id === null) return backToStart();
+    if (id === null) return openPart.current ? backToFolder() : backToStart();
     try {
       const ended = await client.cancelUpload(id);
+      if (openPart.current) return backToFolder({ at: "left_out" });
       const deleted = rawFilesDeleted(ended);
       backToStart({
         text: `The upload was cancelled and nothing was saved. ${
@@ -282,6 +411,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
       savedReports.current.add(result.report_type);
       const others = new Set(shown.preview.unused_sheets.flatMap(({ report_type: kind }) =>
         kind && kind !== "unknown" && !savedReports.current.has(kind) ? [kind] : []));
+      if (openPart.current) return backToFolder({ at: "saved", result });
       setView({ at: "saved", result, others: sentFiles.length > 0 ? [...others] : [], problems: shown.problems });
     } catch (cause) {
       if (!signal.aborted) {
@@ -318,198 +448,215 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     <AccountPicker accounts={accounts} value={accountId} onChange={setAccount} onAdd={addAccount} />
   );
 
-  switch (view.at) {
-    case "working":
-      return <Progress step={view.step} detail={view.detail} onCancel={() => void cancel(view.id)} />;
+  const back = parts && view.at !== "folder" && view.at !== "start" && (
+    <Button variant="ghost" size="sm" className="mb-3 -ml-2" onClick={() => backToFolder()}>
+      <ArrowLeft aria-hidden /> All reports in these files
+    </Button>
+  );
+  return <>{back}{content(data)}</>;
 
-    case "preview":
-      return (
-        <PreviewView
-          preview={view.preview} account={accountName(view.preview.marketplace_account_id)}
-          fileName={fileNames(view.preview.upload)} isSaving={view.isSaving} error={view.error}
-          onConfirm={(choices) => void confirm(view, choices)} onCancel={() => void cancel(view.preview.upload.id)}
-          onPeriod={(period) => goOn(view.preview.upload.id, { ...wish, period }, view.preview.marketplace_account_id)}
-          actions={actionsFor(view.preview.upload, view.problems)}
-          onReadSheet={sentFiles.length === 0 ? undefined : ({ file_id: id, sheet_number: sheetNumber, report_type: kind }) => {
-            const sha256 = view.preview.upload.files.find((file) => file.id === id)?.sha256;
-            if (sha256) readAlone(view.preview.upload, id, {
-              sheets: [{ sha256, sheetNumber }], ...(kind && kind !== "unknown" && { report: kind }),
-            });
-          }}
-          onUpload={() => backToStart({
-            text: "The preview is not saved yet. It waits for you under Earlier uploads, for up to 24 hours.", isError: false,
-          })}
-        />
-      );
-
-    case "saved":
-      return (
-        <ResultView
-          result={view.result} client={client} canEdit={canEdit}
-          account={accountName(view.result.marketplace_account_id)}
-          fileName={fileNames(view.result.upload)} others={view.others}
-          onRead={(kind) => void send(sentFiles, { report: kind })} // a currency was said for one report, not for the next
-          actions={actionsFor(view.result.upload, view.problems)} onUpload={() => backToStart()} onDone={() => backToStart()}
-        />
-      );
-
-    case "ended":
-      return <Ended upload={view.upload} problems={view.problems} fileName={fileNames(view.upload)} onDone={() => backToStart()} />;
-
-    case "stopped":
-      return (
-        <Card className="max-w-2xl">
-          <ViewTitle>The upload stopped on the way</ViewTitle>
-          <p role="alert" className="mt-1 text-sm">{view.message}</p>
-          <p className="mt-1 text-sm text-muted-foreground">Nothing was saved without your confirmation. You can go on from here.</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <TactileButton
-              className="hover:bg-primary-hover"
-              onClick={() => goOn(view.id, wish)}
-            >
-              Try again
-            </TactileButton>
-            <Button variant="outline" onClick={() => void cancel(view.id)}>Cancel this upload</Button>
-            <Button variant="ghost" onClick={() => backToStart()}>Back to uploads</Button>
-          </div>
-        </Card>
-      );
-
-    case "choose": {
-      const onCancel = () => void cancel(view.id);
-      const marketplace = accounts.find(({ id }) => id === accountId)?.marketplace;
-      const options = (Object.keys(REPORT) as ReportType[])
-        .filter((kind) => kind !== "unknown" && [marketplace, null].includes(REPORT[kind].marketplace));
-      // A report of the other marketplace is no choice for this account.
-      const chosen = wish.report && options.includes(wish.report) ? wish.report : undefined;
-      const { found } = view;
-      if (found?.needs === "currency")
-        return <CurrencyQuestion onAed={() => goOn(view.id, { ...wish, currency: "AED" })} onCancel={onCancel} />;
-      if (found?.needs === "replace")
+  function content({ limits, uploads }: NonNullable<typeof data>) {
+    switch (view.at) {
+      case "folder":
         return (
-          <ReplaceQuestion
-            found={found} fileName={fileNames(found.upload)} onCancel={onCancel}
-            onReplace={() => goOn(view.id, { ...wish, replace: true })}
+          <Folder
+            parts={parts ?? []} account={accountName(accountId)} canSave={canEdit} notSent={notSent} leftOut={badFiles}
+            onOpen={openReport} onSaveAll={() => void saveAll()} onDone={() => backToStart()}
           />
         );
-      if (found?.needs === "columns")
+
+      case "working":
+        return <Progress step={view.step} detail={view.detail} onCancel={() => void cancel(view.id)} />;
+
+      case "preview":
         return (
-          <Card className="max-w-3xl">
-            <ViewTitle>Which column is which?</ViewTitle>
-            <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-              The app does not know this layout yet. Check its suggestions once, and it reads the next file like this by
-              itself. For {accountName(found.marketplace_account_id)}. Nothing is saved before you confirm a preview.
-            </p>
-            <ColumnMatcher
-              found={found} fileName={fileNames(found.upload)} reports={options} wished={wish.sheets ?? []} onCancel={onCancel}
-              onMatch={(report, sheets) => goOn(view.id, { ...wish, report, sheets })}
-            />
+          <PreviewView
+            preview={view.preview} account={accountName(view.preview.marketplace_account_id)}
+            fileName={fileNames(view.preview.upload)} isSaving={view.isSaving} error={view.error}
+            onConfirm={(choices) => void confirm(view, choices)} onCancel={() => void cancel(view.preview.upload.id)}
+            onPeriod={(period) => goOn(view.preview.upload.id, { ...wish, period }, view.preview.marketplace_account_id)}
+            actions={actionsFor(view.preview.upload, view.problems)}
+            onReadSheet={sentFiles.length === 0 ? undefined : ({ file_id: id, sheet_number: sheetNumber, report_type: kind }) => {
+              const sha256 = view.preview.upload.files.find((file) => file.id === id)?.sha256;
+              if (sha256) readAlone(view.preview.upload, id, {
+                sheets: [{ sha256, sheetNumber }], ...(kind && kind !== "unknown" && { report: kind }),
+              });
+            }}
+            onUpload={() => (openPart.current ? backToFolder() : backToStart({
+              text: "The preview is not saved yet. It waits for you under Earlier uploads, for up to 24 hours.", isError: false,
+            }))}
+          />
+        );
+
+      case "saved":
+        return (
+          <ResultView
+            result={view.result} client={client} canEdit={canEdit}
+            account={accountName(view.result.marketplace_account_id)}
+            fileName={fileNames(view.result.upload)} others={view.others}
+            onRead={(kind) => void send(sentFiles, { report: kind })} // a currency was said for one report, not for the next
+            actions={actionsFor(view.result.upload, view.problems)} onUpload={leave} onDone={leave}
+          />
+        );
+
+      case "ended":
+        return <Ended upload={view.upload} problems={view.problems} fileName={fileNames(view.upload)} onDone={leave} />;
+
+      case "stopped":
+        return (
+          <Card className="max-w-2xl">
+            <ViewTitle>The upload stopped on the way</ViewTitle>
+            <p role="alert" className="mt-1 text-sm">{view.message}</p>
+            <p className="mt-1 text-sm text-muted-foreground">Nothing was saved without your confirmation. You can go on from here.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <TactileButton
+                className="hover:bg-primary-hover"
+                onClick={() => (view.id ? goOn(view.id, wish) : void send(sentFiles, wish))}
+              >
+                Try again
+              </TactileButton>
+              <Button variant="outline" onClick={() => void cancel(view.id)}>Cancel this upload</Button>
+              <Button variant="ghost" onClick={() => backToStart()}>Back to uploads</Button>
+            </div>
           </Card>
         );
-      return (
-        <Card className="max-w-2xl">
-          <ViewTitle>{view.message ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
-          {view.message && <p role="alert" className="mt-1 text-sm">{view.message}</p>}
-          <div className="mt-4 space-y-4">
-            {picker}
-            {view.message && (
-              <div>
-                <Label htmlFor="report-type" className="mb-1.5">Report to save</Label>
-                <Select value={chosen ?? ""} onValueChange={(kind) => {
-                  // Columns that were matched belong to the report before.
-                  setWish((current) => ({ ...current, sheets: undefined, report: kind as ReportType }));
-                }}>
-                  <SelectTrigger id="report-type" className="w-full sm:w-80">
-                    <SelectValue placeholder="The one in the files" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options.map((kind) => <SelectItem key={kind} value={kind}>{REPORT[kind].title}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Needed only if the files hold more than one. Each upload saves one report.
-                </p>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <TactileButton
-                className="hover:bg-primary-hover" disabled={!accountId}
-                onClick={() => goOn(view.id, { ...wish, report: chosen, sheets: chosen && wish.sheets })}
-              >
-                Continue
-              </TactileButton>
-              <Button variant="outline" onClick={onCancel}>Cancel this upload</Button>
-            </div>
-          </div>
-        </Card>
-      );
-    }
 
-    case "start":
-      return (
-        <div className="space-y-4">
-          {notice && (
-            <p
-              role={notice.isError ? "alert" : "status"}
-              className={
-                notice.isError
-                  ? "rounded-lg border border-status-discrepancy/40 bg-status-discrepancy/10 px-4 py-3 text-sm text-status-discrepancy-ink"
-                  : "rounded-lg border bg-card px-4 py-3 text-sm"
-              }
-            >
-              {notice.text}
-            </p>
-          )}
-          {loadError && (
-            <p role="alert" className="text-sm text-status-discrepancy-ink">
-              The list below may be out of date. {loadError}{" "}
-              <button type="button" className="underline underline-offset-4" onClick={reload}>Try again</button>
-            </p>
-          )}
-          {canEdit ? (
-            <Card aria-labelledby="new-upload-title">
-              {cameBack
-                ? <ViewTitle id="new-upload-title">Upload a report</ViewTitle>
-                : <h2 id="new-upload-title" className="text-base font-semibold">Upload a report</h2>}
-              <p className="mt-1 mb-4 max-w-prose text-sm text-muted-foreground">
-                You see what was understood and what is held for review before anything is saved. The file name stays in
-                your browser.
-              </p>
-              <div className="space-y-4">
-                {picker}
-                {accounts.length > 0 && (
-                  <>
-                    <FilePicker
-                      files={files} limits={data.limits} onRemove={remove}
-                      onAdd={(added) => {
-                        setNotice(null);
-                        setFiles((current) => [...current, ...added]);
-                      }}
-                    />
-                    <TactileButton className="hover:bg-primary-hover" onClick={() => void send(files, wish)}>
-                      Read the files
-                    </TactileButton>
-                  </>
-                )}
-              </div>
-            </Card>
-          ) : (
-            <p className="text-sm text-muted-foreground">You can see uploads here. An owner or accountant can add them.</p>
-          )}
-          <div aria-busy={loading}>
-            <UploadHistory
-              uploads={data.uploads} canEdit={canEdit}
-              onContinue={(upload) => void read(upload.id, accounts.length === 1 ? { accountId } : null, begin())}
-              onCancel={(upload) => void cancel(upload.id)}
-              onShow={(upload) => void read(upload.id, null, begin())}
+      case "choose": {
+        const onCancel = () => void cancel(view.id);
+        const marketplace = accounts.find(({ id }) => id === accountId)?.marketplace;
+        const options = (Object.keys(REPORT) as ReportType[])
+          .filter((kind) => kind !== "unknown" && [marketplace, null].includes(REPORT[kind].marketplace));
+        // A report of the other marketplace is no choice for this account.
+        const chosen = wish.report && options.includes(wish.report) ? wish.report : undefined;
+        const { found } = view;
+        if (found?.needs === "currency")
+          return <CurrencyQuestion onAed={() => goOn(view.id, { ...wish, currency: "AED" })} onCancel={onCancel} />;
+        if (found?.needs === "replace")
+          return (
+            <ReplaceQuestion
+              found={found} fileName={fileNames(found.upload)} onCancel={onCancel}
+              onReplace={() => goOn(view.id, { ...wish, replace: true })}
             />
+          );
+        if (found?.needs === "columns")
+          return (
+            <Card className="max-w-3xl">
+              <ViewTitle>Which column is which?</ViewTitle>
+              <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+                The app does not know this layout yet. Check its suggestions once, and it reads the next file like this by
+                itself. For {accountName(found.marketplace_account_id)}. Nothing is saved before you confirm a preview.
+              </p>
+              <ColumnMatcher
+                found={found} fileName={fileNames(found.upload)} reports={options} wished={wish.sheets ?? []} onCancel={onCancel}
+                onMatch={(report, sheets) => goOn(view.id, { ...wish, report, sheets })}
+              />
+            </Card>
+          );
+        return (
+          <Card className="max-w-2xl">
+            <ViewTitle>{view.message ? "One question about these files" : "Which account are these files from?"}</ViewTitle>
+            {view.message && <p role="alert" className="mt-1 text-sm">{view.message}</p>}
+            <div className="mt-4 space-y-4">
+              {picker}
+              {view.message && (
+                <div>
+                  <Label htmlFor="report-type" className="mb-1.5">Report to save</Label>
+                  <Select value={chosen ?? ""} onValueChange={(kind) => {
+                    // Columns that were matched belong to the report before.
+                    setWish((current) => ({ ...current, sheets: undefined, report: kind as ReportType }));
+                  }}>
+                    <SelectTrigger id="report-type" className="w-full sm:w-80">
+                      <SelectValue placeholder="The one in the files" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options.map((kind) => <SelectItem key={kind} value={kind}>{REPORT[kind].title}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Needed only if the files hold more than one.
+                  </p>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <TactileButton
+                  className="hover:bg-primary-hover" disabled={!accountId}
+                  onClick={() => goOn(view.id, { ...wish, report: chosen, sheets: chosen && wish.sheets })}
+                >
+                  Continue
+                </TactileButton>
+                <Button variant="outline" onClick={onCancel}>Cancel this upload</Button>
+              </div>
+            </div>
+          </Card>
+        );
+      }
+
+      case "start":
+        return (
+          <div className="space-y-4">
+            {notice && (
+              <p
+                role={notice.isError ? "alert" : "status"}
+                className={
+                  notice.isError
+                    ? "rounded-lg border border-status-discrepancy/40 bg-status-discrepancy/10 px-4 py-3 text-sm text-status-discrepancy-ink"
+                    : "rounded-lg border bg-card px-4 py-3 text-sm"
+                }
+              >
+                {notice.text}
+              </p>
+            )}
+            {loadError && (
+              <p role="alert" className="text-sm text-status-discrepancy-ink">
+                The list below may be out of date. {loadError}{" "}
+                <button type="button" className="underline underline-offset-4" onClick={reload}>Try again</button>
+              </p>
+            )}
+            {canEdit ? (
+              <Card aria-labelledby="new-upload-title">
+                {cameBack
+                  ? <ViewTitle id="new-upload-title">Upload a report</ViewTitle>
+                  : <h2 id="new-upload-title" className="text-base font-semibold">Upload a report</h2>}
+                <p className="mt-1 mb-4 max-w-prose text-sm text-muted-foreground">
+                  You see what was understood and what is held for review before anything is saved. The file name stays in
+                  your browser.
+                </p>
+                <div className="space-y-4">
+                  {picker}
+                  {accounts.length > 0 && (
+                    <>
+                      <FilePicker
+                        files={files} limits={limits} onRemove={remove}
+                        onAdd={(added) => {
+                          setNotice(null);
+                          setFiles((current) => [...current, ...added]);
+                        }}
+                      />
+                      <TactileButton className="hover:bg-primary-hover" onClick={() => void send(files, wish)}>
+                        Read the files
+                      </TactileButton>
+                    </>
+                  )}
+                </div>
+              </Card>
+            ) : (
+              <p className="text-sm text-muted-foreground">You can see uploads here. An owner or accountant can add them.</p>
+            )}
+            <div aria-busy={loading}>
+              <UploadHistory
+                uploads={uploads} canEdit={canEdit}
+                onContinue={(upload) => void read(upload.id, accounts.length === 1 ? { accountId } : null, begin())}
+                onCancel={(upload) => void cancel(upload.id)}
+                onShow={(upload) => void read(upload.id, null, begin())}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              To rebuild a saved report, upload the same file again. Decisions made by hand
+              are kept, and you see every difference before it is saved.
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            To rebuild a saved report, upload the same file again. Decisions made by hand
-            are kept, and you see every difference before it is saved.
-          </p>
-        </div>
-      );
+        );
+    }
   }
 }
 

@@ -154,6 +154,7 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
             )
         ],
         ("POST", "/v1/payouts/take-back"): [("/v1/payouts/take-back", {"json": name})],
+        ("GET", "/v1/reconciliation"): reading("/v1/reconciliation"),
         ("GET", "/v1/fees"): reading("/v1/fees"),
         ("GET", "/v1/products"): reading("/v1/products"),
         ("POST", "/v1/products/costs"): [

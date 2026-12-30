@@ -17,6 +17,7 @@ __pycache__/
 
 # Real marketplace files never belong in the repository
 *.xlsx
+!tests/fixtures/noon_month/*.xlsx
 *.xls
 *.csv
 !tests/fixtures/synthetic/**

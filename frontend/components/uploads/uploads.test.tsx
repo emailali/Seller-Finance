@@ -19,6 +19,7 @@ vi.mock("@/components/session/session-provider", () => ({ useSession: () => ({ o
 
 import { ApiError } from "@/lib/api";
 import { checkFile, formatBytes } from "@/lib/uploads";
+import { FiltersProvider } from "@/components/layout/filters-provider";
 import { Uploads } from "./uploads";
 
 const SHOP: MarketplaceAccount = { id: "shop", marketplace: "amazon_ae", display_name: "Main shop" };
@@ -39,7 +40,7 @@ const reading: Reading = {
       statement_ref: "S-1", period_start: "2026-01-01", period_end: "2026-01-14", period_is_from_rows: false, rows_without_date: 2, unclear: [],
       totals: [], held_amount: "3.25", read_total: "103.25", stated_total: null, difference: null, balance: "not_possible",
     }],
-    payouts: [], orders: null, side_records: [], unmapped_labels: [],
+    payouts: [], orders: null, side_records: [], costs: null, unmapped_labels: [],
   },
   file_notes: [],
   held_for_review: {
@@ -84,6 +85,7 @@ class Server {
     dropped_columns: [{ file_id: "file-1", sheet: null, headers: ["ship-city"] }],
     missing_columns: [{ file_id: "file-1", sheet: null, headers: ["sku"] }],
     unused_sheets: [{ file_id: "file-1", sheet_number: 2, sheet: "Orders", rows: 30, report_type: "amazon_ae_all_orders" }],
+    seller: { found: [], known: [], is_other: false },
   });
 
   private async answer<T>(name: keyof UploadsApi, args: unknown[], value: () => T): Promise<T> {
@@ -173,7 +175,7 @@ afterEach(cleanup);
 const csv = (name = "January.csv") => new File(["a,b\n1"], name, { type: "text/csv" });
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
 async function open() {
-  render(<Uploads />);
+  render(<FiltersProvider><Uploads /></FiltersProvider>);
   await screen.findByRole("heading", { name: "Earlier uploads" });
 }
 async function choose(...files: File[]) {
@@ -207,7 +209,7 @@ test("the preview shows both sides, and what will not be saved", async () => {
   screen.getByText("Saving this replaces earlier imports");
   screen.getByText("ship-city", { exact: false });
   screen.getByText("sku", { exact: false, selector: "li" });
-  screen.getByText(/all orders report\. Each upload saves one report, so this one can follow after it/);
+  screen.getByText(/all orders report\. It is saved as a report of its own/);
   screen.getByText("How real exports write dates.");
   screen.getByText("The first 1 of 3.");
   screen.getAllByText("Unreadable");
@@ -327,8 +329,8 @@ test("a refused upload says which file and why, and nothing about a deletion tha
     return {
       upload: server.upload(),
       files: [
-        { file_id: "file-1", problem: null, sheets: [] },
-        { file_id: "file-2", problem: { code: "has_macros", detail: "This file has macros." }, sheets: [] },
+        { file_id: "file-1", problem: null, sheets: [], reports: [] },
+        { file_id: "file-2", problem: { code: "has_macros", detail: "This file has macros." }, sheets: [], reports: [] },
       ],
     };
   };
@@ -408,7 +410,7 @@ test("a viewer sees results and can change nothing", async () => {
 
 test("sample data says that nothing can be uploaded", () => {
   mocks.api = null;
-  render(<Uploads />);
+  render(<FiltersProvider><Uploads /></FiltersProvider>);
   screen.getByRole("heading", { name: "Uploads need the real backend" });
   assert.equal(screen.queryByRole("button"), null);
 });
@@ -685,7 +687,7 @@ test("the columns of an unknown report are matched once by the person", async ()
     return { upload: server.upload(), files: [{ file_id: "file-1", problem: null, sheets: [{}, {}] }] } as unknown as Inspection;
   };
   server.next.identifyUpload = async () => ({
-    ...server.identification(), report_type: null, needs: "columns", files: [{ file_id: "file-1", problem: null, sheets: [
+    ...server.identification(), report_type: null, needs: "columns", files: [{ file_id: "file-1", problem: null, reports: [], sheets: [
       sheet(1, { name: "Notes", rows: 400 }),
       sheet(2, { name: "Data", suggested_report: "refund_log", columns: [
         column(1, "Order", "order_ref"), column(2, "Back", null, "amount"), column(3, "Who"), column(4, "", null, "empty"), column(5, "When", "happened_on"),
@@ -720,7 +722,7 @@ test("the columns of an unknown report are matched once by the person", async ()
 test("a report that is already saved can be replaced", async () => {
   server.next.identifyUpload = async () => ({
     ...server.identification(), needs: "replace",
-    files: [{ file_id: "file-1", problem: { code: "already_processed", detail: "It was already saved." }, sheets: [] }],
+    files: [{ file_id: "file-1", problem: { code: "already_processed", detail: "It was already saved." }, sheets: [], reports: ["amazon_ae_settlement_v2"] }],
   });
   await open();
   await choose(csv());

@@ -88,6 +88,7 @@ class Sheet(BaseModel):
     )  # the row with known names of columns, or else a guess: the fullest of the first rows
     headers: list[str] = Field(max_length=MAX_COLUMNS)
     formula_cells: int = Field(ge=0)
+    says_aed: bool = Field(default=False, exclude=True)  # a line above the table gives the currency
     looks_like: list[ColumnLook] = Field(default=[], max_length=MAX_COLUMNS)  # one for each header
     # The rest is ours. choices.py sets it before anything uses it, whatever the worker says
     report: ReportType | None = Field(default=None, exclude=True)

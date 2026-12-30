@@ -28,6 +28,7 @@ from app import (
     passwords,
     payouts,
     products,
+    reconciliation,
     uploads,
     validation,
 )
@@ -131,6 +132,7 @@ def create_app(
         lifecycle,
         overview,
         payouts,
+        reconciliation,
         fees,
         products,
         flags,

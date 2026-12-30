@@ -74,6 +74,9 @@ A gate before the first real seller, set by the product owner on 2026-12-24. The
 - [ ] Whether Amazon's fees include VAT (added on Day 19)
 - [ ] Which headers Noon's orders export uses (added with the orders page)
 - [ ] Which headers and dates Amazon's returns and reimbursement reports use (added with the orders page)
+- [ ] Which sheets and headers Noon's statement of account, fee invoices, stock reconciliation and orders export have (added on 2026-12-30).
+  The test files of that day assume them
+- [ ] How Noon shows a partial refund, and whether it gives the referral fee back with a return (added on 2026-12-30)
 
 ## Open decisions
 
@@ -154,6 +157,14 @@ All approved by the product owner on 2026-12-23.
 | D35 | A held row can be accepted, edited or skipped in the preview or later. A typed amount is saved as a manual adjustment next to the one that was read, and never makes a balance check pass. This widens D21 |
 | D36 | `01/02/2026` is read with the day first, as in the UAE, unless other dates of the file prove the opposite or the member says so. The preview says which way was used |
 | D37 | The amount of an order row is the value of all its units before discounts: Noon's `Gross Order Value`. `Seller Discount` is kept apart and never taken off. `Unit Price` is read only if no column has the value of the row, and is then multiplied by the quantity. If only `Customer Paid` is there, it is the amount and the discount is not read. A remembered match of `Unit Price` as the amount is corrected |
+| D38 | From the product owner's report of 2026-12-30: one drop of files can hold many reports. The browser reads each report with an upload of its own, shows them in one list and saves the ready ones together. An upload in the API still saves one report |
+| D39 | A statement without a total of its own takes the one that Noon's statement of account states for it. The page says where a total is from |
+| D40 | The month check compares saved reports when the page is opened. It changes no figure, and a deposit on a bank statement never confirms a payout for a member. A check without its report says "cannot be checked" |
+| D41 | A row whose reference number, item and amount are saved already on another statement of the account is held as `duplicate_reference`. Only that row waits, a member can still accept it, and replacing a statement is no repeat. This narrows nothing of D34 |
+| D42 | Files that name another seller number (`id_partner`) than the saved reports of the account need a yes from the member before they are saved |
+| D43 | A list of product costs has no day. The first cost of a product applies to every sale, and a different one from the day it is saved |
+| D44 | A negative amount on a delivered item is a partial refund, whatever its label. Noon's payments for lost and damaged stock, and corrections of them, are reimbursements, outside the contribution (D19) |
+| D45 | The shipment number (`awb_nr`) is kept. It names no person, and it ties a fee for a whole shipment to its product |
 
 ## Days 1 to 30
 
@@ -222,6 +233,8 @@ All approved by the product owner on 2026-12-23.
 - [x] Day 27: exports with formula escaping (`exports.py`). Six CSV files for the range on screen, and for owners a ZIP file with every saved
   record, which is the export that D9 asks for when an account closes. The rows that count add up to Net Payout. 17 errors planted in the
   code are all caught, four of them by tests that were added for them
+- [x] Many reports in one upload, asked for with a report and ten invented files on 2026-12-30 (D38 to D45). Its expected results are the first
+  test in `tests/backend/test_noon_month.py`, and the live check uploads the same files. Migration 25
 
 **Release**
 - [x] Day 28: security review, full CSP, load test (`SECURITY_REVIEW.md`)

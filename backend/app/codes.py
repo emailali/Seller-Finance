@@ -24,6 +24,7 @@ from app.marketplace_accounts import Marketplace
 from app.overview import BridgeKey, Warned
 from app.payouts import ExpectedFrom, Origin, PayoutState
 from app.products import CostState
+from app.reconciliation import Arrival, Outcome
 from app.reports import NEEDED, REPORTS, ReportType
 from app.uploads import FileType, State
 from app.validation import Action, ToCheck
@@ -63,6 +64,8 @@ CODES: dict[str, Any] = {
     "PAYOUT_ORIGINS": Origin,
     "EXPECTED_FROM": ExpectedFrom,
     "PAYOUT_STATES": PayoutState,
+    "ARRIVALS": Arrival,
+    "CHECK_OUTCOMES": Outcome,
     "COST_STATES": CostState,
     "FLAG_KINDS": FlagKind,
     "FLAG_TARGETS": FlagTarget,

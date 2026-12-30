@@ -35,7 +35,7 @@ MAX_PLANNED = 100
 # statement: a saved statement. list: only on Noon's list of payouts. export: a row of a transactions export
 Origin = Literal["statement", "list", "export"]
 # Where the expected amount is from. worked_out: no report states a total, so it is the sum of the rows
-ExpectedFrom = Literal["statement", "list", "worked_out", "export"]
+ExpectedFrom = Literal["statement", "account_statement", "list", "worked_out", "export"]
 PayoutState = Literal["confirmed", "differs", "waiting", "no_deposit_due"]
 
 
@@ -236,7 +236,13 @@ def _list(
         if source.is_one_deposit:
             key = (source.account_id, payout_number(source.kind, source.ref))
             origin: ExpectedFrom = (
-                "statement" if source.stated is not None else "worked_out" if source.listed_payout is None else "list"
+                "account_statement"
+                if source.is_stated_by_account
+                else "statement"
+                if source.stated is not None
+                else "worked_out"
+                if source.listed_payout is None
+                else "list"
             )
             paid_on = next((row["paid_on"] for row in rows if row["paid_on"]), None) or listed_on.get(key)
             expected = (source.expected_at_bank, origin)

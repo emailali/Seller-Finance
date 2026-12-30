@@ -63,7 +63,7 @@ Rules:
 5. `POST /v1/uploads/{id}/map` accepts the columns that Identify showed. The upload becomes `mapped`.
 6. `POST /v1/uploads/{id}/validate` reads every row. The upload becomes `validated`. Nothing of what it finds is stored.
 7. `POST /v1/uploads/{id}/preview` reads the rows again and shows the same, with a `preview_fingerprint`. The upload becomes `previewed`. If no row has a date, it asks for the period (`needs_period`).
-8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint, use_report[]?, rows[]?, labels[]?, rebuild_anyway? }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
+8. `POST /v1/uploads/{id}/confirm` with `{ preview_fingerprint, use_report[]?, rows[]?, labels[]?, rebuild_anyway?, other_seller? }` and an `Idempotency-Key` header saves it. The upload becomes `processed`.
 9. `GET /v1/uploads/{id}/result` shows what was saved, as it was at that moment.
 10. `GET /v1/analytics` adds up the saved statements. `/uploads?result={id}` in the app opens the result behind one of them.
 11. `GET /v1/uploads/{id}` shows how far it is. `POST /v1/uploads/{id}/cancel` ends it.
@@ -73,7 +73,7 @@ Upload      id, state, failure_code | null, report_type | null, created_at, file
 UploadFile  id, file_type, size_bytes, sha256, created_at, raw_expires_at, raw_deleted_at | null, refused_code | null
 Inspection  upload, files[] { file_id, problem { code, detail } | null, encoding, delimiter, sheets[] }
 Sheet       name | null, is_hidden, rows, columns, header_row | null, headers[], formula_cells
-Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[] }
+Identification  upload, marketplace_account_id, report_type | null, files[] { file_id, problem | null, sheets[], reports[] }
             its sheets: name | null, is_hidden, report_type | null, is_used, header_row, columns[] { header, field | null },
             missing_columns[], double_columns[]
 Reading     marketplace_account_id, report_type, rows { read, converted, ignored { reason: count }, held_for_review },
@@ -88,7 +88,7 @@ Reading     marketplace_account_id, report_type, rows { read, converted, ignored
 Validation  upload, problems { file_id: { code, detail } }, and a Reading
 Preview     a Validation, preview_fingerprint | null, replaces { statements[] { statement_ref, lines, total }, order_lines, side_records },
             dropped_columns[] and missing_columns[] { file_id, sheet | null, headers[] },
-            unused_sheets[] { file_id, sheet | null, report_type | null }
+            unused_sheets[] { file_id, sheet | null, report_type | null }, seller { found[], known[], is_other }
 Result      upload, confirmed_at, replaced (as `replaces`), and a Reading
 UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 ```
@@ -98,7 +98,7 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
 - **Retries:** sending the same file to the same upload again answers 200 with the first one, and stores it again if it was cut
   off. No `Idempotency-Key` is needed.
 - **`raw_deleted_at`:** null means that the raw file may still exist. The screen must not say that a file is gone before it is set.
-- **Limits:** 20 MB a file, 10 files an upload, 10 open uploads and 200 MB of waiting files an organization, 2 files at the same time
+- **Limits:** 20 MB a file, 20 files an upload, 20 open uploads and 200 MB of waiting files an organization, 2 files at the same time
   an organization and 4 in total. A file is cut off after 20 seconds of silence or 5 minutes. After a refusal the API reads up to 30 MB more, so that
   the browser gets the reason and not a broken connection.
 - **A bad file is set aside** and the others go on (D22). Its raw file is deleted at once, `refused_code` says why, and `audit_events` has the
@@ -107,7 +107,9 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   workbooks (never followed) and embedded files (never opened).
 - **What Inspect finds is shown and not stored.** In a file without a header row, the first line is data and can hold a buyer's name.
   `header_row` is a guess until Identify knows the report.
-- **One report type for each upload.** If the files hold more than one known report, Identify answers 409 until `report_type` says which.
+- **One report type for each upload.** `files[].reports` says what else the files hold. The page then starts an upload for each of the other
+  reports, with only the files that have it, and shows all of them in one list (`components/uploads/folder.tsx`, D38). Nothing is set aside because
+  another file came with it.
   A sheet that is not used is listed with `is_used: false`, so the screen can say that nothing of it is imported. Summary and anomaly tabs are left out
   unless the member chooses them.
 - **Known reports** are in `backend/app/reports.py`:
@@ -123,6 +125,11 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   | Amazon FBA customer returns, FBA reimbursements | Names in public descriptions of these reports. To check on a live export |
   | Refund or adjustment log, payout or reserve schedule | Any table that names an order or a statement, a status, a date and an amount |
   | Tax invoice for fees | The sheet `UAE_Fee_Tax_Invoice` of the demo workbook |
+  | Noon statement of account, fee invoices and credit notes, stock reconciliation | The product owner's test files of 2026-12-30, whose layouts are assumed. To check on a live export |
+  | Bank statement, product costs | Common names of such columns. Of a cost list only the product codes and the cost of one unit are kept |
+- **`GET /v1/reconciliation`** (`backend/app/reconciliation.py`) compares the saved reports of a range: statements with the statement of account
+  and the invoices, payouts with the bank statement, the closing balance, delivered items, and payments for lost stock. It works everything out when
+  asked, so the reports can come in any order.
 - **A report that was saved before** is not saved twice by accident. Identify says so, and goes on if the member sends `replace: true` (D34).
   While rows of it still wait for review, it goes on by itself: see Rebuild below. Judged by file and report type together.
 - **An unknown layout** is not refused. Identify answers `needs: "columns"` with what each column looks like and a suggestion. The member matches
