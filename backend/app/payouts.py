@@ -20,6 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from app.analytics import Range, Source, Sums, check_range, choose, fill, load_sources, payout_number
 from app.audit import record
 from app.balance import Balance, worst
+from app.currencies import AskedCurrency, CurrencyCode, of_currency, shown_currency
 from app.errors import AppError
 from app.expenses import BusinessDate, not_negative
 from app.lifecycle import MarketplaceFilter
@@ -111,6 +112,7 @@ class Planned(BaseModel):
 class Payouts(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     totals: PayoutTotals
     payouts: list[Payout]  # newest first
     planned: list[Planned]
@@ -124,6 +126,7 @@ Ref = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(storable
 class PayoutName(RequestBody):
     account_id: UUID
     payout_ref: Ref
+    currency: CurrencyCode  # that the person saw
 
 
 class NewConfirmation(PayoutName):
@@ -135,12 +138,15 @@ class NewConfirmation(PayoutName):
 type Key = tuple[UUID, str]
 
 
-def _confirmations(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> dict[Key, list[dict[str, Any]]]:
+def _confirmations(
+    cursor: Cursor[dict[str, Any]], organization_id: UUID, currency: str
+) -> dict[Key, list[dict[str, Any]]]:
     found: defaultdict[Key, list[dict[str, Any]]] = defaultdict(list)
     for row in cursor.execute(
         """select marketplace_account_id, payout_ref, bank_amount, received_on, created_at, voided_at
-           from app.payout_confirmations where organization_id = %s order by created_at desc, id""",
-        [organization_id],
+           from app.payout_confirmations where organization_id = %s and currency = %s
+           order by created_at desc, id""",
+        [organization_id, currency],
     ):
         found[row["marketplace_account_id"], row["payout_ref"]].append(row)
     return found
@@ -289,7 +295,10 @@ def totals_of(payouts: Sequence[Payout], sums: Sums) -> PayoutTotals:
 def payouts_of(
     cursor: Cursor[dict[str, Any]], organization_id: UUID, everything: Sequence[Source], filled: Sequence[Source]
 ) -> list[Payout]:
-    return _list(filled, everything, _stated_rows(cursor, organization_id), _confirmations(cursor, organization_id))
+    """All `everything` is of one currency (see load_sources)."""
+    currency = next((source.currency for source in everything if source.currency), "")
+    said = _confirmations(cursor, organization_id, currency)
+    return _list(filled, everything, _stated_rows(cursor, organization_id), said)
 
 
 router = APIRouter(prefix="/v1/payouts", tags=["payouts"])
@@ -301,30 +310,41 @@ def list_payouts(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> Payouts:
     """The payouts of the statements that end in the range, as on every other page."""
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        everything = load_sources(cursor, member.organization_id, marketplace)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        everything = load_sources(cursor, member.organization_id, marketplace, shown)
         choose(everything)
         now = [source for source in everything if from_date <= source.end <= to_date]
         fill(cursor, member.organization_id, now)
         found = payouts_of(cursor, member.organization_id, everything, now)
         planned = cursor.execute(
-            """select a.display_name as account, a.marketplace, r.kind, r.state, r.status_text,
+            f"""select a.display_name as account, a.marketplace, r.kind, r.state, r.status_text,
                       coalesce(r.record_ref, r.statement_ref) as record_ref,
                       r.happened_on, r.amount, count(*) over () as total
                from app.side_records r join app.marketplace_accounts a
                  on a.organization_id = r.organization_id and a.id = r.marketplace_account_id
-               where r.organization_id = %s and r.kind in ('reserve', 'payout') and r.superseded_at is null
-                 and (%s = 'all' or a.marketplace = %s)
-                 and (r.state = 'pending' or r.happened_on between %s and %s)
-               order by r.happened_on desc, r.id limit %s""",
-            [member.organization_id, marketplace, marketplace, from_date, to_date, MAX_PLANNED],
+               where r.organization_id = %(organization)s and r.kind in ('reserve', 'payout')
+                 and r.superseded_at is null and {of_currency("r")}
+                 and (%(place)s = 'all' or a.marketplace = %(place)s)
+                 and (r.state = 'pending' or r.happened_on between %(start)s and %(end)s)
+               order by r.happened_on desc, r.id limit %(limit)s""",
+            {
+                "organization": member.organization_id,
+                "place": marketplace,
+                "currency": shown,
+                "start": from_date,
+                "end": to_date,
+                "limit": MAX_PLANNED,
+            },
         ).fetchall()
     return Payouts(
         period=Range(from_=from_date, to=to_date),
         marketplace=marketplace,
+        currency=shown,
         totals=totals_of(found, Sums(now)),
         payouts=found,
         planned=[Planned(**{name: row[name] for name in Planned.model_fields}) for row in planned],
@@ -335,7 +355,7 @@ def list_payouts(
 
 def _find(cursor: Cursor[dict[str, Any]], organization_id: UUID, name: PayoutName) -> tuple[Payout, UUID, UUID | None]:
     """The payout as it is now, with the ids of its statement and of the row that states it."""
-    everything = load_sources(cursor, organization_id, "all")
+    everything = load_sources(cursor, organization_id, "all", name.currency)
     choose(everything)
     mine = [source for source in everything if source.account_id == name.account_id and source.id]
     stated = _stated_rows(cursor, organization_id)
@@ -345,7 +365,7 @@ def _find(cursor: Cursor[dict[str, Any]], organization_id: UUID, name: PayoutNam
         or any(row["payout_ref"] == name.payout_ref for row in stated.get(source.id or UUID(int=0), []))
     ]  # fmt: skip
     fill(cursor, organization_id, near)
-    found = _list(near, everything, stated, _confirmations(cursor, organization_id))
+    found = _list(near, everything, stated, _confirmations(cursor, organization_id, name.currency))
     for payout in found:
         if payout.payout_ref == name.payout_ref:
             source = next(source for source in near if source.upload_id == payout.upload_id and _has(source, payout))
@@ -366,7 +386,7 @@ def _lock(cursor: Cursor[dict[str, Any]], organization_id: UUID, name: PayoutNam
     """Two people who confirm the same payout wait for each other, so the second sees what the first one said."""
     cursor.execute(
         "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
-        [f"payout {organization_id} {name.account_id} {name.payout_ref}"],
+        [f"payout {organization_id} {name.account_id} {name.payout_ref} {name.currency}"],
     )
 
 
@@ -394,11 +414,11 @@ def confirm_payout(body: NewConfirmation, member: CurrentMember, response: Respo
         saved = cursor.execute(
             """insert into app.payout_confirmations
                  (organization_id, marketplace_account_id, payout_ref, statement_id, payout_id, bank_amount,
-                  received_on, confirmed_by)
-               values (%s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                  received_on, confirmed_by, currency)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
             [
                 member.organization_id, body.account_id, body.payout_ref, statement_id, payout_id, body.bank_amount,
-                body.received_on, member.user_id,
+                body.received_on, member.user_id, body.currency,
             ],
         ).fetchone()  # fmt: skip
         assert saved
@@ -417,9 +437,10 @@ def take_back(body: PayoutName, member: CurrentMember) -> None:
         _lock(cursor, member.organization_id, body)
         row = cursor.execute(
             """update app.payout_confirmations set voided_at = now(), voided_by = %s
-               where organization_id = %s and marketplace_account_id = %s and payout_ref = %s and voided_at is null
+               where organization_id = %s and marketplace_account_id = %s and payout_ref = %s and currency = %s
+                 and voided_at is null
                returning id""",
-            [member.user_id, member.organization_id, body.account_id, body.payout_ref],
+            [member.user_id, member.organization_id, body.account_id, body.payout_ref, body.currency],
         ).fetchone()
         if row:
             record(

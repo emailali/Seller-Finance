@@ -12,7 +12,7 @@ was approved the same day (D18). To apply or roll back, see `database/README.md`
 3. **Row-level security** is enabled and forced on every table. See `SECURITY_THREAT_MODEL.md`.
 4. **Money** is `numeric`, never `real`, `double precision` or `money`. Statement amounts keep the scale in the
    file: `numeric(18,4)`. Expense amounts are `numeric(14,2)`, which fits the frontend's 12-digit limit.
-5. **Currency** is `char(3)` with a check for `AED` in v1.
+5. **Currency** is `char(3)`, an ISO 4217 code. `upload_batches.currency` is the only place that says it for a report and all its rows (D46).
 6. **Times** are `timestamptz`. Business dates are `date` in UAE time.
 7. **Schema.** Tables live in a schema that the Supabase Data API does not expose: `app`.
 8. **Deletes** are restricted, not cascaded, so financial history cannot disappear with a parent row.
@@ -93,7 +93,7 @@ Field names and limits follow `frontend/lib/types.ts` and `expense-form.tsx`.
 | `id`, `organization_id` | UUIDs |
 | `amount` | `numeric(14,2)`. The amount paid, including VAT. Above zero for a normal entry, below zero for a reversal |
 | `vat_amount` | `numeric(14,2)`, optional. Same sign as `amount` and never larger. Empty means not known. Never inferred from a rate |
-| `currency` | `AED` |
+| `currency` | ISO code |
 | `description` | 1 to 200 characters |
 | `expense_date` | `date`. The API calls it `date`. Future dates are allowed |
 | `category` | Exactly: Rent, Salaries, Marketing, Packaging, Shipping outside marketplace, Utilities, Software, Professional services, Other |
@@ -193,8 +193,8 @@ Migration 14 settled two questions for Process:
 It also added the new quarantine reasons, `order_lines.printed_vat`, and `order_lines.price_includes_vat`, which is empty until it is known.
 
 Migration 17 added the reasons `other_marketplace` and `duplicate_row`, the mapping fields `marketplace_name`, `fee_total`, `fee_storage`,
-`fee_advertising`, `promotion_amount` and `reimbursement`, and `upload_batches.member_currency`. That is `AED` if a member said so for a report
-without a currency column, and empty otherwise.
+`fee_advertising`, `promotion_amount` and `reimbursement`, and `upload_batches.member_currency`. That is the code that a member said for a report
+that names none or a wrong one, and empty otherwise.
 
 Migration 19 added `side_records`, `statement_lines.marketplace_sku`, `upload_files.refused_code`, the reason `broken_row`, the mapping fields of the
 new reports, and four facts of an order: `order_status`, `other_sku`, `shipping_amount` and `discount_amount`. Its indexes compare order numbers
@@ -204,14 +204,19 @@ Migration 25 added what links the reports of one month: `item_ref`, `awb_ref`, `
 `awb_ref` and `delivered_on` on `order_lines`, the lists `statement_total`, `balance` and `stock_count` in `side_records`, the reason
 `duplicate_reference`, and `upload_batches.seller_refs`. An order row can now have no amount, because Noon's orders export may print none.
 
+Migration 26 made every currency column take any ISO code. It added `upload_batches.currency` (what the amounts are in, as confirmed),
+`currency_found`, `currency_note` (the text of the files, only shown) and `currency_note_is_unread`. Uploads from before it were in AED and are
+marked so. The code next to an amount stays what it was when the row was saved: reports ask the upload only. Product costs and payout
+confirmations are live once per currency.
+
 The shown result of an import is kept in `calculation_runs` with `engine_version = 'import-1'`. It is not a calculation of a report.
 
 ### Decisions about held rows
 
 `held_row_decisions` (migration 18) never changes the row that was read. A trigger allows one live decision for a row, and refuses:
 
-- a classification whose amount is not the amount that was read, or a row without a readable amount in AED
-- a manual adjustment for a row whose amount was read as AED, and one of zero
+- a classification whose amount is not the amount that was read, or a row without a readable amount in the currency of its report
+- a manual adjustment for a row whose amount was read, and one of zero
 - any change except taking the decision back, once. Nothing is deleted
 
 A live decision sets `quarantined_lines.resolution`. When a newer import replaces the statement, the decision is copied to the new row with

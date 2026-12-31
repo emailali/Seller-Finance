@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 from app.cells import (
+    OtherCurrency,
     Unreadable,
     amount,
     document_number,
@@ -76,7 +77,6 @@ def test_an_empty_cell_is_not_zero(cell):
         "1 00 000",
         "(-12.00)",
         "-12.00-",
-        "USD 5",
         "AED 5 AED",
         "Infinity",
         "--1",
@@ -88,6 +88,14 @@ def test_an_empty_cell_is_not_zero(cell):
 def test_unclear_amounts_are_not_guessed(cell):
     with pytest.raises(Unreadable):
         amount(cell)
+
+
+def test_an_amount_of_another_currency_is_not_read():
+    assert (amount("USD 5", ["USD"]), amount("$5", ["USD"]), amount("5", ["USD"])) == (5, 5, 5)
+    assert amount("USD 5") == 5, "without a currency of the upload there is nothing to compare"
+    for cell in ("USD 5", "5 SAR", "€5"):
+        with pytest.raises(OtherCurrency):
+            amount(cell, ["AED"])
 
 
 def test_quantities():

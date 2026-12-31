@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from app.analytics import Range, Source, check_range, choose, fill, load_sources
+from app.currencies import AskedCurrency, of_currency, shown_currency
 from app.expenses import BusinessDate
 from app.lifecycle import MarketplaceFilter
 from app.lines import TOLERANCE
@@ -115,6 +116,7 @@ class StockCheck(BaseModel):
 class Reconciliation(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     state: Literal["empty", "differs", "incomplete", "matches"]
     problems: int  # statements, payouts, balances, items and payments that do not match
     statements: list[StatementCheck]
@@ -318,7 +320,7 @@ def _balances(sources: Sequence[Source], sides: Sequence[Side], start: date, end
     return sorted(found, key=lambda one: one.account)
 
 
-_DELIVERED = """
+_DELIVERED = f"""
     with item as (
       select distinct on (o.marketplace_account_id, coalesce(o.item_ref, o.id::text))
              o.marketplace_account_id as account_id, a.display_name as account, o.order_ref, o.item_ref, o.delivered_on
@@ -326,25 +328,29 @@ _DELIVERED = """
         on a.organization_id = o.organization_id and a.id = o.marketplace_account_id
       where o.organization_id = %(organization)s and o.superseded_at is null
         and o.delivered_on between %(start)s and %(end)s and (%(place)s = 'all' or a.marketplace = %(place)s)
+        and {of_currency("o")}
     ), settled as (
       select s.marketplace_account_id as account_id, l.order_ref, l.item_ref
       from app.statement_lines l join app.statements s
         on s.organization_id = l.organization_id and s.id = l.statement_id
       where l.organization_id = %(organization)s and s.superseded_at is null and l.line_type = 'sale'
+        and {of_currency("l")}
       union
       -- a held row is on the statement too
       select s.marketplace_account_id, h.order_ref, null
       from app.quarantined_lines h join app.statements s
         on s.organization_id = h.organization_id and s.id = h.statement_id
       where h.organization_id = %(organization)s and s.superseded_at is null and h.order_ref is not null
+        and {of_currency("h")}
     ), judged as (
       select item.*,
              exists (select from settled s where s.account_id = item.account_id and s.item_ref = item.item_ref)
              or exists (select from settled s where s.account_id = item.account_id and s.order_ref = item.order_ref
                           and (s.item_ref is null or item.item_ref is null)) as is_settled,
              item.delivered_on > coalesce((select max(s.period_end) from app.statements s
+               join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
                where s.organization_id = %(organization)s and s.marketplace_account_id = item.account_id
-                 and s.superseded_at is null), item.delivered_on - 1) as is_later
+                 and b.currency = %(currency)s and s.superseded_at is null), item.delivered_on - 1) as is_later
       from item
     )
     select *, count(*) over () as delivered, count(*) filter (where is_settled) over () as settled,
@@ -361,7 +367,7 @@ def _orders(cursor: Cursor[Side], asked: dict[str, Any], has_statements: bool) -
     return OrdersCheck(
         delivered=delivered,
         on_statements=settled,
-        not_yet=later,
+        not_yet=later if has_statements else 0,
         missing=missing,
         items=[
             MissingItem(**{name: row[name] for name in MissingItem.model_fields})
@@ -373,7 +379,7 @@ def _orders(cursor: Cursor[Side], asked: dict[str, Any], has_statements: bool) -
 
 
 def _stock(
-    cursor: Cursor[Side], organization: UUID, sides: Sequence[Side], in_range: set[tuple[UUID, str]],
+    cursor: Cursor[Side], asked: dict[str, Any], sides: Sequence[Side], in_range: set[tuple[UUID, str]],
     known: set[tuple[UUID, str]], start: date, end: date,
 ) -> StockCheck | None:  # fmt: skip
     payments = []
@@ -387,11 +393,12 @@ def _stock(
     on_lines = {
         (row["account_id"], row["record_ref"]): row["amount"]
         for row in cursor.execute(
-            """select s.marketplace_account_id as account_id, l.record_ref, sum(l.amount_inc_vat) as amount
+            f"""select s.marketplace_account_id as account_id, l.record_ref, sum(l.amount_inc_vat) as amount
                from app.statement_lines l join app.statements s
                  on s.organization_id = l.organization_id and s.id = l.statement_id
-               where l.organization_id = %s and s.superseded_at is null and l.record_ref = any(%s) group by 1, 2""",
-            [organization, [row["record_ref"] for row in payments if row["record_ref"]]],
+               where l.organization_id = %(organization)s and s.superseded_at is null
+                 and l.record_ref = any(%(records)s) and {of_currency("l")} group by 1, 2""",
+            asked | {"records": [row["record_ref"] for row in payments if row["record_ref"]]},
         )
     }
     matched = [on_lines.get((row["account_id"], row["record_ref"])) for row in payments]
@@ -420,13 +427,15 @@ def get_reconciliation(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> Reconciliation:
     """The statements that end in the range, with everything that the other reports say about them."""
     check_range(from_date, to_date)
     organization = member.organization_id
-    asked = {"organization": organization, "place": marketplace, "start": from_date, "end": to_date}
+    asked: dict[str, Any] = {"organization": organization, "place": marketplace, "start": from_date, "end": to_date}
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        sources = load_sources(cursor, organization, marketplace)
+        asked["currency"] = shown = shown_currency(cursor, organization, currency)
+        sources = load_sources(cursor, organization, marketplace, shown)
         choose(sources)
         saved = [source for source in sources if source.id and source.counts]
         fill(cursor, organization, [source for source in saved if from_date <= source.end <= to_date])
@@ -442,6 +451,7 @@ def get_reconciliation(
                where r.organization_id = %(organization)s and r.superseded_at is null
                  and r.kind in ('statement_total', 'balance', 'stock_count', 'payout', 'reimbursement', 'fee_invoice',
                                 'bank_credit')
+                 and coalesce(b.currency, %(currency)s) = %(currency)s
                  and (%(place)s = 'all' or a.marketplace = %(place)s)
                order by r.happened_on, r.id""",
             asked,
@@ -453,7 +463,7 @@ def get_reconciliation(
             if row["kind"] == "statement_total" and name not in known and from_date <= row["happened_on"] <= to_date:
                 in_range.add(name)
         orders = _orders(cursor, asked, bool(known))
-        stock = _stock(cursor, organization, sides, in_range, known | in_range, from_date, to_date)
+        stock = _stock(cursor, asked, sides, in_range, known | in_range, from_date, to_date)
     names = {row["account_id"]: row["account"] for row in sides}
     statements = _statements(saved, sides, names, from_date, to_date)
     payouts = _payouts(sides, in_range, from_date, to_date)
@@ -480,6 +490,7 @@ def get_reconciliation(
     return Reconciliation(
         period=Range(from_=from_date, to=to_date),
         marketplace=marketplace,
+        currency=shown,
         state="empty" if is_empty else "differs" if problems else "incomplete" if is_open else "matches",
         problems=problems,
         statements=statements,

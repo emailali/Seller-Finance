@@ -70,9 +70,10 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
     uploads = [shop.upload, shop.open, shop.inspected, shop.previewed]
     entry = {
         "amount": "1.00", "description": "attack", "date": "2026-01-02", "category": "Rent", "treatment": "operating",
+        "currency": "AED",
     }  # fmt: skip
     key = {"Idempotency-Key": str(uuid.uuid4())}
-    name = {"account_id": shop.payout["account_id"], "payout_ref": shop.payout["payout_ref"]}
+    name = {"account_id": shop.payout["account_id"], "payout_ref": shop.payout["payout_ref"], "currency": "AED"}
     row_ids = {"row_ids": shop.held}
 
     def each(tail: str, **more) -> list[tuple[str, dict]]:
@@ -106,6 +107,7 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
                 {"json": {"marketplace": "noon", "display_name": "x", "organization_id": shop.id}},
             )
         ],
+        ("GET", "/v1/currencies"): [("/v1/currencies", {})],
         ("GET", "/v1/expenses"): [("/v1/expenses", {})],
         ("POST", "/v1/expenses"): [("/v1/expenses", {"json": entry | {"organization_id": shop.id}, "headers": key})],
         ("PUT", "/v1/expenses/{expense_id}"): [(f"/v1/expenses/{shop.expense}", {"json": entry | {"version": 1}})],
@@ -130,8 +132,9 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
         ("POST", "/v1/uploads/{upload_id}/validate"): each("/validate"),
         ("POST", "/v1/uploads/{upload_id}/preview"): each("/preview"),
         ("POST", "/v1/uploads/{upload_id}/confirm"): each(
-            "/confirm", json={"preview_fingerprint": "0" * 64}, headers=key
+            "/confirm", json={"preview_fingerprint": "0" * 64, "currency": "AED"}, headers=key
         ),
+        ("PUT", "/v1/uploads/{upload_id}/currency"): each("/currency", json={"currency": "USD", "instead_of": "AED"}),
         ("GET", "/v1/uploads/{upload_id}/result"): each("/result"),
         ("GET", "/v1/uploads/{upload_id}/held-rows"): each("/held-rows"),
         ("POST", "/v1/uploads/{upload_id}/held-rows/decide"): each(
@@ -160,7 +163,15 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
         ("POST", "/v1/products/costs"): [
             (
                 "/v1/products/costs",
-                {"json": shop.code | {"unit_cost": "9.00", "effective_from": "2026-01-02", "replaces": shop.cost}},
+                {
+                    "json": shop.code
+                    | {
+                        "unit_cost": "9.00",
+                        "effective_from": "2026-01-02",
+                        "replaces": shop.cost,
+                        "currency": "AED",
+                    }
+                },
             )
         ],
         ("POST", "/v1/products/costs/{cost_id}/take-back"): [(f"/v1/products/costs/{shop.cost}/take-back", {})],

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { InCurrency, Money } from "@/components/shared/money";
 import { NoStatements } from "@/components/shared/no-statements";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Tag } from "@/components/shared/tag";
@@ -37,8 +37,9 @@ const savedAt = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Dubai", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
 });
 
-const isFor = (data: Data | null, { from, to }: Period, marketplace: string) =>
-  data?.period.from === from && data.period.to === to && data.marketplace === marketplace;
+const isFor = (data: Data | null, { from, to }: Period, marketplace: string, currency?: string) =>
+  data?.period.from === from && data.period.to === to && data.marketplace === marketplace
+  && (!currency || data.currency === currency);
 
 interface AnalyticsProps {
   /** Opens the list of orders with these filters, for a link from another page. */
@@ -46,8 +47,8 @@ interface AnalyticsProps {
 }
 
 export function Analytics({ openOrders }: AnalyticsProps) {
-  const { period: { from, to }, marketplace } = useFilters();
-  const filters = `${from} ${to} ${marketplace}`;
+  const { period: { from, to }, marketplace, asked: currency } = useFilters();
+  const filters = `${from} ${to} ${marketplace} ${currency}`;
   const [point, setPoint] = useState<(Period & { filters: string }) | null>(null);
   const [statement, setStatement] = useState<string | null>(null);
   const [deduction, setDeduction] = useState<DeductionKey | null>(null);
@@ -55,14 +56,14 @@ export function Analytics({ openOrders }: AnalyticsProps) {
   const picked = point?.filters === filters ? point : null;
   const { from: first, to: last } = picked ?? { from, to };
 
-  const whole = useAsync(useCallback(() => api.getAnalytics({ from, to, marketplace }), [from, to, marketplace]));
+  const whole = useAsync(useCallback(() => api.getAnalytics({ from, to, marketplace, currency }), [from, to, marketplace, currency]));
   const isNarrow = picked !== null;
   const part = useAsync(useCallback(
-    () => (isNarrow ? api.getAnalytics({ from: first, to: last, marketplace }) : Promise.resolve(null)),
-    [isNarrow, first, last, marketplace],
+    () => (isNarrow ? api.getAnalytics({ from: first, to: last, marketplace, currency }) : Promise.resolve(null)),
+    [isNarrow, first, last, marketplace, currency],
   ));
 
-  const orders = useOrders({ from: first, to: last, marketplace }, openOrders);
+  const orders = useOrders({ from: first, to: last, marketplace, currency }, openOrders);
   const ordersTable = useRef<HTMLElement>(null);
 
   const isListReady = Boolean(openOrders && whole.data && orders.data);
@@ -107,7 +108,7 @@ export function Analytics({ openOrders }: AnalyticsProps) {
 
   const data = (isNarrow && part.data) || whole.data;
   // The earlier figures stay up, dimmed and with their own dates, until the new ones arrive.
-  const isOld = !isFor(data, { from: first, to: last }, marketplace);
+  const isOld = !isFor(data, { from: first, to: last }, marketplace, currency);
   const { health, figures } = data;
   const chosen = data.statements.some((row) => statementKey(row) === statement) ? statement : null;
 
@@ -133,71 +134,73 @@ export function Analytics({ openOrders }: AnalyticsProps) {
   // Null means that this server has no list of orders. A failure is said, and the figures above stay.
   const table = (hasOrders || orders.error) && <OrdersTable ref={ordersTable} orders={orders} />;
   return (
-    <div aria-busy={isOld} className={cn("space-y-4 transition-opacity", isOld && "opacity-60")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-        <StatusBadge {...pill} />
-        <p role="status">
-          <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}
-          {!isNarrow && health.state !== "empty" && <>, compared with <span className="num">{formatPeriod(data.previous_period)}</span></>}
-          {isOld && ". Updating…"}
-        </p>
-        {isNarrow && (
-          <Button variant="outline" size="sm" className="h-7" onClick={() => setPoint(null)}>
-            <X aria-hidden /> Back to the whole range
-          </Button>
-        )}
-        <p className="sm:ml-auto">
-          {health.last_saved_at
-            ? <>Last report saved <span className="num">{savedAt.format(new Date(health.last_saved_at))}</span> UAE time</>
-            : "No report saved yet"}
-        </p>
-        <Link href="/uploads" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
-          {health.uploads_waiting > 0
-            ? `${formatCount(health.uploads_waiting)} ${health.uploads_waiting === 1 ? "upload" : "uploads"} not saved yet`
-            : "Go to Uploads"}
-          <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
-      </div>
+    <InCurrency code={data.currency}>
+      <div aria-busy={isOld} className={cn("space-y-4 transition-opacity", isOld && "opacity-60")}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
+          <StatusBadge {...pill} />
+          <p role="status">
+            <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}, in {data.currency}
+            {!isNarrow && health.state !== "empty" && <>, compared with <span className="num">{formatPeriod(data.previous_period)}</span></>}
+            {isOld && ". Updating…"}
+          </p>
+          {isNarrow && (
+            <Button variant="outline" size="sm" className="h-7" onClick={() => setPoint(null)}>
+              <X aria-hidden /> Back to the whole range
+            </Button>
+          )}
+          <p className="sm:ml-auto">
+            {health.last_saved_at
+              ? <>Last report saved <span className="num">{savedAt.format(new Date(health.last_saved_at))}</span> UAE time</>
+              : "No report saved yet"}
+          </p>
+          <Link href="/uploads" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
+            {health.uploads_waiting > 0
+              ? `${formatCount(health.uploads_waiting)} ${health.uploads_waiting === 1 ? "upload" : "uploads"} not saved yet`
+              : "Go to Uploads"}
+            <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        </div>
 
-      {health.state === "empty" ? (
-        <>
-          <NoStatements latest={data.latest_statement_on} />
-          {lifecycle}
-          {table}
-        </>
-      ) : (
-        <>
-          <Warning health={health} held={figures.held} byHand={figures.by_hand} />
-          <KpiStrip data={data} points={whole.data.points} compare={!isNarrow} />
-          {lifecycle}
-          <div className="grid gap-4 xl:grid-cols-3">
-            <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
-              <PayoutTrend
-                points={whole.data.points} areMonths={whole.data.points_are_months}
-                picked={picked?.from ?? null} onPick={pickPoint}
+        {health.state === "empty" ? (
+          <>
+            <NoStatements latest={data.latest_statement_on} />
+            {lifecycle}
+            {table}
+          </>
+        ) : (
+          <>
+            <Warning health={health} held={figures.held} byHand={figures.by_hand} />
+            <KpiStrip data={data} points={whole.data.points} compare={!isNarrow} />
+            {lifecycle}
+            <div className="grid gap-4 xl:grid-cols-3">
+              <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
+                <PayoutTrend
+                  points={whole.data.points} areMonths={whole.data.points_are_months}
+                  picked={picked?.from ?? null} onPick={pickPoint}
+                />
+              </div>
+              <FeeBreakdown
+                data={data} picked={deduction} onPick={(key) => setDeduction(key === deduction ? null : key)}
               />
             </div>
-            <FeeBreakdown
-              data={data} picked={deduction} onPick={(key) => setDeduction(key === deduction ? null : key)}
+            <div className="grid gap-4 xl:grid-cols-5">
+              <div className="min-w-0 xl:col-span-3 [&>section]:h-full">
+                <VatOverview vat={figures.vat} points={whole.data.points} onPick={pickPoint} />
+              </div>
+              <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
+                <DataHealth data={data} picked={chosen} onPick={(key) => setStatement(key === chosen ? null : key)} />
+              </div>
+            </div>
+            <StatementsTable
+              data={data} deduction={deduction} picked={chosen}
+              onClear={() => (chosen ? setStatement(null) : setDeduction(null))}
+              onOrders={hasOrders ? (id, name) => filterOrders({ statement: { id, name } }) : undefined}
             />
-          </div>
-          <div className="grid gap-4 xl:grid-cols-5">
-            <div className="min-w-0 xl:col-span-3 [&>section]:h-full">
-              <VatOverview vat={figures.vat} points={whole.data.points} onPick={pickPoint} />
-            </div>
-            <div className="min-w-0 xl:col-span-2 [&>section]:h-full">
-              <DataHealth data={data} picked={chosen} onPick={(key) => setStatement(key === chosen ? null : key)} />
-            </div>
-          </div>
-          <StatementsTable
-            data={data} deduction={deduction} picked={chosen}
-            onClear={() => (chosen ? setStatement(null) : setDeduction(null))}
-            onOrders={hasOrders ? (id, name) => filterOrders({ statement: { id, name } }) : undefined}
-          />
-          {table}
-        </>
-      )}
-    </div>
+            {table}
+          </>
+        )}
+      </div>
+    </InCurrency>
   );
 }
 

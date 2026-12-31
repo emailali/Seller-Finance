@@ -1,14 +1,14 @@
 import {
   checkAddedMember, checkAnalytics, checkExpense, checkMembers, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
   checkMarketplaceAccounts, checkMe, checkOverview, checkPasswordSaved, checkUpload, checkUploadFile, checkUploadList, checkValidation,
-  checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
+  checkCurrencies, checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
 import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts, checkReconciliation } from "./contract-reports";
 import type { Issue } from "./issues";
 import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
-  AddedMember, AdvisorFlag, Analytics, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
+  AddedMember, AdvisorFlag, Analytics, Currencies, CurrencyCode, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
   ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
   Classification, ConfirmChoices, HeldRows, SheetChoice, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
   FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage, Reconciliation,
@@ -16,6 +16,8 @@ import type {
 
 export interface ReportQuery extends Period {
   marketplace: Marketplace;
+  /** Without it, the server takes the one of the latest saved report, and says which in its answer. */
+  currency?: CurrencyCode;
 }
 
 export type CodeRef = Pick<ProductCode, "account_id" | "sku">;
@@ -40,6 +42,8 @@ export interface OrdersQuery extends ReportQuery {
  * pass the same key and details on every retry, so nothing is saved twice.
  */
 export interface FinanceApi {
+  /** The currencies that anything is saved in. */
+  getCurrencies(): Promise<Currencies>;
   /** Null while the server has no reports yet. */
   getOverview(query: ReportQuery): Promise<OverviewResponse | null>;
   /** What the saved statements add up to. Null on sample data, which has no statements. */
@@ -48,7 +52,7 @@ export interface FinanceApi {
   listAdvisorFlags(query: ReportQuery): Promise<AdvisorFlag[] | null>;
   /** Null on sample data, which has no orders. */
   listOrders(query: OrdersQuery): Promise<OrderPage | null>;
-  getOrder(accountId: string, orderRef: string): Promise<OrderDetail>;
+  getOrder(accountId: string, orderRef: string, currency: CurrencyCode): Promise<OrderDetail>;
   /** This and the two below are null on sample data, which has no statements. */
   getPayouts(query: ReportQuery): Promise<PayoutPage | null>;
   /** What the saved reports of the range say about each other. Null on sample data, too. */
@@ -56,15 +60,15 @@ export interface FinanceApi {
   getFees(query: ReportQuery): Promise<FeesPage | null>;
   getProducts(query: ReportQuery): Promise<ProductPage | null>;
   /** What the member saw on the bank statement. Fails with 409 if the payout is confirmed or changed meanwhile. */
-  confirmPayout(payout: Payout, bankAmount: string, receivedOn: string): Promise<Payout>;
-  takeBackPayout(payout: Payout): Promise<void>;
+  confirmPayout(payout: Payout, bankAmount: string, receivedOn: string, currency: CurrencyCode): Promise<Payout>;
+  takeBackPayout(payout: Payout, currency: CurrencyCode): Promise<void>;
   /** `replaces` is the cost from the same day that the member corrects. */
-  saveCost(code: CodeRef, unitCost: string, effectiveFrom: string, replaces: string | null): Promise<ProductCost>;
+  saveCost(code: CodeRef, unitCost: string, effectiveFrom: string, replaces: string | null, currency: CurrencyCode): Promise<ProductCost>;
   takeBackCost(id: string): Promise<void>;
   /** Two codes that are one product share its costs. Null takes the code out again. */
   joinCodes(code: CodeRef, to: CodeRef | null): Promise<void>;
-  /** Always every entry. `period` narrows the actual totals only. */
-  listExpenses(period?: Period): Promise<ExpenseList>;
+  /** Always every entry in that currency. `period` narrows the actual totals only. */
+  listExpenses(period?: Period, currency?: CurrencyCode): Promise<ExpenseList>;
   createExpense(input: ExpenseInput, key: string): Promise<Expense>;
   /** Fails with 409 if the entry is no longer at `version`. */
   updateExpense(id: string, input: ExpenseInput, version: number): Promise<Expense>;
@@ -109,7 +113,7 @@ export interface UploadsApi {
   addMarketplaceAccount(marketplace: MarketplaceAccount["marketplace"], name: string): Promise<MarketplaceAccount>;
   /** Finds the report. If the server needs an answer first, `needs` says which. */
   identifyUpload(id: string, choice: {
-    accountId: string; report?: ReportType; currency?: "AED"; sheets?: SheetChoice[]; monthFirst?: boolean; replace?: boolean;
+    accountId: string; report?: ReportType; currency?: CurrencyCode; sheets?: SheetChoice[]; monthFirst?: boolean; replace?: boolean;
   }): Promise<Identification>;
   /** Accepts the columns that Identify showed. */
   mapUpload(id: string): Promise<Identification>;
@@ -120,6 +124,8 @@ export interface UploadsApi {
   /** Saves exactly what this preview showed. Use one key for each confirmation, and send it again on a retry. */
   confirmUpload(id: string, previewFingerprint: string, idempotencyKey: string, choices: ConfirmChoices): Promise<ImportResult>;
   uploadResult(id: string): Promise<ImportResult>;
+  /** Corrects a saved upload. No amount changes, it only counts on the pages of the other currency from then on. */
+  changeCurrency(id: string, currency: CurrencyCode, insteadOf: CurrencyCode): Promise<Upload>;
   /** As they are now, with what members decided since the upload was saved. */
   heldRows(id: string): Promise<HeldRows>;
   /** All of the rows or none. An amount is only for one row, in place of the one that was read. */
@@ -224,7 +230,8 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     return file;
   }
   const nothing = () => undefined;
-  const range = ({ from, to, marketplace }: ReportQuery) => new URLSearchParams({ from, to, marketplace });
+  const range = ({ from, to, marketplace, currency }: ReportQuery) =>
+    new URLSearchParams({ from, to, marketplace, ...(currency && { currency }) });
   const expense = (id: string) => `/v1/expenses/${encodeURIComponent(id)}`;
   const upload = (id: string) => `/v1/uploads/${encodeURIComponent(id)}`;
   const orNullOn = (status: number) => (cause: unknown) => {
@@ -237,13 +244,14 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
   };
 
   return {
+    getCurrencies: () => request("/v1/currencies", checkCurrencies),
     // A server from before this page answers 404.
-    getOverview: ({ from, to, marketplace }) =>
-      request(`/v1/overview?${new URLSearchParams({ from, to, marketplace })}`, checkOverview).catch(orNullOn(404)),
-    getAnalytics: ({ from, to, marketplace }) =>
-      request(`/v1/analytics?${new URLSearchParams({ from, to, marketplace })}`, checkAnalytics),
-    listOrders: ({ from, to, marketplace, stage, match, statementId, search, offset }) => {
-      const query = new URLSearchParams({ from, to, marketplace });
+    getOverview: (query) =>
+      request(`/v1/overview?${range(query)}`, checkOverview).catch(orNullOn(404)),
+    getAnalytics: (query) =>
+      request(`/v1/analytics?${range(query)}`, checkAnalytics),
+    listOrders: ({ stage, match, statementId, search, offset, ...pages }) => {
+      const query = range(pages);
       if (stage) query.set("stage", stage);
       if (match) query.set("match", match);
       if (statementId) query.set("statement_id", statementId);
@@ -252,21 +260,21 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       // A server from before this page has no such route. The rest of the page does not depend on it.
       return request(`/v1/analytics/orders?${query}`, checkOrders).catch(orNullOn(404));
     },
-    getOrder: (accountId, orderRef) =>
-      request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}`, checkOrder),
+    getOrder: (accountId, orderRef, currency) =>
+      request(`/v1/analytics/orders/${encodeURIComponent(accountId)}/${encodeURIComponent(orderRef)}?currency=${currency}`, checkOrder),
     getPayouts: (query) => request(`/v1/payouts?${range(query)}`, checkPayouts).catch(orNullOn(404)),
     getReconciliation: (query) => request(`/v1/reconciliation?${range(query)}`, checkReconciliation).catch(orNullOn(404)),
     getFees: (query) => request(`/v1/fees?${range(query)}`, checkFees).catch(orNullOn(404)),
     getProducts: (query) => request(`/v1/products?${range(query)}`, checkProducts).catch(orNullOn(404)),
-    confirmPayout: ({ account_id, payout_ref, expected }, bank_amount, received_on) =>
+    confirmPayout: ({ account_id, payout_ref, expected }, bank_amount, received_on, currency) =>
       request("/v1/payouts/confirm", checkPayout, {
-        method: "POST", body: { account_id, payout_ref, expected, bank_amount, received_on },
+        method: "POST", body: { account_id, payout_ref, expected, bank_amount, received_on, currency },
       }),
-    takeBackPayout: ({ account_id, payout_ref }) =>
-      request("/v1/payouts/take-back", nothing, { method: "POST", body: { account_id, payout_ref } }),
-    saveCost: ({ account_id, sku }, unit_cost, effective_from, replaces) =>
+    takeBackPayout: ({ account_id, payout_ref }, currency) =>
+      request("/v1/payouts/take-back", nothing, { method: "POST", body: { account_id, payout_ref, currency } }),
+    saveCost: ({ account_id, sku }, unit_cost, effective_from, replaces, currency) =>
       request("/v1/products/costs", checkCost, {
-        method: "POST", body: { account_id, sku, unit_cost, effective_from, replaces },
+        method: "POST", body: { account_id, sku, unit_cost, effective_from, replaces, currency },
       }),
     takeBackCost: (id) =>
       request(`/v1/products/costs/${encodeURIComponent(id)}/take-back`, nothing, { method: "POST" }),
@@ -274,13 +282,12 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       request("/v1/products/join", nothing, {
         method: "POST", body: { account_id, sku, to: to && { account_id: to.account_id, sku: to.sku } },
       }),
-    listAdvisorFlags: ({ from, to, marketplace }) =>
-      request(`/v1/advisor/flags?${new URLSearchParams({ from, to, marketplace })}`, checkFlags).catch(orNullOn(404)),
-    listExpenses: (period) =>
-      request(
-        period ? `/v1/expenses?${new URLSearchParams({ from: period.from, to: period.to })}` : "/v1/expenses",
-        checkExpenseList,
-      ),
+    listAdvisorFlags: (query) =>
+      request(`/v1/advisor/flags?${range(query)}`, checkFlags).catch(orNullOn(404)),
+    listExpenses: (period, currency) => {
+      const query = new URLSearchParams({ ...(period && { from: period.from, to: period.to }), ...(currency && { currency }) });
+      return request(query.size > 0 ? `/v1/expenses?${query}` : "/v1/expenses", checkExpenseList);
+    },
     createExpense: (input, key) => request("/v1/expenses", checkExpense, { method: "POST", body: input, key }),
     updateExpense: (id, input, version) =>
       request(expense(id), checkExpense, { method: "PUT", body: { ...input, version } }),
@@ -318,9 +325,11 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
       method: "POST", key, body: {
         preview_fingerprint: previewFingerprint, use_report: choices.useReport ?? [], rows: choices.rows ?? [],
         labels: choices.labels ?? [], rebuild_anyway: choices.rebuildAnyway ?? false,
-        other_seller: choices.otherSeller ?? false,
+        other_seller: choices.otherSeller ?? false, currency: choices.currency ?? null,
       },
     }),
+    changeCurrency: (id, currency, insteadOf) =>
+      request(`${upload(id)}/currency`, checkUpload, { method: "PUT", body: { currency, instead_of: insteadOf } }),
     uploadResult: (id) => request(`${upload(id)}/result`, checkImportResult),
     heldRows: (id) => request(`${upload(id)}/held-rows`, checkHeldRows),
     decideHeldRows: (id, rowIds, classification, amount) => request(`${upload(id)}/held-rows/decide`, checkHeldRows, {

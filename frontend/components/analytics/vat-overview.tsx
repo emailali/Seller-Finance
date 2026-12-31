@@ -5,7 +5,7 @@ import {
   Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatCount, formatFilsTick, isZero } from "@/lib/analytics";
 import { toPlotFils } from "@/lib/money";
@@ -33,7 +33,7 @@ export function VatOverview({ vat, points, onPick }: VatOverviewProps) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">VAT in the Reports</h2>
-          <p className="text-xs text-muted-foreground">AED charged on sales and inside marketplace fees</p>
+          <p className="text-xs text-muted-foreground"><Currency /> charged on sales and inside marketplace fees</p>
         </div>
         <StatusBadge status={vat.status} />
       </div>

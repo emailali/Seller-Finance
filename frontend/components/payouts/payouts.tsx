@@ -7,7 +7,7 @@ import { useSession } from "@/components/session/session-provider";
 import { Card } from "@/components/shared/card";
 import { Cell, DataTable, Head, RowHead, Under } from "@/components/shared/data-table";
 import { HeroMoney } from "@/components/shared/figure";
-import { Money } from "@/components/shared/money";
+import { Currency, Money, useCurrency } from "@/components/shared/money";
 import { ReportPage } from "@/components/shared/report-page";
 import { NoFigure, Stat } from "@/components/shared/stat";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -54,6 +54,7 @@ function Page({ data, reload }: { data: PayoutPage; reload: () => void }) {
   const [done, setDone] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const currency = useCurrency()!; // set by the page around this
   const title = useRef<HTMLHeadingElement>(null);
   // The list and a statement can hold the same money, so the difference is that of confirmed payouts only
   const isOff = totals.difference !== null && data.payouts.some((row) => row.origin !== "list" && row.state === "differs");
@@ -69,7 +70,7 @@ function Page({ data, reload }: { data: PayoutPage; reload: () => void }) {
     if (busy) return;
     setBusy(true);
     try {
-      await api.takeBackPayout(row);
+      await api.takeBackPayout(row, currency);
       finish(`The confirmation of ${row.payout_ref} is taken back. It stays in the history.`);
     } catch (cause) {
       setDone("");
@@ -126,7 +127,7 @@ function Page({ data, reload }: { data: PayoutPage; reload: () => void }) {
       <Card aria-labelledby="payouts-title" className="@container min-w-0 p-0">
         <div className="px-5 pt-5 pb-3 @max-xl:px-4">
           <h2 id="payouts-title" ref={title} tabIndex={-1} className="font-semibold outline-none">Payouts and Bank Deposits</h2>
-          <p className="text-xs text-muted-foreground">AED. Compare each payout with your bank statement. Confirming changes no other figure.</p>
+          <p className="text-xs text-muted-foreground"><Currency />. Compare each payout with your bank statement. Confirming changes no other figure.</p>
           <p role="status" className="text-sm font-medium text-status-complete-ink">{done}</p>
           {error && <p role="alert" className="text-sm text-status-discrepancy-ink">{error}</p>}
         </div>

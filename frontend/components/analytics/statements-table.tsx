@@ -2,7 +2,7 @@ import { ChevronRight, ListFilter, PencilLine, RefreshCw, X } from "lucide-react
 import Link from "next/link";
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Tag } from "@/components/shared/tag";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,7 @@ export function StatementsTable({ data, deduction, picked, onClear, onOrders }: 
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Statements and Reconciliation</h2>
           <p className="text-xs text-muted-foreground">
-            AED. Held rows are in none of the payouts. {PAYOUT_CHECK} compares the rows of a report with the payout.
+            <Currency />. Held rows are in none of the payouts. {PAYOUT_CHECK} compares the rows of a report with the payout.
           </p>
         </div>
         {(chosen.length > 0 || deduction) && (

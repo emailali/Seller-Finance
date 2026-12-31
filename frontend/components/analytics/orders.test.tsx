@@ -11,9 +11,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  api: { listOrders: (query: unknown) => mocks.list(query), getOrder: (...args: string[]) => mocks.one(...args) },
+  api: { getCurrencies: async () => ({ current: "AED", saved: [{ currency: "AED", reports: 1, expenses: 0 }] }), listOrders: (query: unknown) => mocks.list(query), getOrder: (...args: string[]) => mocks.one(...args) },
 }));
 
+import { InCurrency } from "@/components/shared/money";
 import { checkOrder, checkOrders } from "@/lib/contract";
 import { sumAmounts } from "@/lib/money";
 import { LifecycleStrip } from "./lifecycle-strip";
@@ -31,7 +32,7 @@ const stage = (name: OrderItem["stage"], items: number, net: string, more = {}) 
   stage: name, items, net_in_range: net, order_price: "0.00", refund_total: "0.00", refund_requested: "0.00", ...more,
 });
 const page = (more: Partial<OrderPage> = {}): OrderPage => ({
-  period: { from: "2026-01-01", to: "2026-01-31" }, marketplace: "all",
+  currency: "AED", period: { from: "2026-01-01", to: "2026-01-31" }, marketplace: "all",
   strip: {
     net_payout: "185.00", without_order: "-110.00", reserve_held: "80.00",
     stages: [
@@ -54,6 +55,7 @@ const page = (more: Partial<OrderPage> = {}): OrderPage => ({
   total: 3, offset: 0, ...more,
 });
 const detail: OrderDetail = {
+  currency: "AED",
   marketplace: "amazon_ae", account: "Main shop", order_ref: "404-2",
   items: [{
     ...item("404-2", { net_total: "25.00", held_rows: 1, held_amount: "3.25" }),
@@ -79,7 +81,7 @@ beforeEach(() => {
   asked = [];
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   mocks.list = async (query) => {
-    asked.push(query as OrdersQuery);
+    asked.push(JSON.parse(JSON.stringify(query)));
     return checkOrders(page());
   };
   mocks.one = async () => checkOrder(structuredClone(detail));
@@ -98,7 +100,7 @@ function Both() {
 const strip = () => within(screen.getByRole("region", { name: "Where the Money of Your Orders Stands" }));
 const row = (ref: string) => screen.getByRole("rowheader", { name: new RegExp(ref) }).closest("tr")!;
 const show = async () => {
-  render(<Both />);
+  render(<InCurrency code="AED"><Both /></InCurrency>);
   await screen.findByRole("region", { name: "Table of orders" });
 };
 
@@ -158,7 +160,7 @@ test("the drawer shows every step and keeps lists and held rows out of the sum",
 
 test("more than one page can be turned", async () => {
   mocks.list = async (query) => {
-    asked.push(query as OrdersQuery);
+    asked.push(JSON.parse(JSON.stringify(query)));
     return checkOrders(page({ total: 53, offset: (query as OrdersQuery).offset ?? 0 }));
   };
   await show();
@@ -171,7 +173,7 @@ test("more than one page can be turned", async () => {
 test("a failure is said in the table and can be tried again", async () => {
   const { list } = mocks;
   mocks.list = async () => { throw new Error("The server is busy."); };
-  render(<Both />);
+  render(<InCurrency code="AED"><Both /></InCurrency>);
   assert.match((await screen.findByRole("alert")).textContent!, /The server is busy/);
   mocks.list = list;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));

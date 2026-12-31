@@ -111,7 +111,7 @@ def test_the_short_settlements_need_a_word_about_the_currency(owner_browser):
     asked = identify(owner_browser, upload, account).json()
     assert (asked["needs"], asked["report_type"]) == ("currency", "settlement_overview")
     assert asked["upload"]["state"] == "inspected"
-    assert identify(owner_browser, upload, account, currency="AUD").status_code == 422
+    assert identify(owner_browser, upload, account, currency="KWD").status_code == 422
     assert map_columns(owner_browser, upload).status_code == 409
 
     upload, body = read(owner_browser, "sample_settlements_short.csv", currency="AED")
@@ -164,7 +164,7 @@ def test_the_word_about_the_currency_is_for_every_row_that_states_none(owner_bro
     row = noon("Order", "100.00", "-10.00", "-0.50", "89.50")
     without = report([name for name in NOON_STATEMENT if name != "Currency"], [row], ",")
     empty = report(NOON_STATEMENT, [row | {"Currency": "", "Order Nr": "NAE2"}], ",")
-    upload = inspected(owner_browser, without, empty)
+    upload = inspected(owner_browser, *(file.replace(b" (AED)", b"") for file in (without, empty)))
     account = add_account(owner_browser, "noon")
     assert identify(owner_browser, upload, account).json()["needs"] == "currency"
     assert identify(owner_browser, upload, account, currency="AED").json()["upload"]["state"] == "identified"
@@ -205,7 +205,7 @@ def test_an_old_import_that_saved_no_row_can_be_repeated_and_counts_once(owner_b
     """Such an import was possible until 2026-12-24."""
     odd = [WITH_CURRENCY[0] | {"currency": "USD", "settlement-id": "a+b"}, WITH_CURRENCY[1]]
     content = report(SETTLEMENT, odd)
-    first, _ = saved(owner_browser, content)
+    first, _ = saved(owner_browser, content, currency="AED")
     owner.execute("alter table app.statement_lines disable trigger user")
     owner.execute("alter table app.statements disable trigger user")
     try:
@@ -217,7 +217,7 @@ def test_an_old_import_that_saved_no_row_can_be_repeated_and_counts_once(owner_b
         owner.execute("alter table app.statements enable trigger user")
     wide = {"from": "2026-01-01", "to": "2100-12-31"}
     assert analytics(owner_browser, **wide)["figures"]["held"]["rows"] == 1
-    saved(owner_browser, content)
+    saved(owner_browser, content, currency="AED")
     assert analytics(owner_browser, **wide)["figures"]["held"]["rows"] == 1
 
 
@@ -312,7 +312,8 @@ def test_the_frontend_has_the_codes_of_the_api():
     """Run `python -m app.codes ../frontend/lib/codes.ts` in backend/ if this fails."""
     written = Path(__file__).parents[2] / "frontend" / "lib" / "codes.ts"
     assert written.read_text(encoding="utf-8") == codes.typescript()
-    no_choices = re.sub(r"export const LEAD_\w+ = \[.*?\]", "", codes.typescript(), flags=re.S)  # words for people
+    others = r"export const (LEAD_\w+ = \[.*?\]|CURRENCIES = .*?;)"
+    no_choices = re.sub(others, "", codes.typescript(), flags=re.S)  # words for people
     assert all(re.fullmatch(r"[a-z0-9_]{1,60}", code) for code in re.findall(r'"([^"]+)"', no_choices))
 
 

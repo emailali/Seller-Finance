@@ -4,6 +4,9 @@ import { fromFils, negate, rateOfFils, sumAmounts } from "./money";
 import { addDays, eachDay, isInPeriod, isScheduled, startOfMonth, todayInUae, type Period } from "./period";
 import type { AdvisorFlag, Expense, ExpenseTotals, ExpenseTreatment, Marketplace, OverviewPoint } from "./types";
 
+/** The invented shop sells in the UAE. Entries in another currency are kept apart, as on the server. */
+const SAMPLE_CURRENCY = "AED";
+
 /* ---------- Sample report data: deterministic integers, no randomness ---------- */
 
 type Channel = Exclude<Marketplace, "all">;
@@ -69,17 +72,18 @@ function seedExpenses(): Expense[] {
   return rows.map(([amount, description, date, category, note, treatment = "operating"], i) => ({
     id: `sample-${i + 1}`, amount, vat_amount: null, description, date, category, note, treatment,
     created_at: `${date < today ? date : today}T08:00:00.000Z`, is_sample: true, reversal_of: null,
-    is_scheduled: isScheduled(date, today), version: 1,
+    is_scheduled: isScheduled(date, today), version: 1, currency: SAMPLE_CURRENCY,
   }));
 }
 
-/** Entries saved by an older version of this app have no VAT amount or version. */
+/** Entries saved by an older version of this app have no VAT amount, version or currency. */
 function complete(entries: Expense[]): Expense[] {
   const today = todayInUae();
   return entries.map((entry) => ({
     ...entry,
     vat_amount: entry.vat_amount ?? null,
     version: entry.version ?? 1,
+    currency: entry.currency ?? SAMPLE_CURRENCY,
     is_scheduled: isScheduled(entry.date, today),
   }));
 }
@@ -163,6 +167,13 @@ const noServer = async () => {
 };
 
 export const mockApi: FinanceApi = {
+  async getCurrencies() {
+    const codes = [...new Set([SAMPLE_CURRENCY, ...read().map((e) => e.currency)])];
+    return respond({
+      current: SAMPLE_CURRENCY,
+      saved: codes.map((currency) => ({ currency, reports: 0, expenses: read().filter((e) => e.currency === currency).length })),
+    }, 0);
+  },
   getAnalytics: async () => null,
   listOrders: async () => null,
   getPayouts: async () => null,
@@ -177,7 +188,8 @@ export const mockApi: FinanceApi = {
   getOrder: async () => {
     throw new Error("Sample data has no orders.");
   },
-  async getOverview({ from, to, marketplace }) {
+  async getOverview({ from, to, marketplace, currency = SAMPLE_CURRENCY }) {
+    if (currency !== SAMPLE_CURRENCY) return null; // the sample reports are in no other
     const channels: Channel[] = marketplace === "all" ? ["amazon_ae", "noon"] : [marketplace];
     let sales = 0n;
     let costs = 0n;
@@ -201,6 +213,7 @@ export const mockApi: FinanceApi = {
     const payout = contribution + vatCollected - vatOnFees - held + released;
 
     return respond({
+      currency: SAMPLE_CURRENCY,
       is_sample: true,
       period: { from, to },
       marketplace,
@@ -231,9 +244,9 @@ export const mockApi: FinanceApi = {
       FLAGS.filter((f) => marketplace === "all" || f.marketplace === "all" || f.marketplace === marketplace),
     ),
 
-  async listExpenses(period) {
-    const expenses = read();
-    return respond({ expenses, totals: totalsOf(expenses, period) }, 60);
+  async listExpenses(period, currency = SAMPLE_CURRENCY) {
+    const expenses = read().filter((e) => e.currency === currency);
+    return respond({ currency, expenses, totals: totalsOf(expenses, period) }, 60);
   },
 
   // Saving here cannot lose its answer, so the idempotency keys are not needed.
@@ -273,10 +286,10 @@ export const mockApi: FinanceApi = {
     const original = find(id);
     assertNotLocked(original);
     if (original.reversal_of) throw new Error("A reversal cannot be reversed. Delete it instead.");
-    const { amount, vat_amount, description, category, treatment } = original;
+    const { amount, vat_amount, description, category, treatment, currency } = original;
     return respond(
       newEntry({
-        amount: negate(amount), vat_amount: vat_amount && negate(vat_amount), description, category, treatment, date,
+        amount: negate(amount), vat_amount: vat_amount && negate(vat_amount), description, category, treatment, date, currency,
         note: "", reversal_of: id,
       }),
       60,

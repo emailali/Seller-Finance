@@ -254,7 +254,16 @@ def test_every_download_is_a_security_event(owner_browser, owner):
         [owner_browser.organization_id],
     ).fetchall()
     assert events == [
-        ({"kind": "expenses", "from": JANUARY["from"], "to": JANUARY["to"], "marketplace": "all", "rows": "1"},)
+        (
+            {
+                "kind": "expenses",
+                "from": JANUARY["from"],
+                "to": JANUARY["to"],
+                "marketplace": "all",
+                "currency": "AED",
+                "rows": "1",
+            },
+        )
     ]
 
 

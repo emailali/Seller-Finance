@@ -3,7 +3,7 @@
 import { useId } from "react";
 import { Card } from "@/components/shared/card";
 import { InfoTip } from "@/components/shared/info-tip";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { DEDUCTION_LABEL, formatCount, formatPercent, IS_FEE, isZero } from "@/lib/analytics";
 import { toPlotFils } from "@/lib/money";
 import type { Analytics, DeductionKey } from "@/lib/types";
@@ -44,7 +44,7 @@ export function FeeBreakdown({ data, picked, onPick }: FeeBreakdownProps) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">From Gross Sales to Payout</h2>
-          <p className="text-xs text-muted-foreground">AED taken out on the way</p>
+          <p className="text-xs text-muted-foreground"><Currency /> taken out on the way</p>
         </div>
         <InfoTip about="the steps">
           <p>A minus sign means that the amount was added to the payout.</p>

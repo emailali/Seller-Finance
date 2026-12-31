@@ -170,10 +170,13 @@ HEADERS = {
 SECRET = "Fatima Example"
 
 
+def _row(headers) -> list[str]:
+    return ["AED" if "currency" in header.casefold() else SECRET for header in headers][:-1]
+
+
 def table(headers, delimiter="\t") -> bytes:
     """A banner, the headers, and a row with a value that must never be seen again."""
-    row = [SECRET] * (len(headers) - 1)
-    return "\n".join(["Demo data", delimiter.join(headers), delimiter.join(row)]).encode()
+    return "\n".join(["Demo data", delimiter.join(headers), delimiter.join(_row(headers))]).encode()
 
 
 def workbook(**sheets) -> bytes:
@@ -200,7 +203,7 @@ def workbook(**sheets) -> bytes:
         )
         archive.writestr("xl/_rels/workbook.xml.rels", f'<Relationships xmlns="{package}">{parts}</Relationships>')
         for i, headers in enumerate(sheets.values(), 1):
-            rows = [["Demo data"], headers, [SECRET] * (len(headers) - 1)]
+            rows = [["Demo data"], headers, _row(headers)]
             body = "".join(f"<row>{cells(row)}</row>" for row in rows)
             archive.writestr(f"xl/s{i}.xml", f'<worksheet xmlns="{main}"><sheetData>{body}</sheetData></worksheet>')
     return packed.getvalue()
@@ -353,9 +356,10 @@ def test_a_fee_with_and_without_vat_side_by_side(owner_browser):
     assert body["files"][0]["sheets"][0]["double_columns"] == ["referral-fee / referral-fee-including-vat"]
 
 
-def test_a_noon_report_in_another_currency_is_not_read(owner_browser):
+def test_a_noon_report_in_another_currency_is_the_same_report(owner_browser):
     """The demo layouts have the currency in their headers."""
-    assert reports.recognise([header.replace("AED", "SAR") for header in NOON_STATEMENT]) is None
+    for code in ("SAR", "USD", "EUR"):
+        assert reports.recognise([header.replace("AED", code) for header in NOON_STATEMENT]) == "noon_statement_report"
 
 
 def test_a_new_column_is_dropped_and_its_name_is_not_stored(owner_browser, account, owner, caplog):
@@ -499,11 +503,11 @@ def test_a_column_that_appears_twice(owner_browser, account):
         ("noon_transactions", "Order No.", "order_ref"),
         ("noon_statement_report", "Item Number", "item_ref"),
         ("noon_statement_report", "Gross Sales", "sale_amount"),
+        ("noon_statement_report", "Gross Sales (SAR)", "sale_amount"),
         # Not the same thing, so they are dropped
         ("noon_transactions", "SKU", None),
         ("noon_transactions", "Referral Fee excluding VAT", None),
         ("noon_transactions", "Referral Fee VAT", None),
-        ("noon_statement_report", "Gross Sales (SAR)", None),
         ("noon_statement_report", "Gross Sales (AED) last year", None),
         ("amazon_ae_all_orders", "item-price-2", None),
     ],

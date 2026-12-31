@@ -6,7 +6,7 @@ import { useSession } from "@/components/session/session-provider";
 import { useAsync } from "@/hooks/use-async";
 import { api, ApiError } from "@/lib/api";
 import { todayInUae } from "@/lib/period";
-import type { Expense, ExpenseCategory, ExpenseTotals, ExpenseTreatment } from "@/lib/types";
+import type { CurrencyCode, Expense, ExpenseCategory, ExpenseTotals, ExpenseTreatment } from "@/lib/types";
 
 /** Which dates the drawer shows. */
 export type Scope = "period" | "all";
@@ -19,6 +19,8 @@ export interface ExpenseDraft {
   /** Idempotency key of a new entry. It stays the same until the entry is saved, so a retry never adds a second one. */
   key: string;
   amount: string;
+  /** Null for the one that the pages show. */
+  currency: CurrencyCode | null;
   /** Empty means not known. */
   vatAmount: string;
   description: string;
@@ -32,7 +34,7 @@ export interface ExpenseDraft {
 
 export function emptyDraft(): ExpenseDraft {
   return {
-    editingId: null, version: 0, key: crypto.randomUUID(), amount: "", vatAmount: "", description: "", date: todayInUae(),
+    editingId: null, version: 0, key: crypto.randomUUID(), amount: "", currency: null, vatAmount: "", description: "", date: todayInUae(),
     category: "Other", note: "", treatment: "operating", treatmentChosen: false,
   };
 }
@@ -40,7 +42,7 @@ export function emptyDraft(): ExpenseDraft {
 export function draftOf(entry: Expense): ExpenseDraft {
   return {
     ...emptyDraft(),
-    editingId: entry.id, version: entry.version, amount: entry.amount, vatAmount: entry.vat_amount ?? "",
+    editingId: entry.id, version: entry.version, amount: entry.amount, currency: entry.currency, vatAmount: entry.vat_amount ?? "",
     description: entry.description, date: entry.date, category: entry.category, note: entry.note,
     treatment: entry.treatment, treatmentChosen: true,
   };
@@ -52,6 +54,8 @@ interface ExpenseContextValue {
   closeDrawer: () => void;
   draft: ExpenseDraft;
   setDraft: React.Dispatch<React.SetStateAction<ExpenseDraft>>;
+  /** Of the entries and totals below. Null until they are known. */
+  currency: CurrencyCode | null;
   /** Null until the first load finishes. */
   entries: Expense[] | null;
   scope: Scope;
@@ -72,7 +76,7 @@ const ExpenseContext = createContext<ExpenseContextValue | null>(null);
 export function ExpenseProvider({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [scope, setScope] = useState<Scope>("period");
-  const { today, period: { from, to } } = useFilters();
+  const { today, period: { from, to }, asked } = useFilters();
   const session = useSession();
   const [draft, setDraft] = useState(() => session?.drafts.get(session.workspace) ?? emptyDraft());
   useEffect(() => {
@@ -81,14 +85,14 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
 
   const load = useCallback(async () => {
     const [selected, all] = await Promise.all([
-      api.listExpenses({ from, to }),
-      scope === "all" ? api.listExpenses() : null,
+      api.listExpenses({ from, to }, asked),
+      scope === "all" ? api.listExpenses(undefined, asked) : null,
     ]);
-    return { from, to, today, entries: selected.expenses, period: selected.totals, all: all?.totals ?? null };
-  }, [from, to, today, scope]);
+    return { from, to, today, asked, currency: selected.currency, entries: selected.expenses, period: selected.totals, all: all?.totals ?? null };
+  }, [from, to, today, scope, asked]);
   const { data, error: loadError, retry: reload } = useAsync(load);
-  // Earlier data stays on screen while new data loads, but a total must never stand under other dates.
-  const current = data && data.from === from && data.to === to && data.today === today ? data : null;
+  // Earlier data stays on screen while new data loads, but a total must never stand under other dates or another currency.
+  const current = data && data.from === from && data.to === to && data.today === today && data.asked === asked ? data : null;
 
   const reversals = useRef(new Map<string, { date: string; key: string }>());
   const reverseEntry = useCallback(async (id: string, date: string) => {
@@ -114,6 +118,7 @@ export function ExpenseProvider({ children }: { children: React.ReactNode }) {
         setScope("period");
       },
       draft, setDraft, scope, setScope, loadError, reload, reverseEntry,
+      currency: data?.currency ?? null,
       entries: data?.entries ?? null,
       periodTotals: current?.period ?? null,
       allTotals: current?.all ?? null,

@@ -3,17 +3,19 @@
 import { useCallback } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
+import { InCurrency } from "@/components/shared/money";
 import { NoStatements } from "@/components/shared/no-statements";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
 import type { ReportQuery } from "@/lib/api";
 import { formatPeriod, type Period } from "@/lib/period";
-import { MARKETPLACE_LABEL, type Marketplace } from "@/lib/types";
+import { MARKETPLACE_LABEL, type CurrencyCode, type Marketplace } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface Report {
   period: Period;
   marketplace: Marketplace;
+  currency: CurrencyCode;
   latest_statement_on: string | null;
 }
 
@@ -28,9 +30,9 @@ interface ReportPageProps<T extends Report> {
 
 /** What every page about a date range has in common: loading, a failure, no data, and the dates of what is shown. */
 export function ReportPage<T extends Report>({ load, what, isEmpty, children }: ReportPageProps<T>) {
-  const { period: { from, to }, marketplace } = useFilters();
+  const { period: { from, to }, marketplace, asked } = useFilters();
   const { data, error, loading, retry } = useAsync(
-    useCallback(() => load({ from, to, marketplace }), [load, from, to, marketplace]),
+    useCallback(() => load({ from, to, marketplace, currency: asked }), [load, from, to, marketplace, asked]),
   );
   if (error)
     return (
@@ -59,14 +61,17 @@ export function ReportPage<T extends Report>({ load, what, isEmpty, children }: 
       </Card>
     );
   // The earlier figures stay up, dimmed and with their own dates, until the new ones arrive
-  const isOld = data.period.from !== from || data.period.to !== to || data.marketplace !== marketplace;
+  const isOld = data.period.from !== from || data.period.to !== to || data.marketplace !== marketplace
+    || (asked !== undefined && data.currency !== asked);
   return (
     <div aria-busy={loading} className={cn("space-y-4 transition-opacity", isOld && "opacity-60")}>
       <p role="status" className="text-xs text-muted-foreground">
-        <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}
+        <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}, in {data.currency}
         {loading && ". Updating…"}
       </p>
-      {isEmpty(data) ? <NoStatements latest={data.latest_statement_on} /> : children(data, retry)}
+      <InCurrency code={data.currency}>
+        {isEmpty(data) ? <NoStatements latest={data.latest_statement_on} /> : children(data, retry)}
+      </InCurrency>
     </div>
   );
 }

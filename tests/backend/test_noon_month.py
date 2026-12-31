@@ -36,7 +36,8 @@ def read_all(person, files=None, account=None, **answers) -> dict[str, tuple[str
     for kind in dict.fromkeys(kind for some in reports for kind in some if kind not in previews):
         mine = [file for file, some in zip(files, reports, strict=True) if kind in some]
         upload = inspected(person, *mine, file_type="xlsx")
-        found = done(identify(person, upload, account, report_type=kind, **answers))
+        said = answers | ({"currency": "AED"} if kind == "noon_fee_documents" else {})  # these files name none
+        found = done(identify(person, upload, account, report_type=kind, **said))
         assert (found["needs"], [file["problem"] for file in found["files"]]) == (None, [None] * len(mine))
         previews[kind] = upload, go_on(person, upload)
     return previews
@@ -233,7 +234,7 @@ def test_a_payout_that_did_not_arrive_or_differs(owner_browser):
     ]
     files = [week(rows=[SALE]), week("STMT-2", "2026-11-11", rows=[OTHER])]
     files += [workbook({"Statement of Account": account}), workbook({"Bank": bank})]
-    save_all(owner_browser, read_all(owner_browser, files))
+    save_all(owner_browser, read_all(owner_browser, files, currency="AED"))
     found = month(owner_browser)
     assert [(one["statement_ref"], one["difference"], one["payout"]) for one in found["statements"]] == [
         ("STMT-1", "0.00", "matches"),
@@ -261,6 +262,9 @@ def test_delivered_items_that_no_statement_has(owner_browser):
     found = month(owner_browser)["orders"]
     assert [found[name] for name in ("delivered", "on_statements", "not_yet", "missing")] == [3, 1, 1, 1]
     assert [one["order_ref"] for one in found["items"]] == ["NA7"]
+    # The orders name no currency, and nothing was saved in USD that they could be compared with
+    found = month(owner_browser, currency="USD")["orders"]
+    assert [found[name] for name in ("outcome", "on_statements", "not_yet", "missing")] == ["cannot_check", 0, 0, 0]
 
 
 def test_a_check_without_its_report_says_so(owner_browser):

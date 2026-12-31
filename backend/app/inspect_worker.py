@@ -54,6 +54,8 @@ NO_LETTER = "\ufffd"
 HEADER_ROWS = 50  # how far down the header may start
 KNOWN_NAMES = 3  # with fewer known names, a row is not taken for the header because of them
 SHOWN_CHARACTERS = 100
+FEW_VALUES = 20  # a column that names the currency has few different texts. More than these are not looked at
+MANY_VALUES = "\u2026"
 _CHUNK = 64 * 1024
 
 
@@ -151,13 +153,97 @@ def words(text: str) -> list[str]:
 
 
 def meaning(header: str) -> str:
-    """Two headers with the same meaning are the same column. "Including VAT" stays a difference, and so does another
-    currency. AED can go, because no report is in any other, and each row still has to say its currency."""
+    """Two headers with the same meaning are the same column. "Including VAT" stays a difference. The currency can go,
+    because the whole upload has one, which a member confirms (see currencies.py)."""
     header = re.sub(r"^\s*[0-9]{1,2}[.)]\s+", "", header)  # "3. Order ID"
+    header = without_currency(header)
     header = re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", header)  # OrderId
     found = [word for word in words(header) if word not in ("aed", "and")]
     # In a header in two languages, the English one is enough
     return "-".join([word for word in found if word.isascii()] or found)
+
+
+# Currencies. The API uses the same functions, so that both understand a note in the same way.
+
+# ISO 4217, without those that have three decimals, metals, funds and codes for tests
+CURRENCIES = tuple(
+    """AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP
+    CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR
+    IRR ISK JMD JPY KES KGS KHR KMF KPW KRW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN
+    MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS
+    SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF
+    YER ZAR ZMW ZWG""".split()
+)
+# Known, and not offered: the app keeps two decimals in an amount that a member sees, and these need three.
+THREE_DECIMALS = ("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND")
+_KNOWN_CODES = frozenset((*CURRENCIES, *THREE_DECIMALS))
+# These are not taken for a word in a sentence or a header. The others, such as ALL, TOP or CUP, need brackets.
+_CLEAR = frozenset(
+    "AED USD GBP EUR SAR QAR INR PKR EGP CHF CNY JPY AUD CAD SGD HKD NZD ZAR SEK NOK DKK PLN BHD KWD OMR JOD".split()
+)
+_DOLLARS = ("USD", "AUD", "CAD", "SGD", "HKD", "NZD")
+_SIGNS: dict[str, tuple[str, ...]] = {
+    "د.إ": ("AED",), "ر.س": ("SAR",), "﷼": ("SAR", "QAR", "OMR", "YER"), "US$": ("USD",), "A$": ("AUD",),
+    "C$": ("CAD",), "S$": ("SGD",), "HK$": ("HKD",), "NZ$": ("NZD",), "R$": ("BRL",), "E£": ("EGP",),
+    "£": ("GBP",), "€": ("EUR",),
+    "₹": ("INR",), "₺": ("TRY",), "¥": ("JPY", "CNY"), "₩": ("KRW",), "₪": ("ILS",), "₽": ("RUB",), "₴": ("UAH",),
+    "฿": ("THB",), "₫": ("VND",), "₱": ("PHP",), "₦": ("NGN",), "₨": ("PKR", "INR", "LKR", "NPR"), "$": _DOLLARS,
+}  # fmt: skip
+_CURRENCY_WORDS: dict[str, tuple[str, ...]] = {
+    "dh": ("AED",), "dhs": ("AED",), "dirham": ("AED",), "dirhams": ("AED",), "euro": ("EUR",), "euros": ("EUR",),
+    "sterling": ("GBP",), "pound": ("GBP", "EGP"), "pounds": ("GBP", "EGP"), "dollar": _DOLLARS, "dollars": _DOLLARS,
+    "riyal": ("SAR", "QAR", "OMR"), "riyals": ("SAR", "QAR", "OMR"), "rupee": ("INR", "PKR", "LKR"),
+    "rupees": ("INR", "PKR", "LKR"), "درهم": ("AED",), "ريال": ("SAR", "QAR", "OMR"), "ریال": ("SAR", "QAR", "OMR"),
+}  # fmt: skip
+_PLACES: dict[str, tuple[str, ...]] = {
+    "us": ("USD",), "american": ("USD",), "australian": ("AUD",), "canadian": ("CAD",), "singapore": ("SGD",),
+    "hong": ("HKD",), "zealand": ("NZD",), "british": ("GBP",), "uk": ("GBP",), "egyptian": ("EGP",),
+    "saudi": ("SAR",), "qatari": ("QAR",), "omani": ("OMR",), "indian": ("INR",), "pakistani": ("PKR",),
+    "moroccan": ("MAD",), "uae": ("AED",), "emirati": ("AED",),
+}  # fmt: skip
+_SIGN = re.compile("|".join(re.escape(sign) for sign in sorted(_SIGNS, key=len, reverse=True)))
+_CODE = "|".join(sorted(_KNOWN_CODES))
+# What can stand at an amount, such as AED12.50, 12.50 SAR or US$ 5
+MONEY_MARK = re.compile(rf"(?<![^\W\d_])(?:{_CODE}|DHS?|SR)(?![^\W\d_])\.?|{_SIGN.pattern}\.?", re.IGNORECASE)
+
+
+def currencies_in(text: str) -> tuple[str, ...]:
+    """The currencies that a note can mean. One if it is clear, several if it is not ("$", or "AED / USD"), and none
+    if it names no currency. Takes any text and never fails."""
+    text = unicodedata.normalize("NFKC", text).strip()[:400]
+    if (whole := text.strip("()[]{}.:;,!'\" ").upper()) in _KNOWN_CODES:
+        return (whole,)
+    if whole == "SR":
+        return ("SAR",)
+    found: list[tuple[str, ...]] = []
+    for word in re.findall(r"[^\W\d_]+", text):
+        code = word.upper()
+        in_brackets = re.search(rf"[(\[{{]\s*{re.escape(word)}\s*[)\]}}]", text) is not None
+        if code in _CLEAR or (code in _KNOWN_CODES and (in_brackets or _names_currency(text) and word == code)):
+            found.append((code,))
+    parts = [word.casefold() for word in re.findall(r"[^\W\d_]+", text)]
+    for word in parts:
+        if meant := _CURRENCY_WORDS.get(word):
+            of_place = [place[0] for other in parts if (place := _PLACES.get(other))]
+            found.append((of_place[0],) if of_place and (of_place[0] in meant or word.startswith("dirham")) else meant)
+    found.extend(_SIGNS[sign] for sign in _SIGN.findall(text))
+    clear = list(dict.fromkeys(codes[0] for codes in found if len(codes) == 1))
+    vague = [codes for codes in found if len(codes) > 1 and not set(codes) & set(clear)]
+    return tuple(dict.fromkeys([*clear, *(code for codes in vague for code in codes)]))
+
+
+def _names_currency(text: str) -> bool:
+    return re.search(r"\bcurrenc(y|ies)\b|\bccy\b|العملة", text, re.IGNORECASE) is not None
+
+
+def without_currency(header: str) -> str:
+    """ "Net payable (USD)" and "Net payable USD" are the column "Net payable"."""
+    if len(currencies_in(header)) == 0 or _names_currency(header):
+        return header
+    bare = re.sub(rf"[(\[]\s*(?:{_CODE}|DHS?|{_SIGN.pattern})\s*[)\]]", " ", header, flags=re.IGNORECASE)
+    bare = re.sub(rf"[(](\s*)(?:{_CODE})\s*,", "(", bare, flags=re.IGNORECASE)  # "Unit cost (USD, excl. VAT)"
+    bare = re.sub(rf"(?<![^\W_])(?:{'|'.join(sorted(_CLEAR))})(?![^\W_])", " ", bare, flags=re.IGNORECASE)
+    return bare if re.search(r"[^\W\d_]", bare) else header
 
 
 # What both kinds of file share
@@ -170,6 +256,9 @@ class Table:
         self.rows = 0
         self.columns = 0
         self.first: list[tuple[int, dict[int, Any]]] = []
+        # The different short texts of each column and how often each is there, while they are few.
+        # The others count as MANY_VALUES
+        self.values: dict[int, dict[Any, int]] = {}
 
     def add(self, number: int, cells: dict[int, Any]) -> None:
         """`cells` holds the filled cells only, by position from 1."""
@@ -183,6 +272,13 @@ class Table:
             raise Refused("too_many_columns")
         if len(self.first) < HEADER_ROWS:
             self.first.append((number, cells))
+        for place, cell in cells.items():
+            seen = self.values.setdefault(place, {})
+            if isinstance(cell, str):
+                cell = cell[:SHOWN_CHARACTERS]
+            if cell not in seen and len(seen) >= FEW_VALUES - 1:
+                cell = MANY_VALUES
+            seen[cell] = seen.get(cell, 0) + 1
 
     def header(self, known: frozenset[str], texts: dict[int, str] | None = None) -> tuple[int, dict[int, str]]:
         """The row with the most known names of columns, or else the first of the fullest rows. Reports often start with
@@ -218,18 +314,43 @@ _BALANCE_LINE = "Balance line"
 _BALANCE_LINES = {meaning(name) for name in ("Opening Balance", "Net Proceeds", "Payouts", "Closing Balance")}
 
 
-def _says_aed(rows: list[tuple[int, dict[int, Any]]], header: int, texts: dict[int, str]) -> bool:
-    """Whether a line above the table says "Currency: AED". No other word of those lines leaves this process."""
+_ABOUT_CURRENCY = re.compile(
+    r"\bcurrenc(y|ies)\b|\bccy\b|العملة|\b(amounts?|values?|prices?|figures?|totals?)\b.{0,40}\bin\b", re.IGNORECASE
+)
+
+
+def _above(rows: list[tuple[int, dict[int, Any]]], header: int, texts: dict[int, str]) -> list[str]:
+    """The lines above the table that are about the currency, such as "Currency: AED". No other line leaves this
+    process."""
+    found = []
     for number, cells in rows:
         if number < header:
-            words_ = [(texts[cell] if isinstance(cell, int) else cell).strip().casefold() for cell in cells.values()]
-            if words_[-1:] == ["aed"] and words_[0].startswith("currency") or words_ == ["currency: aed"]:
-                return True
-    return False
+            line = " ".join((texts[cell] if isinstance(cell, int) else cell).strip() for cell in cells.values())
+            if (about := _ABOUT_CURRENCY.search(line)) and (currencies_in(line) or _names_currency(line)):
+                rest = line[about.start() :][:60]  # what stands before it can be a name
+                found.append(rest if currencies_in(rest) == currencies_in(line) else line[:SHOWN_CHARACTERS])
+    return found[:5]
 
 
+def _column_notes(table: Table, header: int, names: dict[int, str], texts: dict[int, str]) -> dict[int, list[str]]:
+    """What stands in the columns for the currency: those with such a header, and those that hold nothing else."""
+    found = {}
+    for place, seen in table.values.items():
+        is_named = _names_currency(names.get(place, "")) or meaning(names.get(place, "")) == "curr"
+        left = Counter(seen)
+        for number, cells in table.first:
+            if number <= header and place in cells:
+                cell = cells[place]
+                left[cell[:SHOWN_CHARACTERS] if isinstance(cell, str) else cell] -= 1
+        printed = [texts.get(cell, "") if isinstance(cell, int) else cell for cell, count in left.items() if count > 0]
+        if printed and (is_named or all(map(currencies_in, printed))):
+            found[place] = [text.strip()[:SHOWN_CHARACTERS] for text in printed]
+    return found
+
+
+_MARK = MONEY_MARK.pattern
 _PRICE = re.compile(
-    r"(AED|DHS?)?\s?[-+(]?\s?(AED|DHS?)?\s?[0-9][0-9, ]*([.,][0-9]+)?\s?\)?(\s?(AED|DHS?|CR|DR))?-?", re.IGNORECASE
+    rf"({_MARK})?\s?[-+(]?\s?({_MARK})?\s?[0-9][0-9, ]*([.,][0-9]+)?\s?\)?(\s?({_MARK}|CR|DR))?-?", re.IGNORECASE
 )
 _DATE = re.compile(
     r"[0-9]{1,4}([-/.])([0-9]{1,2}|[A-Za-z]{3,9})\1[0-9]{2,4}\b.*|[0-9]{1,2} [A-Za-z]{3,9},? [0-9]{4}\b.*"
@@ -247,7 +368,7 @@ def _looks_like(cells: list[str]) -> str:
     if most(_DATE.fullmatch):
         return "date"
     if most(_PRICE.fullmatch):
-        is_price = any(re.search(r"[.,][0-9]|AED|DH|^[-(]", cell, re.I) for cell in cells)
+        is_price = any(re.search(r"[.,][0-9]|^[-(]", cell) or MONEY_MARK.search(cell) for cell in cells)
         return "amount" if is_price else "number"
     return "text"
 
@@ -277,7 +398,19 @@ def _describe(
         "headers": [names.get(i, "")[:SHOWN_CHARACTERS] for i in range(1, width + 1)],
         "looks_like": [_looks_like(columns[place]) for place in columns],
         "formula_cells": formulas,
-        "says_aed": _says_aed(table.first, number, texts or {}),
+        "currency_notes": {
+            "above": _above(table.first, number, texts or {}),
+            "columns": _column_notes(table, number, names, texts or {}),
+            "marks": sorted(
+                {
+                    mark
+                    for place in columns
+                    if _looks_like(columns[place]) == "amount"
+                    for cell in columns[place]
+                    for mark in MONEY_MARK.findall(cell)
+                }
+            )[:FEW_VALUES],
+        },
     }
 
 
@@ -845,7 +978,9 @@ def inspect_xlsx(file: BinaryIO, known: frozenset[str] = frozenset()) -> dict[st
         workbook.parse(part, sheet.start, sheet.end, sheet.text)
         read.append((name, hidden, sheet))
     first = [cells for _, _, sheet in read for _, cells in sheet.table.first]
-    texts = workbook.shared_texts(shared, {cell for row in first for cell in row.values() if isinstance(cell, int)})
+    wanted = {cell for row in first for cell in row.values() if isinstance(cell, int)}
+    few = [seen for _, _, sheet in read for seen in sheet.table.values.values() if seen]
+    texts = workbook.shared_texts(shared, wanted | {cell for seen in few for cell in seen if isinstance(cell, int)})
     sheets = [
         _describe(
             name[:SHOWN_CHARACTERS],

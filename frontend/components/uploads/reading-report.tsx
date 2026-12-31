@@ -3,7 +3,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { InCurrency, Money, useInCurrency } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -81,13 +81,14 @@ const Sub = ({ children }: { children: React.ReactNode }) => (
   <h4 className="mt-5 mb-1.5 text-xs font-medium text-muted-foreground">{children}</h4>
 );
 
-const LINE_COLUMNS: Column<LineTotal>[] = [
+const lineColumns = (named: (label: string) => string): Column<LineTotal>[] => [
   { header: "Type", cell: (line) => LINE_LABEL[line.line_type] },
   { header: "Lines", cell: (line) => formatCount(line.lines), isNumber: true },
-  { header: "Amount (AED)", cell: (line) => <Money value={line.amount} currency={false} />, isNumber: true },
+  { header: named("Amount"), cell: (line) => <Money value={line.amount} currency={false} />, isNumber: true },
 ];
 
 function Converted({ reading: { rows, converted } }: { reading: Reading }) {
+  const named = useInCurrency();
   const { totals, payouts, orders, side_records: sides, costs } = converted;
   const ignored = Object.entries(rows.ignored);
   return (
@@ -105,7 +106,7 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
       {totals.length > 0 && (
         <>
           <Sub>Totals by type</Sub>
-          <Table caption="Converted totals by type" columns={LINE_COLUMNS} rows={totals} />
+          <Table caption="Converted totals by type" columns={lineColumns(named)} rows={totals} />
           <p className="mt-2 text-xs text-muted-foreground">None of these amounts is a profit.</p>
         </>
       )}
@@ -147,7 +148,7 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
               { header: "Payout", cell: (payout) => <span className="num">{payout.payout_ref}</span> },
               { header: "Paid on", cell: (payout) => (payout.paid_on ? formatDate(payout.paid_on) : "Not stated") },
               {
-                header: "Amount (AED)", isNumber: true,
+                header: named("Amount"), isNumber: true,
                 cell: (payout) => <Money value={payout.amount} currency={false} />,
               },
             ]}
@@ -172,7 +173,7 @@ function Converted({ reading: { rows, converted } }: { reading: Reading }) {
               },
               { header: "Rows", cell: (side) => formatCount(side.rows), isNumber: true },
               {
-                header: "Amount (AED)", isNumber: true,
+                header: named("Amount"), isNumber: true,
                 cell: (side) => side.rows_without_amount === side.rows
                   ? <span className="font-sans text-muted-foreground">Not stated</span>
                   : <Money value={side.amount} currency={false} />,
@@ -287,6 +288,7 @@ function Statements({ statements }: { statements: Statement[] }) {
 }
 
 function HeldRows({ held, fileName }: { held: Reading["held_for_review"]; fileName: FileName }) {
+  const named = useInCurrency();
   return (
     <Card aria-labelledby="held-rows-title" className="min-w-0">
       <h3 id="held-rows-title" className="font-semibold">The held rows</h3>
@@ -313,7 +315,7 @@ function HeldRows({ held, fileName }: { held: Reading["held_for_review"]; fileNa
           { header: "Order", cell: (item) => <span className="num whitespace-nowrap">{item.order_ref ?? "None"}</span> },
           { header: "Why", cell: (item) => <span className="block xl:min-w-52">{item.detail}</span> },
           {
-            header: "Amount (AED)", isNumber: true,
+            header: named("Amount"), isNumber: true,
             cell: (item) => item.amount === null
               ? <span className="font-sans text-muted-foreground">Unreadable</span>
               : <Money value={item.amount} currency={false} />,
@@ -346,7 +348,7 @@ export function Replaced({ replaces, isDone }: { replaces: Replaces; isDone: boo
             columns={[
               { header: "Statement", cell: (item) => <span className="num wrap-anywhere">{item.statement_ref}</span> },
               { header: "Earlier lines", cell: (item) => formatCount(item.lines), isNumber: true },
-              { header: "Earlier total (AED)", cell: (item) => <Money value={item.total} currency={false} />, isNumber: true },
+              { header: "Earlier total", cell: (item) => <InCurrency code={item.currency}><Money value={item.total} /></InCurrency>, isNumber: true },
             ]}
           />
         </div>

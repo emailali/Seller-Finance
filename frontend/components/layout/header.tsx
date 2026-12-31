@@ -11,6 +11,7 @@ import { isActive, NAV_LINKS } from "@/lib/navigation";
 import type { PeriodPreset } from "@/lib/period";
 import type { Marketplace } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { CurrencyChoice } from "./currency-choice";
 import { CustomPeriod } from "./custom-period";
 import { ExportMenu } from "./export-menu";
 import { useFilters } from "./filters-provider";
@@ -76,6 +77,7 @@ export function Header({ onOpenMenu }: { onOpenMenu: () => void }) {
               label="Marketplace" value={marketplace} onValueChange={setMarketplace} options={MARKETPLACES}
               className="max-sm:flex-1"
             />
+            <CurrencyChoice />
             <ExportMenu />
           </div>
         </div>

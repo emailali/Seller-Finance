@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import type { UploadsApi } from "@/lib/api";
-import type { DecisionReview, HeldRow, HeldRows, HeldRowState, Identification, Inspection, MarketplaceAccount, Preview, Reading, ReportSheet, Upload, UploadState } from "@/lib/types";
+import type { CurrencyFound, DecisionReview, HeldRow, HeldRows, HeldRowState, Identification, Inspection, MarketplaceAccount, Preview, Reading, ReportSheet, Upload, UploadState } from "@/lib/types";
 import { checkPreview } from "@/lib/contract";
 
 const mocks = vi.hoisted(() => ({ api: null as unknown, role: "owner" }));
@@ -19,7 +19,7 @@ vi.mock("@/components/session/session-provider", () => ({ useSession: () => ({ o
 
 import { ApiError } from "@/lib/api";
 import { checkFile, formatBytes } from "@/lib/uploads";
-import { FiltersProvider } from "@/components/layout/filters-provider";
+import { FiltersProvider, useFilters } from "@/components/layout/filters-provider";
 import { Uploads } from "./uploads";
 
 const SHOP: MarketplaceAccount = { id: "shop", marketplace: "amazon_ae", display_name: "Main shop" };
@@ -62,6 +62,8 @@ class Server {
   state: UploadState = "uploaded";
   files: string[] = [];
   deleted = false;
+  currency = "AED";
+  note: string | null = null;
   calls: string[] = [];
   /** Replaces the answer of a call, once. */
   next: Partial<Record<keyof UploadsApi, () => Promise<unknown>>> = {};
@@ -73,6 +75,7 @@ class Server {
 
   upload = (): Upload => ({
     id: "u1", state: this.state, failure_code: null, report_type: null, created_at: "2026-12-24T12:00:00Z",
+    currency: this.currency, currency_found: "AED", currency_note: this.note, currency_note_is_unread: this.note !== null,
     files: this.files.map((sha256, index) => ({
       id: `file-${index + 1}`, file_type: "csv", size_bytes: 5, sha256, created_at: "2026-12-24T12:00:00Z",
       raw_expires_at: "2026-12-25T12:00:00Z", raw_deleted_at: this.deleted ? "2026-12-24T12:01:00Z" : null, refused_code: null,
@@ -80,8 +83,8 @@ class Server {
   });
 
   preview = (): Preview => ({
-    ...reading, upload: this.upload(), problems: {}, preview_fingerprint: "print", needs_period: false, can_repeat: false,
-    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00" }], order_lines: 0, side_records: 0 }, rebuild: null, decisions: [],
+    ...reading, currency: this.currency, upload: this.upload(), problems: {}, preview_fingerprint: "print", needs_period: false, can_repeat: false,
+    replaces: { statements: [{ statement_ref: "S-1", lines: 9, total: "50.00", currency: "AED" }], order_lines: 0, side_records: 0 }, rebuild: null, decisions: [],
     dropped_columns: [{ file_id: "file-1", sheet: null, headers: ["ship-city"] }],
     missing_columns: [{ file_id: "file-1", sheet: null, headers: ["sku"] }],
     unused_sheets: [{ file_id: "file-1", sheet_number: 2, sheet: "Orders", rows: 30, report_type: "amazon_ae_all_orders" }],
@@ -123,7 +126,10 @@ class Server {
       this.answer("identifyUpload", [
         id, accountId, report, ...(currency ? [currency] : []), ...(sheets?.length ? [JSON.stringify(sheets)] : []),
         ...(monthFirst ? ["month-first"] : []), ...(replace ? ["replace"] : []),
-      ], this.to("identified", this.identification)),
+      ], () => {
+        if (currency) this.currency = currency;
+        return this.to("identified", this.identification)();
+      }),
     mapUpload: (id) => this.answer("mapUpload", [id], this.to("mapped", this.identification)),
     validateUpload: (id) => this.answer("validateUpload", [id], this.to("validated", () => ({
       ...reading, upload: this.upload(), problems: {},
@@ -132,6 +138,10 @@ class Server {
     confirmUpload: (id, print, key, choices) => this.answer("confirmUpload", [
       id, print, key, ...(Object.keys(choices).length ? [JSON.stringify(choices)] : []),
     ], this.to("processed", this.result)),
+    changeCurrency: (id, currency, insteadOf) => this.answer("changeCurrency", [id, currency, insteadOf], () => {
+      this.currency = currency;
+      return this.upload();
+    }),
     uploadResult: (id) => this.answer("uploadResult", [id], this.result),
     heldRows: (id) => this.answer("heldRows", [id], () => this.held),
     decideHeldRows: (id, ids, what, amount) => this.answer("decideHeldRows", [id, ids.join("+"), what, amount], () => {
@@ -151,6 +161,7 @@ class Server {
   };
   identification = (): Identification => ({
     upload: this.upload(), marketplace_account_id: "shop", report_type: "amazon_ae_settlement_v2", needs: null, files: [],
+    currency: this.currency, currency_found: null,
   });
   result = () => ({
     ...reading, upload: this.upload(), confirmed_at: "2026-12-24T21:30:00Z", replaced: { statements: [], order_lines: 0, side_records: 0 }, rebuild: null, decisions: [],
@@ -172,10 +183,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** What every page of the dashboard shows. */
+const Shown = () => <span data-testid="shown">{useFilters().currency}</span>;
+
 const csv = (name = "January.csv") => new File(["a,b\n1"], name, { type: "text/csv" });
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
 async function open() {
-  render(<FiltersProvider><Uploads /></FiltersProvider>);
+  render(<FiltersProvider><Shown /><Uploads /></FiltersProvider>);
   await screen.findByRole("heading", { name: "Earlier uploads" });
 }
 async function choose(...files: File[]) {
@@ -233,15 +247,15 @@ test("a retry after a lost answer confirms with the same key", async () => {
   server.next.confirmUpload = async () => {
     throw new ApiError("The server did not answer.", 0);
   };
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByText(/nothing is saved twice/);
   server.deleted = true;
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByRole("heading", { name: /^Saved:/ });
   screen.getByText(/The raw files were deleted\./);
   screen.getByText(/25 Dec 2026, 01:30 UAE time/);
   const [first, second] = server.calls.filter((call) => call.startsWith("confirmUpload"));
-  assert.match(first, /^confirmUpload u1 print [0-9a-f-]{36}$/);
+  assert.match(first, /^confirmUpload u1 print [0-9a-f-]{36}\.[0-9a-f]{64} \{"currency":"AED"\}$/);
   assert.equal(second, first);
 });
 
@@ -251,7 +265,7 @@ test("a double click confirms once", async () => {
   server.next.confirmUpload = () => new Promise((resolve) => {
     finish = () => resolve(server.result());
   });
-  await userEvent.dblClick(screen.getByRole("button", { name: "Confirm and save" }));
+  await userEvent.dblClick(screen.getByRole("button", { name: "Confirm AED and save" }));
   assert.equal(server.count("confirmUpload"), 1);
   await act(async () => finish());
   await screen.findByRole("heading", { name: /^Saved:/ });
@@ -410,7 +424,7 @@ test("a viewer sees results and can change nothing", async () => {
 
 test("sample data says that nothing can be uploaded", () => {
   mocks.api = null;
-  render(<FiltersProvider><Uploads /></FiltersProvider>);
+  render(<FiltersProvider><Shown /><Uploads /></FiltersProvider>);
   screen.getByRole("heading", { name: "Uploads need the real backend" });
   assert.equal(screen.queryByRole("button"), null);
 });
@@ -433,18 +447,102 @@ test("files are checked before they are sent", async () => {
   assert.deepEqual([formatBytes(5), formatBytes(2048), formatBytes(1.5 * 1024 ** 2)], ["5 B", "2 KB", "1.5 MB"]);
 });
 
+const saidCurrency = () => server.calls.filter((call) => call.startsWith("identifyUpload")).map((call) => call.trim().split(/ +/).at(-1));
+const asks = (found: Partial<CurrencyFound>) => {
+  server.next.identifyUpload = async () => ({
+    ...server.identification(), needs: "currency", currency: null,
+    currency_found: { found: "missing", codes: [], suggested: null, note: null, is_unread: false, ...found },
+  });
+};
+const currencyField = () => screen.getByRole<HTMLSelectElement>("combobox", { name: /^Currency of/ });
+
 test("a report without a currency is saved only after the person has named it", async () => {
-  server.next.identifyUpload = async () => ({ ...server.identification(), needs: "currency" });
+  asks({});
   await open();
   await choose(csv());
   await press("Read the files");
-  await screen.findByRole("heading", { name: "One question about these files" });
-  const go = screen.getByRole("button", { name: "Continue" });
-  assert.ok(go.hasAttribute("disabled"));
-  await userEvent.click(screen.getByRole("checkbox", { name: /Every amount in these files is in AED/ }));
-  await press("Continue");
+  await screen.findByRole("heading", { name: "Which currency are these files in?" });
+  assert.equal(currencyField().value, "", "nothing is chosen for the person");
+  assert.ok(screen.getByRole("button", { name: "Continue" }).hasAttribute("disabled"));
+  assert.equal(server.count("previewUpload"), 0);
+  await userEvent.selectOptions(currencyField(), "GBP");
+  await press("Continue in GBP");
   await screen.findByRole("heading", { name: /^Preview/ });
-  assert.deepEqual(server.calls.filter((call) => call.startsWith("identifyUpload")).map((call) => call.trim().split(/ +/).at(-1)), ["shop", "AED"]);
+  assert.deepEqual(saidCurrency(), ["shop", "GBP"]);
+  await press("Confirm GBP and save");
+  await screen.findByRole("heading", { name: /^Saved:/ });
+  assert.match(server.calls.find((call) => call.startsWith("confirmUpload"))!, /"currency":"GBP"/);
+});
+
+test("files with two currencies, or an unclear sign, are asked about and never added up", async () => {
+  asks({ found: "mixed", codes: ["AED", "USD"], note: "AED | USD" });
+  await open();
+  await choose(csv());
+  await press("Read the files");
+  await screen.findByText(/more than one currency: AED and USD\. The app never adds them up/);
+  assert.equal(currencyField().value, "", "none of the two is preferred");
+  cleanup();
+
+  server = new Server();
+  mocks.api = server.api;
+  asks({ found: "unclear", codes: ["USD", "CAD"], suggested: "USD", note: "$ incl. tips", is_unread: true });
+  await open();
+  await choose(csv());
+  await press("Read the files");
+  await screen.findByText("Currency note not understood");
+  screen.getByText("$ incl. tips");
+  assert.equal(currencyField().value, "USD", "a suggestion, which waits for the person");
+  assert.equal(server.count("confirmUpload"), 0);
+});
+
+test("the currency in the files is filled in, and saving confirms it for the whole dashboard", async () => {
+  server.currency = "USD";
+  await toPreview();
+  assert.equal(currencyField().value, "USD");
+  const converted = screen.getByRole("region", { name: "Converted" });
+  within(converted).getByRole("columnheader", { name: "Amount (USD)" });
+  await press("Confirm USD and save");
+  await screen.findByRole("heading", { name: "Currency: USD" });
+  assert.match(server.calls.find((call) => call.startsWith("confirmUpload"))!, /"currency":"USD"/);
+  assert.equal(screen.getByTestId("shown").textContent, "USD");
+});
+
+test("another currency than the files name is read again before it can be saved", async () => {
+  await toPreview();
+  await userEvent.selectOptions(currencyField(), "SAR");
+  assert.ok(screen.getByRole("button", { name: "Confirm AED and save" }).hasAttribute("disabled"), "this preview is in AED");
+  await press("Read the files in SAR");
+  await screen.findByRole("button", { name: "Confirm SAR and save" });
+  assert.deepEqual([saidCurrency(), server.count("confirmUpload")], [["shop", "SAR"], 0]);
+  screen.getByText(/The files name AED, and you chose SAR/);
+});
+
+test("a note that names no currency is shown as a hint, and stops nothing", async () => {
+  server.note = "see invoice";
+  await toPreview();
+  screen.getByText("Currency note not understood");
+  screen.getByText("see invoice");
+  await press("Confirm AED and save");
+  await screen.findByRole("heading", { name: /^Saved:/ });
+});
+
+test("the currency of a saved report can be changed, and the dashboard follows", async () => {
+  await toResult();
+  await press("Change currency");
+  assert.ok(screen.getByRole("button", { name: "Choose another one" }).hasAttribute("disabled"));
+  await userEvent.selectOptions(currencyField(), "EUR");
+  server.next.changeCurrency = async () => { throw new ApiError("Somebody changed this currency meanwhile.", 409); };
+  await press("Change to EUR");
+  assert.equal((await screen.findByRole("alert")).textContent, "Somebody changed this currency meanwhile.");
+  await press("Change to EUR");
+  await screen.findByRole("heading", { name: "Currency: EUR" });
+  assert.equal(server.calls.filter((call) => call === "changeCurrency u1 EUR AED").length, 2);
+  assert.equal(screen.getByTestId("shown").textContent, "EUR");
+  cleanup();
+
+  mocks.role = "viewer";
+  await toResult();
+  assert.equal(screen.queryByRole("button", { name: "Change currency" }), null);
 });
 
 test("there is no Confirm when no row could be converted", async () => {
@@ -457,7 +555,7 @@ test("there is no Confirm when no row could be converted", async () => {
   await choose(csv());
   await press("Read the files");
   await screen.findByRole("heading", { name: "There is nothing to save" });
-  assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
+  assert.ok(!screen.queryByRole("button", { name: "Confirm AED and save" }));
   screen.getByText(/upload the same file again at any time/);
   await press("Cancel this upload");
   await screen.findByText(/nothing was saved/);
@@ -483,7 +581,7 @@ test("codes of a newer server never stop the preview", async () => {
   await screen.findByText("A check of tomorrow.");
   screen.getByText("And one more.");
   screen.getByText("Other lines");
-  screen.getByRole("button", { name: "Confirm and save" });
+  screen.getByRole("button", { name: "Confirm AED and save" });
   assert.ok(!screen.queryByText("Matches stated total"), "an unknown answer is never a match");
   const logged = warn.mock.calls.map(([text]) => JSON.parse(text));
   assert.ok(logged.some(({ field, code, used }) =>
@@ -494,7 +592,7 @@ test("codes of a newer server never stop the preview", async () => {
 async function toResult() {
   server.files = ["sha"];
   server.state = "processed";
-  render(<Uploads openId="u1" />);
+  render(<FiltersProvider><Shown /><Uploads openId="u1" /></FiltersProvider>);
   return screen.findByRole("list", { name: "Held rows" });
 }
 async function pick(label: string, option: string) {
@@ -647,11 +745,11 @@ test("held rows are decided in the preview, and saved with it", async () => {
   await press("Undo the choice for row 9");
   assert.equal(server.count("decideHeldRows"), 0, "nothing is saved before Confirm");
   screen.getByText(/keeps 1 held row apart for review.*Your 2 choices are saved with it/);
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByRole("heading", { name: /^Saved:/ });
   const [, , , key, ...choices] = confirmed()[0].split(" ");
   assert.match(key, /^[0-9a-f-]{36}\.[0-9a-f]{64}$/, "other choices are another request");
-  assert.deepEqual(JSON.parse(choices.join(" ")), { rows: [
+  assert.deepEqual(JSON.parse(choices.join(" ")), { currency: "AED", rows: [
     { file_id: "file-1", sheet_number: 1, row_number: 7, classification: "unmapped", amount: null },
     { file_id: "file-1", sheet_number: 1, row_number: 8, classification: "commission", amount: "-2.00" },
   ] });
@@ -663,9 +761,9 @@ test("an unknown label is converted, and can be named before it is saved", async
   const labels = within(screen.getByRole("region", { name: "Labels the app does not know" }));
   labels.getByText(/count in the payout as "Not mapped yet", never as a sale/);
   await pick("What Eid Surprise is", "Commission");
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByRole("heading", { name: /^Saved:/ });
-  assert.match(confirmed()[0], /{"labels":\[{"label":"Eid Surprise","classification":"commission"}\]}$/);
+  assert.match(confirmed()[0], /{"currency":"AED","labels":\[{"label":"Eid Surprise","classification":"commission"}\]}$/);
 });
 
 test("without any held row there is no review box", async () => {
@@ -746,7 +844,7 @@ test("rows without any date ask for the period", async () => {
   };
   await toPreview();
   screen.getByRole("heading", { name: "Which dates is this for?" });
-  assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
+  assert.ok(!screen.queryByRole("button", { name: "Confirm AED and save" }));
   const [first, last] = [screen.getByLabelText("First day"), screen.getByLabelText("Last day")];
   await userEvent.type(first, "2026-01-14");
   await userEvent.type(last, "2026-01-01");
@@ -827,7 +925,7 @@ const CONFLICT: DecisionReview = {
 async function toRebuild(changes_nothing: boolean, decisions: DecisionReview[]) {
   server.next.previewUpload = async () => {
     server.state = "previewed";
-    const rebuild = { replaced_uploads: ["u0"], prior: SIDE, rebuilt: { ...SIDE, converted_rows: 5 }, changes_nothing };
+    const rebuild = { replaced_uploads: ["u0"], prior_currencies: ["AED"], prior: SIDE, rebuilt: { ...SIDE, converted_rows: 5 }, changes_nothing };
     return { ...server.preview(), rebuild, decisions };
   };
   await toPreview();
@@ -844,26 +942,26 @@ test("a rebuild shows both readings, and a conflict is the person's choice", asy
   assert.equal(mine.getAttribute("aria-checked"), "true", "the member's decision goes first");
   await userEvent.click(within(region).getByRole("radio", { name: "Use the report" }));
   screen.getByText(/For 1 row the report takes the place of the earlier decision/);
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByRole("heading", { name: /^Saved:/ });
-  assert.match(server.calls.find((call) => call.startsWith("confirmUpload"))!, / {"useReport":\["d-1"\]}$/);
+  assert.match(server.calls.find((call) => call.startsWith("confirmUpload"))!, / {"currency":"AED","useReport":\["d-1"\]}$/);
 });
 
 test("a rebuild that changes nothing is saved only if the person says so", async () => {
   await toRebuild(true, [CONFLICT]);
   screen.getByRole("heading", { name: "Save it again?" });
-  assert.ok(!screen.queryByRole("button", { name: "Confirm and save" }));
+  assert.ok(!screen.queryByRole("button", { name: "Confirm AED and save" }));
   await userEvent.click(screen.getByRole("radio", { name: "Use the report" }));
-  screen.getByRole("button", { name: "Confirm and save" });
+  screen.getByRole("button", { name: "Confirm AED and save" });
   await userEvent.click(screen.getByRole("radio", { name: "Keep the decision" }));
   await press("Replace / rebuild anyway");
   await screen.findByRole("heading", { name: /^Saved:/ });
-  assert.match(confirmed()[0], / {"rebuildAnyway":true}$/);
+  assert.match(confirmed()[0], / {"currency":"AED","rebuildAnyway":true}$/);
 });
 
 test("files that hold two reports can be saved one after the other", async () => {
   await toPreview();
-  await press("Confirm and save");
+  await press("Confirm AED and save");
   await screen.findByRole("heading", { name: "These files hold more" });
   server.state = "uploaded";
   server.files = [];
@@ -910,4 +1008,13 @@ test("files that cannot be used are a list inside the alert, and a long name can
   const items = within(screen.getByRole("alert")).getAllByRole("listitem");
   assert.deepEqual(items.map((item) => item.textContent!.split(":")[0]), ["photo.png", "empty.csv"]);
   assert.equal(screen.getByText(long).title, long);
+});
+
+test("a rebuild in another currency says so, and shows each reading in its own", async () => {
+  server.currency = "USD";
+  await toRebuild(false, []);
+  screen.getByText("The currency changes from AED to USD.");
+  const [before, now] = within(screen.getByRole("table", { name: "Before and after the rebuild" })).getAllByRole("row")[1].querySelectorAll("data");
+  assert.match(before.textContent!, /^AED/);
+  assert.match(now.textContent!, /^USD/);
 });

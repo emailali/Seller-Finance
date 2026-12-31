@@ -17,6 +17,7 @@ from psycopg import Cursor
 from psycopg.rows import dict_row
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
+from app.currencies import AskedCurrency, CurrencyCode, shown_currency
 from app.errors import AppError
 from app.money import Money, MoneyInput, format_money
 from app.requests import RequestBody, not_blank, storable
@@ -77,14 +78,16 @@ class ExpenseFields(RequestBody):
 
 
 class NewExpense(ExpenseFields):
+    currency: CurrencyCode  # no default either
     treatment: Treatment  # no default, so it is never guessed
 
 
 class ChangedExpense(ExpenseFields):
-    """`treatment`, `vat_amount` and `note` keep their saved value when they are left out."""
+    """`treatment`, `vat_amount`, `note` and `currency` keep their saved value when they are left out."""
 
     version: int = Field(strict=True, ge=1, le=2**31 - 2)
     treatment: Treatment | None = None
+    currency: CurrencyCode | None = None
 
 
 class Reversal(RequestBody):
@@ -96,6 +99,7 @@ class Reversal(RequestBody):
 class Expense(BaseModel):
     id: UUID
     amount: Money
+    currency: str
     vat_amount: Money | None
     description: str
     date: date
@@ -119,11 +123,12 @@ class ExpenseTotals(BaseModel):
 
 
 class ExpenseList(BaseModel):
+    currency: str  # of every entry and total here
     expenses: list[Expense]
     totals: ExpenseTotals
 
 
-_COLUMNS = """id, amount, vat_amount, description, expense_date as date, category, note, treatment, reversal_of,
+_COLUMNS = """id, amount, currency, vat_amount, description, expense_date as date, category, note, treatment, reversal_of,
               expense_date > app.uae_today() as is_scheduled, version, created_at"""
 
 
@@ -146,6 +151,7 @@ def _create_hash(body: NewExpense) -> str:
     content = {
         "operation": "expense.create",
         "amount": format_money(body.amount),
+        "currency": body.currency,
         "vat_amount": None if body.vat_amount is None else format_money(body.vat_amount),
         "description": body.description,
         "date": body.date.isoformat(),
@@ -164,15 +170,17 @@ def list_expenses(
     member: CurrentMember,
     from_date: Annotated[BusinessDate | None, Query(alias="from")] = None,
     to_date: Annotated[BusinessDate | None, Query(alias="to")] = None,
+    currency: AskedCurrency = None,
 ) -> ExpenseList:
-    """Every live entry, newest first. `from` and `to` are inclusive and narrow the actual totals, not the list."""
+    """Every live entry in one currency, newest first. `from` and `to` are inclusive and narrow the actual totals, not the list."""
     if from_date and to_date and from_date > to_date:
         raise AppError("The first date must not be after the last date.", 422)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
         # The totals come from the same statement as the rows, so a save in between cannot make them disagree.
         # They are worked out before any future LIMIT, so they stay right when the list is paged.
+        shown = shown_currency(cursor, member.organization_id, currency)
         rows = cursor.execute(
-            """select id, amount, vat_amount, description, expense_date as date, category, note, treatment,
+            """select id, amount, currency, vat_amount, description, expense_date as date, category, note, treatment,
                       reversal_of, is_scheduled, version, created_at,
                       sum(amount) filter (where treatment = 'operating' and is_actual)
                         over () as actual_operating_total,
@@ -188,13 +196,14 @@ def list_expenses(
                         and expense_date >= coalesce(%s, '-infinity'::date)
                         and expense_date <= coalesce(%s, 'infinity'::date) as is_actual
                ) as asked
-               where organization_id = %s
+               where organization_id = %s and currency = %s
                order by created_at desc, id""",
-            [from_date, to_date, member.organization_id],
+            [from_date, to_date, member.organization_id, shown],
         ).fetchall()
     first = rows[0] if rows else {}
     totals = ExpenseTotals(**{name: first.get(name) or Decimal(0) for name in ExpenseTotals.model_fields})
     return ExpenseList(
+        currency=shown,
         expenses=[_expense(row) for row in rows],
         totals=totals,
     )
@@ -215,8 +224,8 @@ def create_expense(
         row = cursor.execute(
             f"""insert into app.expenses
                   (organization_id, amount, vat_amount, description, expense_date, category, note, treatment,
-                   idempotency_key, request_hash)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   currency, idempotency_key, request_hash)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 on conflict (organization_id, idempotency_key) do nothing
                 returning {_COLUMNS}""",
             [
@@ -228,6 +237,7 @@ def create_expense(
                 body.category,
                 body.note,
                 body.treatment,
+                body.currency,
                 idempotency_key,
                 request_hash,
             ],
@@ -263,7 +273,7 @@ def update_expense(expense_id: UUID, body: ChangedExpense, member: CurrentMember
         row = cursor.execute(
             f"""update app.expenses
                 set version = version + 1, amount = %s, vat_amount = %s, description = %s, expense_date = %s,
-                    category = %s, note = %s, treatment = %s
+                    category = %s, note = %s, treatment = %s, currency = %s
                 where organization_id = %s and id = %s and version = %s
                 returning {_COLUMNS}""",
             [
@@ -274,6 +284,7 @@ def update_expense(expense_id: UUID, body: ChangedExpense, member: CurrentMember
                 body.category,
                 note,
                 treatment,
+                body.currency or saved["currency"],
                 member.organization_id,
                 expense_id,
                 body.version,
@@ -358,9 +369,9 @@ def reverse_expense(
             raise AppError("The date of the reversal must be from the date of the entry up to today.", 422)
         row = cursor.execute(
             f"""insert into app.expenses
-                  (organization_id, amount, vat_amount, description, expense_date, category, treatment, reversal_of,
+                  (organization_id, amount, vat_amount, description, expense_date, category, treatment, currency, reversal_of,
                    idempotency_key, request_hash)
-                select organization_id, -amount, -vat_amount, description, %s, category, treatment, id, %s, %s
+                select organization_id, -amount, -vat_amount, description, %s, category, treatment, currency, id, %s, %s
                 from app.expenses
                 where organization_id = %s and id = %s
                 on conflict (organization_id, idempotency_key) do nothing
@@ -441,6 +452,7 @@ def _check_reversal_still_fits(cursor: Cursor[dict[str, Any]], organization_id: 
         raise AppError("The original entry already has another reversal.", 409)
     cancels = (
         reversal["amount"] == -original["amount"]
+        and reversal["currency"] == original["currency"]
         and (reversal["vat_amount"] is None) == (original["vat_amount"] is None)
         and (reversal["vat_amount"] or 0) == -(original["vat_amount"] or 0)
         and reversal["category"] == original["category"]

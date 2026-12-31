@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import { Card } from "@/components/shared/card";
 import { InfoTip } from "@/components/shared/info-tip";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatFilsTick, warnings } from "@/lib/analytics";
@@ -65,7 +65,7 @@ export function PayoutTrend({ points, areMonths, picked, onPick }: PointsProps) 
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Gross Sales and Net Payout</h2>
           <p className="text-xs text-muted-foreground">
-            AED by {unit} on which statements ended
+            <Currency /> by {unit} on which statements ended
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -171,7 +171,7 @@ function PointsTable({ points, picked, onPick }: Omit<PointsProps, "areMonths">)
   return (
     <div className="mt-4 stack-rows h-[21rem] overflow-auto rounded-lg border [&_tr]:@max-xl:px-3" tabIndex={0} role="region" aria-label="Figures by date">
       <table role="table" className="w-full text-sm">
-        <caption className="sr-only">Figures by date, in AED</caption>
+        <caption className="sr-only">Figures by date, in <Currency /></caption>
         <thead role="rowgroup" className="sticky top-0 z-10 bg-subtle text-xs">
           <tr role="row">
             {["Ended", ...AMOUNTS, "State"].map((name, index) => (

@@ -20,6 +20,7 @@ ENTRY = {
     "category": "Rent",
     "note": "",
     "treatment": "operating",
+    "currency": "AED",
 }
 ZERO_TOTALS = {
     "actual_operating_total": "0.00",
@@ -124,9 +125,9 @@ def someone_else_first(owner, entry: dict):
 
 REVERSE_SQL = """
 insert into app.expenses (organization_id, amount, vat_amount, description, expense_date, category, treatment,
-                          reversal_of, idempotency_key, request_hash)
+                          currency, reversal_of, idempotency_key, request_hash)
 select organization_id, -amount, -vat_amount, description, expense_date, category, treatment,
-       id, gen_random_uuid()::text, request_hash
+       currency, id, gen_random_uuid()::text, request_hash
 from app.expenses where id = %s"""
 DELETE_SQL = "update app.expenses set deleted_at = now(), version = version + 1 where id = %s"
 
@@ -135,7 +136,7 @@ DELETE_SQL = "update app.expenses set deleted_at = now(), version = version + 1 
 
 
 def test_empty_list(owner_browser):
-    assert owner_browser.get(PATH).json() == {"expenses": [], "totals": ZERO_TOTALS}
+    assert owner_browser.get(PATH).json() == {"currency": "AED", "expenses": [], "totals": ZERO_TOTALS}
 
 
 def test_create_and_list(owner_browser):
@@ -519,7 +520,7 @@ def test_delete_and_restore_keep_the_entry_and_its_history(owner, owner_browser,
     entry = create(owner_browser, vat_amount="50.00", note="Keep me", date=day(-40))
     colleague = join("accountant")
     deleted(colleague, entry)
-    assert owner_browser.get(PATH).json() == {"expenses": [], "totals": ZERO_TOTALS}
+    assert owner_browser.get(PATH).json() == {"currency": "AED", "expenses": [], "totals": ZERO_TOTALS}
     row = owner.execute(
         "select deleted_at is not null, deleted_by::text from app.expenses where id = %s", [entry["id"]]
     ).fetchone()
@@ -878,7 +879,7 @@ def test_another_organization_sees_and_changes_nothing(owner, browser, owner_bro
     stranger = browser()
     new_organization("Stranger", "stranger@example.com")
     stranger.sign_in("stranger@example.com")
-    assert stranger.get(PATH).json() == {"expenses": [], "totals": ZERO_TOTALS}
+    assert stranger.get(PATH).json() == {"currency": "AED", "expenses": [], "totals": ZERO_TOTALS}
     refused(put(stranger, entry, amount="1.00"), 404)
     for request in (delete, restore, reverse):
         refused(request(stranger, entry), 404)

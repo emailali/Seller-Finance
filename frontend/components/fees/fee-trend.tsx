@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AXIS_TICK, Legend, Tip } from "@/components/analytics/chart-parts";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { DEDUCTION_LABEL, formatFilsTick, formatPercent, isZero } from "@/lib/analytics";
 import { sumAmounts, toPlotFils } from "@/lib/money";
@@ -29,7 +29,7 @@ export function FeeTrend({ points, areMonths }: { points: Point[]; areMonths: bo
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Fees and Refunds over Time</h2>
-          <p className="text-xs text-muted-foreground">AED by {areMonths ? "month" : "day"} on which statements ended</p>
+          <p className="text-xs text-muted-foreground"><Currency /> by {areMonths ? "month" : "day"} on which statements ended</p>
         </div>
         <Segmented label="Fee trend view" value={view} onValueChange={setView} options={VIEWS} />
       </div>
@@ -71,7 +71,7 @@ export function FeeTrend({ points, areMonths }: { points: Point[]; areMonths: bo
       ) : (
         <div className="mt-4 max-h-72 overflow-auto rounded-lg border" tabIndex={0} role="region" aria-label="Fees by date">
           <table className="w-full text-sm max-[22rem]:text-xs">
-            <caption className="sr-only">Fees and refunds by date, in AED</caption>
+            <caption className="sr-only">Fees and refunds by date, in <Currency /></caption>
             <thead className="sticky top-0 bg-subtle text-xs">
               <tr>
                 {["Ended", "Fees", "Of sales", "Refunds"].map((name, place) => (

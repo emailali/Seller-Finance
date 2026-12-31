@@ -10,10 +10,12 @@ from typing import Any, get_args
 
 from app.analytics import Classification, DeductionKey, Health, InvoicedVat, NotCounted
 from app.balance import Balance
+from app.currencies import Found
 from app.decisions import Fate
 from app.engine import Status
 from app.flags import FlagKind, FlagTarget
 from app.identification import Needs, ReportProblem
+from app.inspect_worker import CURRENCIES
 from app.inspection import ColumnLook, Note, Problem
 from app.issues import IssueKind
 from app.leads import Marketplace as LeadMarketplace
@@ -37,6 +39,7 @@ CODES: dict[str, Any] = {
     "FILE_PROBLEMS": Problem,
     "REPORT_PROBLEMS": ReportProblem,
     "UPLOAD_NEEDS": Needs,
+    "CURRENCIES_FOUND": Found,
     "COLUMN_LOOKS": ColumnLook,
     "REPORT_TYPES": ReportType,
     "LINE_TYPES": LineType,
@@ -80,6 +83,11 @@ def typescript() -> str:
     for name, codes in CODES.items():
         lines = "".join(f"  {json.dumps(code)},\n" for code in get_args(codes))
         blocks.append(f"export const {name} = [\n{lines}] as const;\n")
+    codes = " ".join(CURRENCIES)
+    blocks.append(
+        "// Of ISO 4217, those that the app takes: with two decimals or none.\n"
+        f'export const CURRENCIES = {json.dumps(codes)}.split(" ");\n'
+    )
     report_fields = {
         kind: {"fields": list(dict.fromkeys(report.fields.values())), "needed": NEEDED[kind]}
         for kind, report in REPORTS.items()

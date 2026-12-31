@@ -12,7 +12,7 @@ const jetbrains = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["lati
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: { default: BRAND, template: `%s | ${BRAND}` },
-  description: "Reconcile Amazon.ae and Noon sales, fees and payouts in AED.",
+  description: "Reconcile Amazon.ae and Noon sales, fees and payouts, in the currency of your reports.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

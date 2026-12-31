@@ -93,7 +93,7 @@ None blocks the release. These were chosen on Days 11 to 26 and in the hardening
 - An order that is on no statement is "Awaiting payout" until a saved statement ends more than 30 days after the sale, and then "Unverified"
 - A sale posted from 2 days before to 90 days after the order date is an exact match. Outside of that it is a probable one
 - A row that names Noon inside an Amazon settlement is held, although the note in the owner's stress test calls it OK
-- AED is asked for when a report states no currency, and never assumed
+- A currency is asked for when a report states none, and never assumed
 - For overlapping days of one Noon account, Analytics adds up only the most detailed kind of report
 - The fee drag uses fees as printed. If Amazon's fees turn out to include VAT, that VAT is in it
 - Statements that were saved before Day 19 keep unknown VAT. Import them again to fill it in
@@ -165,6 +165,9 @@ All approved by the product owner on 2026-12-23.
 | D43 | A list of product costs has no day. The first cost of a product applies to every sale, and a different one from the day it is saved |
 | D44 | A negative amount on a delivered item is a partial refund, whatever its label. Noon's payments for lost and damaged stock, and corrections of them, are reimbursements, outside the contribution (D19) |
 | D45 | The shipment number (`awb_nr`) is kept. It names no person, and it ties a fee for a whole shipment to its product |
+| D46 | Asked for on 2026-12-31: any ISO 4217 currency with two decimals or none. A report has one currency, on its upload, and a member confirms it before anything is saved |
+| D47 | Every page and export shows one currency. Nothing is converted and two currencies are never added, because no report states an exchange rate |
+| D48 | A currency can be changed after saving. That changes the label of the whole report, no amount and no decision, and is in the audit log |
 
 ## Days 1 to 30
 
@@ -235,6 +238,8 @@ All approved by the product owner on 2026-12-23.
   code are all caught, four of them by tests that were added for them
 - [x] Many reports in one upload, asked for with a report and ten invented files on 2026-12-30 (D38 to D45). Its expected results are the first
   test in `tests/backend/test_noon_month.py`, and the live check uploads the same files. Migration 25
+- [x] Every currency, asked for on 2026-12-31 (D46 to D48): found in the files, confirmed or asked for, changed later, and never mixed.
+  `tests/backend/test_currencies.py`, `frontend/components/uploads/`, and `currencies` in the live check. Migration 26
 
 **Release**
 - [x] Day 28: security review, full CSP, load test (`SECURITY_REVIEW.md`)

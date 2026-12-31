@@ -115,10 +115,14 @@ class Report:
         return next(header for header, known in self.fields.items() if known == field)
 
 
+# "creditaed" and "creditusd" are both the credit
+_CURRENCY_AT_END = re.compile("(aed|usd|gbp|eur|sar|qar|kwd|bhd|omr|egp)$")
+
+
 def _in_one_word(header: str) -> tuple[str, str]:
     """For "orderid" and "penaltiesadj": with and without what `meaning` changes."""
     word = re.sub(r"[\W_]+", "", header.casefold())
-    return meaning(header).replace("-", "").removesuffix("aed"), word.removesuffix("aed") or word
+    return _CURRENCY_AT_END.sub("", meaning(header).replace("-", "")), _CURRENCY_AT_END.sub("", word) or word
 
 
 def _is_one_typo(one: str, other: str) -> bool:
@@ -782,11 +786,6 @@ def recognise(headers: list[str]) -> ReportType | None:
         if report.is_found_in(headers) and (kind not in COST_LISTS or is_cost_list(headers)):
             return kind
     return None
-
-
-def states_currency(kind: ReportType, headers: list[str]) -> bool:
-    """True also for a report that has no amounts."""
-    return bool(REPORTS[kind].found(headers).get("currency", True))
 
 
 def field_of(kind: ReportType, header: str) -> str | None:

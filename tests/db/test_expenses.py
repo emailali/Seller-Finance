@@ -36,7 +36,7 @@ def saved(connect, org_a):
         {"vat_amount": "-5"},
         {"category": "Food"},
         {"treatment": "maybe"},
-        {"currency": "USD"},
+        {"currency": "usd"},
         {"description": "   "},
         {"description": "x" * 201},
         {"note": "x" * 501},

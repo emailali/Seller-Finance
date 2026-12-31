@@ -35,6 +35,7 @@ from app.analytics import (
 )
 from app.balance import Balance
 from app.cells import key
+from app.currencies import AskedCurrency, of_currency, shown_currency
 from app.engine import SavedLine
 from app.errors import AppError
 from app.expenses import BusinessDate
@@ -157,6 +158,7 @@ class Strip(BaseModel):
 class Orders(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     strip: Strip
     items: list[OrderItem]
     total: int  # that fit the filters
@@ -222,6 +224,7 @@ class HeldRowOfOrder(BaseModel):
 
 
 class OrderDetail(BaseModel):
+    currency: str  # of every amount here
     marketplace: Marketplace
     account: str
     order_ref: str
@@ -600,10 +603,13 @@ _PLAIN = "lower(translate({}::text, '-_', ''))"
 
 
 class _Loader:
-    def __init__(self, cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: MarketplaceFilter) -> None:
+    def __init__(
+        self, cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: MarketplaceFilter, currency: str
+    ) -> None:
         self._cursor = cursor
+        self._currency = currency
         self._organization = organization_id
-        everything = load_sources(cursor, organization_id, marketplace)
+        everything = load_sources(cursor, organization_id, marketplace, currency)
         choose(everything)
         self.sources = {source.id: source for source in everything if source.id and source.counts}
         self.accounts: dict[UUID, tuple[Marketplace, str]] = {
@@ -616,7 +622,9 @@ class _Loader:
         }
 
     def _ask(self, query: str, **values: Any) -> list[dict[str, Any]]:
-        return self._cursor.execute(query, values | {"organization": self._organization}).fetchall()
+        return self._cursor.execute(
+            query, values | {"organization": self._organization, "currency": self._currency}
+        ).fetchall()
 
     def refs_in(self, start: date, end: date, in_range: set[UUID]) -> list[str]:
         """The order numbers that have anything to do with the range."""
@@ -630,9 +638,11 @@ class _Loader:
                 union select {_PLAIN.format("order_ref")} from app.order_lines
                 where organization_id = %(organization)s and superseded_at is null
                   and marketplace_account_id = any(%(accounts)s) and sold_on between %(start)s and %(end)s
+                  and {of_currency("order_lines")}
                 union select {_PLAIN.format("order_ref")} from app.side_records
                 where organization_id = %(organization)s and superseded_at is null and order_ref is not null
-                  and marketplace_account_id = any(%(accounts)s) and happened_on between %(start)s and %(end)s""",
+                  and marketplace_account_id = any(%(accounts)s) and happened_on between %(start)s and %(end)s
+                  and {of_currency("side_records")}""",
             statements=list(in_range), accounts=list(self.accounts), start=start, end=end,
         )  # fmt: skip
         return [row["ref"] for row in rows]
@@ -646,6 +656,7 @@ class _Loader:
                   discount_amount as discount
                 from app.order_lines where organization_id = %(organization)s and superseded_at is null
                   and marketplace_account_id = any(%(accounts)s) and {_PLAIN.format("order_ref")} = any(%(refs)s)
+                  and {of_currency("order_lines")}
                 order by order_ref, marketplace_sku, sold_on, id""",
             **asked,
         )
@@ -698,6 +709,7 @@ class _Loader:
                   happened_on, amount
                 from app.side_records where organization_id = %(organization)s and superseded_at is null
                   and marketplace_account_id = any(%(accounts)s) and {_PLAIN.format("order_ref")} = any(%(refs)s)
+                  and {of_currency("side_records")}
                 order by order_ref, happened_on, id""",
             **asked,
         )
@@ -756,11 +768,12 @@ class _Loader:
 
     def lists(self, start: date, end: date) -> list[ListTotal]:
         rows = self._ask(
-            """select kind, state, count(*) as rows, coalesce(sum(amount), 0) as amount,
+            f"""select kind, state, count(*) as rows, coalesce(sum(amount), 0) as amount,
                  count(*) filter (where amount is null) as rows_without_amount
                from app.side_records where organization_id = %(organization)s and superseded_at is null
                  and kind not in ('statement_total', 'balance', 'stock_count')
                  and marketplace_account_id = any(%(accounts)s)
+                 and {of_currency("side_records")}
                  and (state = 'pending' or happened_on between %(start)s and %(end)s)
                group by 1, 2""",
             accounts=list(self.accounts), start=start, end=end,
@@ -792,13 +805,14 @@ def orders_of_range(
     cursor: Cursor[dict[str, Any]],
     organization_id: UUID,
     marketplace: MarketplaceFilter,
+    currency: str,
     start: date,
     end: date,
     *,
     filled: bool = False,
 ) -> OrdersOfRange:
     """`filled` also works out the figures of the statements in the range."""
-    loader = _Loader(cursor, organization_id, marketplace)
+    loader = _Loader(cursor, organization_id, marketplace, currency)
     in_range = {name for name, source in loader.sources.items() if start <= source.end <= end}
     if filled:
         fill(cursor, organization_id, [loader.sources[one] for one in in_range])
@@ -817,6 +831,7 @@ def list_orders(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
     stage: Stage | None = None,
     match: Match | None = None,
     statement_id: UUID | None = None,
@@ -826,7 +841,8 @@ def list_orders(
     """The newest items first. The strip is for the whole range, and the filters are for the list only."""
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        orders = orders_of_range(cursor, member.organization_id, marketplace, from_date, to_date)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        orders = orders_of_range(cursor, member.organization_id, marketplace, shown, from_date, to_date)
     items = [orders.view.show(item) for item in orders.found]
     wanted = q.strip().casefold()
     chosen = [
@@ -844,6 +860,7 @@ def list_orders(
     return Orders(
         period=Range(from_=from_date, to=to_date),
         marketplace=marketplace,
+        currency=shown,
         strip=strip_of(items, orders.without_order, orders.lists),
         items=chosen[offset : offset + PAGE],
         total=len(chosen),
@@ -852,11 +869,12 @@ def list_orders(
 
 
 @router.get("/orders/{account_id}/{order_ref}")
-def get_order(account_id: UUID, order_ref: str, member: CurrentMember) -> OrderDetail:
+def get_order(account_id: UUID, order_ref: str, member: CurrentMember, currency: AskedCurrency = None) -> OrderDetail:
     """Everything that is saved about one order, step by step."""
     ref = plain(order_ref)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        loader = _Loader(cursor, member.organization_id, "all")
+        shown = shown_currency(cursor, member.organization_id, currency)
+        loader = _Loader(cursor, member.organization_id, "all", shown)
         items = [item for item in loader.items([ref]) if item.account_id == account_id] if ref else []
         if not items:
             raise AppError("This order was not found.", 404)
@@ -865,10 +883,11 @@ def get_order(account_id: UUID, order_ref: str, member: CurrentMember) -> OrderD
         fill(cursor, member.organization_id, sources)
         records = cursor.execute(
             f"""select kind, state, status_text, record_ref, marketplace_sku as sku, label, happened_on, amount
-                from app.side_records where organization_id = %s and marketplace_account_id = %s
-                  and superseded_at is null and {_PLAIN.format("order_ref")} = %s
+                from app.side_records where organization_id = %(organization)s
+                  and marketplace_account_id = %(account)s and {of_currency("side_records")}
+                  and superseded_at is null and {_PLAIN.format("order_ref")} = %(ref)s
                 order by happened_on, id limit 200""",
-            [member.organization_id, account_id, ref],
+            {"organization": member.organization_id, "account": account_id, "ref": ref, "currency": shown},
         ).fetchall()
         held = cursor.execute(
             f"""select file.upload_batch_id as upload_id, held.reason, held.fee_name as label,
@@ -889,6 +908,7 @@ def get_order(account_id: UUID, order_ref: str, member: CurrentMember) -> OrderD
         amounts = {one: sum((item.amount(only={one}) for item in items), ZERO) for one in used}
     marketplace, account = loader.accounts[account_id]
     return OrderDetail(
+        currency=shown,
         marketplace=marketplace,
         account=account,
         order_ref=items[0].order_ref,

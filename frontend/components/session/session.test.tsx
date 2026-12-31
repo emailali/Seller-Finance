@@ -78,11 +78,13 @@ class Server {
     }
     const saved = {
       id: "e1", amount: "10.00", vat_amount: null, date: todayInUae(), category: "Rent", note: "",
-      treatment: "operating", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
+      treatment: "operating", currency: "AED", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
       description: `Rent of ${this.session.active}`,
     };
+    if (call === "GET /v1/currencies")
+      return json(200, { current: "AED", saved: [{ currency: "AED", reports: 0, expenses: 1 }] });
     if (call === "GET /v1/expenses")
-      return json(200, { expenses: [saved], totals: {
+      return json(200, { currency: "AED", expenses: [saved], totals: {
         actual_operating_total: "10.00", actual_excluded_inventory_total: "0.00",
         upcoming_operating_total: "0.00", upcoming_excluded_inventory_total: "0.00",
       } });

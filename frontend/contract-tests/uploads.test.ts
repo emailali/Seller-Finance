@@ -9,7 +9,9 @@ import { sumAmounts } from "@/lib/money";
 import type { Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newKey, newOwner, ORIGIN } from "./browser";
 
-const UPLOAD = ["created_at", "failure_code", "files", "id", "report_type", "state"];
+const UPLOAD = [
+  "created_at", "currency", "currency_found", "currency_note", "currency_note_is_unread", "failure_code", "files", "id", "report_type", "state",
+];
 const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "refused_code", "sha256", "size_bytes"];
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
 const UNKNOWN = "00000000-0000-4000-8000-000000000000";
@@ -175,12 +177,12 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.deepEqual(preview.dropped_columns[0].headers, ["buyer-name"]);
   assert.deepEqual([preview.missing_columns, preview.unused_sheets], [[], []]);
   const fingerprint = preview.preview_fingerprint ?? "";
-  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1", {}));
-  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1", {}));
-  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", {}));
+  await owner.refused(409, /not the preview/, (api) => api.confirmUpload(id, "0".repeat(64), "confirm-contract-1", { currency: "AED" }));
+  await owner.refused(422, /./, (api) => api.confirmUpload(id, "nonsense", "confirm-contract-1", { currency: "AED" }));
+  const result = await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", { currency: "AED" }));
   assert.equal(checkWire(result.upload).state, "processed");
   assert.deepEqual([result.converted, result.held_for_review], [preview.converted, preview.held_for_review]);
-  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", {})), result);
+  assert.deepEqual(await owner.run((api) => api.confirmUpload(id, fingerprint, "confirm-contract-1", { currency: "AED" })), result);
   assert.deepEqual(await owner.run((api) => api.uploadResult(id)), result);
 
   // By hand: the same types and the same rules on both sides of the wire
@@ -196,7 +198,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   assert.equal(unclear.upload.state, "validated");
   assert.equal(unclear.converted.statements[0].balance, "not_possible");
   const newer = await owner.run((api) => api.previewUpload(unclear.upload.id));
-  assert.deepEqual(newer.replaces.statements, [{ statement_ref: "S-1", lines: 1, total: "100.00" }]);
+  assert.deepEqual(newer.replaces.statements, [{ statement_ref: "S-1", lines: 1, total: "100.00", currency: "AED" }]);
   assert.equal(newer.rebuild, null);
   assert.deepEqual(newer.decisions.map((item) => [item.fate, item.classification]), [["kept", "commission"]]);
   await owner.run((api) => api.cancelUpload(unclear.upload.id));
@@ -207,7 +209,7 @@ test("rows are read, shown and saved after a confirmation", async () => {
   const again = await owner.run((api) => api.previewUpload(second.id));
   assert.deepEqual([again.rebuild?.replaced_uploads, again.rebuild?.changes_nothing], [[id], true]);
   await owner.refused(409, /exactly as before/, (api) =>
-    api.confirmUpload(again.upload.id, again.preview_fingerprint ?? "", "confirm-contract-2", {}));
+    api.confirmUpload(again.upload.id, again.preview_fingerprint ?? "", "confirm-contract-2", { currency: "AED" }));
   await owner.run((api) => api.cancelUpload(again.upload.id));
 });
 
@@ -241,7 +243,7 @@ test("columns are matched once, a label is named, and a saved file can be replac
   const preview = await previewed(id);
   assert.deepEqual([preview.rows.converted, preview.can_repeat, preview.dropped_columns[0].headers], [1, false, ["Qux"]]);
   assert.doesNotMatch(JSON.stringify(preview), /Fatima/);
-  await other.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), {}));
+  await other.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), { currency: "AED" }));
 
   const { id: second } = await opened(text);
   const known = await other.run((api) => api.identifyUpload(second, { accountId: account.id }));
@@ -249,7 +251,7 @@ test("columns are matched once, a label is named, and a saved file can be replac
   await other.run((api) => api.identifyUpload(second, { accountId: account.id, currency: "AED", replace: true }));
   const again = await previewed(second);
   assert.deepEqual([again.can_repeat, again.rebuild?.changes_nothing, again.rebuild?.replaced_uploads], [true, true, [id]]);
-  const saved = await other.run((api) => api.confirmUpload(second, again.preview_fingerprint!, newKey(), { rebuildAnyway: true }));
+  const saved = await other.run((api) => api.confirmUpload(second, again.preview_fingerprint!, newKey(), { currency: "AED", rebuildAnyway: true }));
   assert.equal(saved.upload.state, "processed");
 
   const cells = ["S-9", "2026-01-01", "2026-01-14", "2026-01-16", "", "AED", "Order", "404-9", "ItemPrice", "Never seen", "-12.50", "2026-01-05", "CUP", "", ""];
@@ -259,7 +261,7 @@ test("columns are matched once, a label is named, and a saved file can be replac
   const label = "Order / ItemPrice / Never seen";
   assert.deepEqual(shown.converted.unmapped_labels, [{ label, rows: 1, amount: "-12.50" }]);
   assert.deepEqual(shown.converted.totals, [{ line_type: "unmapped", lines: 1, amount: "-12.50" }]);
-  await other.run((api) => api.confirmUpload(third, shown.preview_fingerprint!, newKey(), { labels: [{ label, classification: "commission" }] }));
+  await other.run((api) => api.confirmUpload(third, shown.preview_fingerprint!, newKey(), { currency: "AED", labels: [{ label, classification: "commission" }] }));
   const { waiting, decided, rows } = await other.run((api) => api.heldRows(third));
   assert.deepEqual([waiting, decided, rows[0].decision?.classification, rows[0].decision?.amount], [0, 1, "commission", "-12.50"]);
 });
@@ -332,14 +334,14 @@ test("orders, a list and a file that is set aside", async () => {
   assert.deepEqual(preview.converted.side_records, [
     { kind: "refund", state: "unknown", rows: 1, amount: "-40.00", rows_without_amount: 0 },
   ]);
-  await owner.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), {}));
+  await owner.run((api) => api.confirmUpload(id, preview.preview_fingerprint!, newKey(), { currency: "AED" }));
 
   const after = await owner.run((api) => api.listOrders({ ...january, stage: "refund_pending", search: item.order_ref }));
   assert.deepEqual([after?.total, after?.items[0].stage_reason, after?.strip.net_payout], [1, "refund_status_unknown", "100.00"]);
-  const detail = await owner.run((api) => api.getOrder(item.account_id, item.order_ref));
+  const detail = await owner.run((api) => api.getOrder(item.account_id, item.order_ref, "AED"));
   assert.deepEqual(detail.records.map((row) => [row.status_text, row.amount]), [["Teleported", "-40.00"]]);
   assert.equal(detail.items[0].net_total, "100.00");
-  await owner.refused(404, /not found/, (api) => api.getOrder(UNKNOWN, item.order_ref));
+  await owner.refused(404, /not found/, (api) => api.getOrder(UNKNOWN, item.order_ref, "AED"));
 });
 
 test("a payout is confirmed at the bank, and taken back", async () => {
@@ -352,16 +354,16 @@ test("a payout is confirmed at the bank, and taken back", async () => {
   assert.deepEqual([row.state, row.report_check, row.confirmation], ["waiting", "failed", null]);
   assert.deepEqual([page.totals.received, page.totals.waiting_amount], [null, "88.00"]);
 
-  await owner.refused(409, /./, (api) => api.confirmPayout({ ...row, expected: "87.00" }, "80.00", "2026-01-17"));
-  await owner.refused(422, /./, (api) => api.confirmPayout(row, "80.001", "2026-01-17"));
-  await owner.refused(404, /./, (api) => api.confirmPayout({ ...row, payout_ref: "S-9" }, "80.00", "2026-01-17"));
-  const said = await owner.run((api) => api.confirmPayout(row, "80.00", "2026-01-17"));
+  await owner.refused(409, /./, (api) => api.confirmPayout({ ...row, expected: "87.00" }, "80.00", "2026-01-17", "AED"));
+  await owner.refused(422, /./, (api) => api.confirmPayout(row, "80.001", "2026-01-17", "AED"));
+  await owner.refused(404, /./, (api) => api.confirmPayout({ ...row, payout_ref: "S-9" }, "80.00", "2026-01-17", "AED"));
+  const said = await owner.run((api) => api.confirmPayout(row, "80.00", "2026-01-17", "AED"));
   assert.deepEqual([said.state, said.confirmation?.difference], ["differs", "-8.00"]);
   const flags = await owner.run((api) => api.listAdvisorFlags(january));
   assert.equal(flags?.find((flag) => flag.kind === "bank_mismatch")?.target, "payouts");
   assert.equal((await owner.run((api) => api.getAnalytics(january)))?.figures.net_payout.amount, "100.00");
 
-  await owner.run((api) => api.takeBackPayout(said));
+  await owner.run((api) => api.takeBackPayout(said, "AED"));
   const after = await owner.run((api) => api.getPayouts(january));
   assert.deepEqual([after?.payouts[0].state, after?.payouts[0].taken_back.length], ["waiting", 1]);
 });
@@ -389,11 +391,11 @@ test("a unit cost is saved, corrected and taken back", async () => {
   // Without an orders export nobody knows how many pieces were sold, so no result is worked out
   assert.deepEqual([product.listings[0].sku, product.items_without_quantity, product.contribution_after_product_costs], ["CUP", 1, null]);
   const [code] = product.listings;
-  const cost = await owner.run((api) => api.saveCost(code, "40.00", "2026-01-01", null));
+  const cost = await owner.run((api) => api.saveCost(code, "40.00", "2026-01-01", null, "AED"));
   assert.deepEqual([cost.unit_cost, cost.effective_from], ["40.00", "2026-01-01"]);
-  await owner.refused(409, /./, (api) => api.saveCost(code, "41.00", "2026-01-01", null));
-  await owner.refused(422, /./, (api) => api.saveCost(code, "-1.00", "2026-01-02", null));
-  const corrected = await owner.run((api) => api.saveCost(code, "41.00", "2026-01-01", cost.id));
+  await owner.refused(409, /./, (api) => api.saveCost(code, "41.00", "2026-01-01", null, "AED"));
+  await owner.refused(422, /./, (api) => api.saveCost(code, "-1.00", "2026-01-02", null, "AED"));
+  const corrected = await owner.run((api) => api.saveCost(code, "41.00", "2026-01-01", cost.id, "AED"));
   const [now] = (await owner.run((api) => api.getProducts(january)))?.products ?? [];
   assert.deepEqual([now.costs.map((one) => one.unit_cost), now.cost_state], [["41.00"], "no_quantity"]);
   await owner.run((api) => api.takeBackCost(corrected.id));
@@ -484,4 +486,36 @@ test("a browser may send a file, and only from the app", async () => {
   });
   assert.equal((await ask(ORIGIN)).headers.get("access-control-allow-origin"), ORIGIN);
   assert.equal((await ask("https://evil.example")).headers.get("access-control-allow-origin"), null);
+});
+
+test("the currency of a saved report is changed once, and its money moves to other pages", async () => {
+  const person = await newOwner();
+  const account = await person.run((api) => api.addMarketplaceAccount("amazon_ae", "Shop in pounds"));
+  const cells = ["S-1", "2026-01-01", "2026-01-14", "2026-01-16", "", "GBP", "Order", "404-1", "ItemPrice", "Principal", "100.00", "2026-01-05",
+    "", "CUP", ""].join("\t");
+  const { id } = await person.run((api) => api.startUpload());
+  await person.run((api) => api.addUploadFile(id, csv(`${SETTLEMENT}\n${cells}`), "csv"));
+  await person.run((api) => api.inspectUpload(id));
+  const found = await person.run((api) => api.identifyUpload(id, { accountId: account.id }));
+  assert.deepEqual([found.needs, found.currency, found.currency_found?.found], [null, "GBP", "clear"]);
+  await person.run((api) => api.mapUpload(id));
+  await person.run((api) => api.validateUpload(id));
+  const { preview_fingerprint: print, currency } = await person.run((api) => api.previewUpload(id));
+  assert.equal(currency, "GBP");
+  await person.refused(409, /Confirm this currency/, (api) => api.confirmUpload(id, print!, newKey(), {}));
+  await person.run((api) => api.confirmUpload(id, print!, newKey(), { currency: "GBP" }));
+
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const payout = async (code?: string) => {
+    const page = await person.run((api) => api.getAnalytics({ ...january, currency: code }));
+    return [page?.currency, page?.figures.net_payout.amount];
+  };
+  assert.deepEqual(await payout(), ["GBP", "100.00"], "the pages open in what was saved last");
+  await person.refused(409, /changed this currency meanwhile/, (api) => api.changeCurrency(id, "EUR", "USD"));
+  assert.equal(checkWire(await person.run((api) => api.changeCurrency(id, "EUR", "GBP"))).currency, "EUR");
+  await person.run((api) => api.changeCurrency(id, "EUR", "GBP")); // a retry changes nothing
+  assert.deepEqual([await payout("EUR"), await payout("GBP")], [["EUR", "100.00"], ["GBP", "0.00"]]);
+  assert.deepEqual(await person.run((api) => api.getCurrencies()), {
+    current: "EUR", saved: [{ currency: "EUR", reports: 1, expenses: 0 }],
+  });
 });

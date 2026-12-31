@@ -6,7 +6,7 @@ decisions made (D1 to D12) and what is still open.
 ## Scope
 
 Approved for v1: sellers upload Amazon.ae and Noon statement files, and the app reconciles sales, fees,
-refunds and payouts in AED. Off-platform expenses are entered by hand.
+refunds and payouts. Every page shows one currency at a time, and nothing is converted. Off-platform expenses are entered by hand.
 
 Not in v1: Stripe, Amazon SP-API, Amazon Ads API and Noon API.
 
@@ -140,8 +140,13 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   no rows at all, and more than 1,000 statements. Its raw files are deleted. A wrong marketplace account does not end it.
 - **Nothing to save:** if no row was converted, Confirm answers 409 and the upload stays open. A cancelled upload, or an old import that saved no
   row, never blocks the same file.
-- **No currency:** Identify answers `needs: "currency"` and settles nothing, until it gets `currency: "AED"` from the member. The answer is kept
-  in `upload_batches.member_currency`.
+- **Currency** (`backend/app/currencies.py`): Identify looks for it in headers, cells and notes. If the files name none, name several, or say it
+  unclearly, it answers `needs: "currency"` with what it found, and settles nothing until the member says a code. That answer is kept in
+  `upload_batches.member_currency`. Confirm always needs `currency`, and answers 409 if it is not the one of the preview.
+- **Changing it later:** `PUT /v1/uploads/{id}/currency` with `{ currency, instead_of }` changes one field of the upload and no amount, so the report
+  leaves the pages of the old currency and counts once in the new one. The audit log keeps both codes.
+- **Reports:** each takes `currency` and answers with the one it shows. Without it, that is the currency of what was saved last.
+  `GET /v1/currencies` lists those in use.
 - **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.
 - **Other layouts of a known report** are held to one rule: the same figures, and no row held. `tests/backend/test_layout_drift.py` writes the two
   sample reports of the product owner in 80 other ways (order and names of columns, dates, amounts, signs, separators, encodings, Excel

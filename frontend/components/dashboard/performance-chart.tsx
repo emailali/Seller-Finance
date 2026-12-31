@@ -11,6 +11,7 @@ import { InfoTip } from "@/components/shared/info-tip";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatFilsTick } from "@/lib/analytics";
+import { Currency } from "@/components/shared/money";
 import { toPlotFils } from "@/lib/money";
 import { formatDay, formatPeriod } from "@/lib/period";
 import type { OverviewPoint } from "@/lib/types";
@@ -58,7 +59,7 @@ export default function PerformanceChart({ points, areMonths }: { points: Overvi
         <div>
           <h2 id={`${id}-title`} className="font-semibold">Sales, Marketplace Costs and Contribution</h2>
           <p className="text-xs text-muted-foreground">
-            AED without VAT, by {areMonths ? "month" : "day"} on which statements ended
+            <Currency /> without VAT, by {areMonths ? "month" : "day"} on which statements ended
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -139,7 +140,7 @@ function PointsTable({ points, shown }: { points: OverviewPoint[]; shown: { key:
   return (
     <div className="mt-4 stack-rows max-h-72 overflow-auto rounded-lg border [&_tr]:@max-xl:px-3" tabIndex={0} role="region" aria-label="Figures by statement date">
       <table role="table" className="w-full text-sm">
-        <caption className="sr-only">Figures by statement date in AED</caption>
+        <caption className="sr-only">Figures by statement date in <Currency /></caption>
         <thead role="rowgroup" className="sticky top-0 bg-subtle text-xs">
           <tr role="row">
             <th role="columnheader" scope="col" className="px-3 py-2 text-left font-medium">Ended</th>

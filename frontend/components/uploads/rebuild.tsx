@@ -2,7 +2,7 @@
 
 import { TriangleAlert } from "lucide-react";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { InCurrency, Money, useCurrency } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { CLASSIFICATION_LABEL } from "@/lib/analytics";
@@ -14,10 +14,17 @@ const PARTS = [["Converted", "converted"], ["Waiting for review", "waiting"], ["
 
 /** The earlier reading of the same file next to the new one. */
 export function RebuildCard({ rebuild, isDone }: { rebuild: Rebuild; isDone: boolean }) {
+  const now = useCurrency();
+  const { prior_currencies: before } = rebuild;
+  const moved = before.some((code) => code !== now);
+  /** Amounts of two currencies are no sum. */
+  const isMixed = before.length > 1;
   const cell = (side: RebuildSide, part: (typeof PARTS)[number][1]) => (
     <>
       <span className="block">{formatCount(side[`${part}_rows`])}</span>
-      <span className="block text-xs text-muted-foreground"><Money value={side[`${part}_amount`]} /></span>
+      <span className="block text-xs text-muted-foreground">
+        {side === rebuild.prior && isMixed ? "In two currencies" : <Money value={side[`${part}_amount`]} />}
+      </span>
     </>
   );
   return (
@@ -36,11 +43,17 @@ export function RebuildCard({ rebuild, isDone }: { rebuild: Rebuild; isDone: boo
             ? "The app reads it exactly as before, so replacing it would change no figure."
             : "Saving puts this reading in the place of the earlier one, so nothing counts twice. The earlier one stays in the history."}
       </p>
+      {moved && now && (
+        <p className="mb-3 text-sm">
+          <strong className="font-medium">The currency changes from {before.join(" and ")} to {now}.</strong> Nothing is converted, and an
+          amount that was typed by hand in another currency is not carried over.
+        </p>
+      )}
       <Table
         caption="Before and after the rebuild" rows={[...PARTS]}
         columns={[
           { header: "Rows", cell: ([label]) => label },
-          { header: "Before", cell: ([, part]) => cell(rebuild.prior, part), isNumber: true },
+          { header: "Before", cell: ([, part]) => <InCurrency code={before[0] ?? now}>{cell(rebuild.prior, part)}</InCurrency>, isNumber: true },
           { header: isDone ? "After" : "Now", cell: ([, part]) => cell(rebuild.rebuilt, part), isNumber: true },
         ]}
       />

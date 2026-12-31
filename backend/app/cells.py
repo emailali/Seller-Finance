@@ -1,12 +1,12 @@
 """Turns a cell into an amount, a date or a reference. What is unclear raises Unreadable and is never guessed."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal
 from zoneinfo import ZoneInfo
 
-from app.inspect_worker import NO_LETTER, UNSOLVED, words
+from app.inspect_worker import MONEY_MARK, NO_LETTER, UNSOLVED, currencies_in, words
 from app.inspection import Cell, Number
 
 UAE = ZoneInfo("Asia/Dubai")
@@ -16,6 +16,10 @@ class Unreadable(Exception):
     """The cell is filled, and its meaning is not certain."""
 
 
+class OtherCurrency(Unreadable):
+    """The amount names a currency that its upload does not have. The first argument is what is printed."""
+
+
 # Thousands commas or spaces are fine if they are in the right places.
 _AMOUNT = re.compile(r"([0-9]{1,3}(,[0-9]{3})+|[0-9]{1,3}( [0-9]{3})+|[0-9]+)(\.[0-9]*)?|\.[0-9]+", re.ASCII)
 # A decimal comma is read only where it can be nothing else: 1.250,00 and 12,50, and never 1,250.
@@ -23,7 +27,6 @@ _DECIMAL_COMMA = re.compile(r"([0-9]{1,3}(\.[0-9]{3})+|[0-9]+),[0-9]{1,2}", re.A
 _BLANKS = {"-", "--", "\u2013", "\u2014", "n/a", "na", "#n/a", "nil", "null", "none", "nan"}
 # Other ways to write the same amount: Arabic digits and points, and the longer minus signs
 _SAME_SIGNS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬\u2212\u2013", "0123456789.,--")
-_CURRENCY = re.compile(r"(?<![^\W\d_])(?:AED|DHS?)(?![^\W\d_])\.?|د\.إ\.?", re.IGNORECASE)  # also AED12.50
 _EXCEL_NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?", re.ASCII)
 _EXPONENT = re.compile(r"[0-9](\.[0-9]+)?[eE][+-]?[0-9]{1,2}", re.ASCII)  # 1.2E+3
 _EXCEL_PRECISION = Context(prec=15, rounding=ROUND_HALF_UP)
@@ -47,9 +50,9 @@ def _excel_number(cell: Number) -> Decimal:
     return _EXCEL_PRECISION.create_decimal(text)
 
 
-def amount(cell: Cell) -> Decimal | None:
+def amount(cell: Cell, currencies: Collection[str] | None = None) -> Decimal | None:
     """None for an empty cell. The database keeps four decimals, so an unrounded result of a formula is rounded to
-    them."""
+    them. With `currencies`, an amount that names another one is not read."""
     text = text_of(cell)
     if is_empty(cell):
         return None
@@ -57,6 +60,10 @@ def amount(cell: Cell) -> Decimal | None:
         value = _excel_number(cell)
     else:
         value = _printed_amount(text)
+        if currencies is not None and (mark := MONEY_MARK.search(text)):
+            meant = currencies_in(mark.group())
+            if meant and not set(meant) & set(currencies):
+                raise OtherCurrency(mark.group().strip())
     if abs(value) >= _LARGEST:
         raise Unreadable
     return value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
@@ -66,7 +73,7 @@ def _printed_amount(text: str) -> Decimal:
     """1,200.00 also as AED 1,200.00, and minus 12.50 as -12.50, 12.50-, (12.50) or 12.50 DR. One sign only."""
     if len(text) > 40:
         raise Unreadable
-    text, currencies = _CURRENCY.subn("", text.translate(_SAME_SIGNS))
+    text, currencies = MONEY_MARK.subn("", text.translate(_SAME_SIGNS))
     text = text.strip()
     is_negative = False
     if side := re.fullmatch(r"([0-9].*?) ?([CD]R)\.?", text, re.IGNORECASE):

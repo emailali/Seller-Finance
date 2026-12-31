@@ -7,6 +7,7 @@ import { useCallback } from "react";
 import { useExpenses } from "@/components/expenses/expense-provider";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
+import { InCurrency } from "@/components/shared/money";
 import { NoStatements } from "@/components/shared/no-statements";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
@@ -30,11 +31,11 @@ const Skeleton = ({ className }: { className?: string }) => (
 );
 
 export function Overview() {
-  const { period: { from, to }, marketplace } = useFilters();
-  const { entries, loadError, periodTotals } = useExpenses();
+  const { period: { from, to }, marketplace, asked: currency } = useFilters();
+  const { entries, loadError, periodTotals, currency: expensesIn } = useExpenses();
   const load = useCallback(
-    () => api.getOverview({ from, to, marketplace }),
-    [from, to, marketplace],
+    () => api.getOverview({ from, to, marketplace, currency }),
+    [from, to, marketplace, currency],
   );
   const { data, error, loading, retry } = useAsync(load);
 
@@ -59,7 +60,7 @@ export function Overview() {
     );
 
   // The earlier report stays up while a new one loads, so its dates can differ from the selected ones.
-  const sameDates = !data || (data.period.from === from && data.period.to === to);
+  const sameDates = !data || (data.period.from === from && data.period.to === to && data.currency === expensesIn);
   const actual = periodTotals && sameDates && !loadError ? periodTotals.actual_operating_total : null;
   const expenseCard = (
     <KpiCard
@@ -94,60 +95,62 @@ export function Overview() {
     value: metric, status: metric.status, notes: metric.reasons.map((reason) => reasonText(reason, data)),
   });
   return (
-    <div aria-busy={loading} className={cn("space-y-4 transition-opacity", loading && "opacity-60")}>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <p role="status">
-          <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}
-          {data.statements > 0 && !data.is_sample && (
-            <>, from <span className="num">{formatCount(data.statements)}</span> saved {data.statements === 1 ? "statement" : "statements"}</>
-          )}
-          {loading && ". Updating…"}
-        </p>
-        {data.is_sample ? (
-          <p className="inline-flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 font-medium text-foreground">
-            <FlaskConical className="size-3.5" aria-hidden /> Sample data, not your real figures
+    <InCurrency code={data.currency}>
+      <div aria-busy={loading} className={cn("space-y-4 transition-opacity", loading && "opacity-60")}>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <p role="status">
+            <span className="num">{formatPeriod(data.period)}</span>, {MARKETPLACE_LABEL[data.marketplace]}, in {data.currency}
+            {data.statements > 0 && !data.is_sample && (
+              <>, from <span className="num">{formatCount(data.statements)}</span> saved {data.statements === 1 ? "statement" : "statements"}</>
+            )}
+            {loading && ". Updating…"}
           </p>
-        ) : (
-          <Link href="/analytics" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
-            Every step in Analytics <ArrowRight className="size-3.5" aria-hidden />
-          </Link>
-        )}
-      </div>
-
-      {data.statements === 0 ? (
-        <div className="grid gap-4 xl:grid-cols-4">
-          <div className="xl:col-span-3 [&>section]:h-full"><NoStatements latest={data.latest_statement_on} /></div>
-          {expenseCard}
+          {data.is_sample ? (
+            <p className="inline-flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 font-medium text-foreground">
+              <FlaskConical className="size-3.5" aria-hidden /> Sample data, not your real figures
+            </p>
+          ) : (
+            <Link href="/analytics" className="inline-flex min-h-6 items-center gap-1 font-medium text-primary-ink underline-offset-4 hover:underline">
+              Every step in Analytics <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
+          )}
         </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-            <KpiCard
-              title="Net Sales (Ex-VAT)" caption="After refunds and rebates"
-              info="Sales less refunds and your discounts, without VAT, on statements that ended in this range."
-              {...card(data.net_sales_ex_vat)}
-            />
-            <KpiCard
-              title="Contribution after Marketplace Costs" caption="Before COGS and your expenses" primary
-              info="Net sales less marketplace fees, both without VAT. It is not a profit: product costs and your own expenses are not taken off. Reimbursements, penalties and reserves are apart, in the bridge below."
-              {...card(data.contribution_after_marketplace_costs)}
-            />
-            <KpiCard
-              title="Expected Payout" caption="Same as Net Payout in Analytics"
-              info="Everything on the statements, with VAT, reserves and adjustments, and without held rows. Compare it with your bank on the Payouts page."
-              {...card(data.expected_payout)}
-            />
+
+        {data.statements === 0 ? (
+          <div className="grid gap-4 xl:grid-cols-4">
+            <div className="xl:col-span-3 [&>section]:h-full"><NoStatements latest={data.latest_statement_on} /></div>
             {expenseCard}
           </div>
-          <div className="grid gap-4 xl:grid-cols-5">
-            <div className="min-w-0 xl:col-span-3 [&>section]:h-full">
-              <PerformanceChart points={data.points} areMonths={data.points_are_months} />
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+              <KpiCard
+                title="Net Sales (Ex-VAT)" caption="After refunds and rebates"
+                info="Sales less refunds and your discounts, without VAT, on statements that ended in this range."
+                {...card(data.net_sales_ex_vat)}
+              />
+              <KpiCard
+                title="Contribution after Marketplace Costs" caption="Before COGS and your expenses" primary
+                info="Net sales less marketplace fees, both without VAT. It is not a profit: product costs and your own expenses are not taken off. Reimbursements, penalties and reserves are apart, in the bridge below."
+                {...card(data.contribution_after_marketplace_costs)}
+              />
+              <KpiCard
+                title="Expected Payout" caption="Same as Net Payout in Analytics"
+                info="Everything on the statements, with VAT, reserves and adjustments, and without held rows. Compare it with your bank on the Payouts page."
+                {...card(data.expected_payout)}
+              />
+              {expenseCard}
             </div>
-            <div className="min-w-0 xl:col-span-2 [&>section]:h-full"><PayoutBridge steps={data.payout_bridge} /></div>
-          </div>
-        </>
-      )}
-      <AdvisorFlags compact />
-    </div>
+            <div className="grid gap-4 xl:grid-cols-5">
+              <div className="min-w-0 xl:col-span-3 [&>section]:h-full">
+                <PerformanceChart points={data.points} areMonths={data.points_are_months} />
+              </div>
+              <div className="min-w-0 xl:col-span-2 [&>section]:h-full"><PayoutBridge steps={data.payout_bridge} /></div>
+            </div>
+          </>
+        )}
+        <AdvisorFlags compact />
+      </div>
+    </InCurrency>
   );
 }

@@ -6,7 +6,6 @@ does not know is shown once and never stored.
 Identify never ends an upload because this app does not know a report. It answers what it needs to know, and waits.
 """
 
-import re
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NamedTuple
 from uuid import UUID
@@ -26,10 +25,12 @@ from app.choices import (
     suggest,
     used_sheets,
 )
+from app.currencies import CurrencyCode, CurrencyFound, find_currency
 from app.errors import AppError
 from app.inspection import PROBLEMS, ColumnLook, Findings, Problem, Sheet
+from app.lines import Currency
 from app.marketplace_accounts import Marketplace
-from app.reports import MARKETPLACES, REPORTS, ReportType, fingerprint, missing, normal, recognise, repeated
+from app.reports import MARKETPLACES, REPORTS, ReportType, fingerprint, missing, recognise, repeated
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import (
@@ -58,7 +59,7 @@ ReportProblem = Literal[
 
 Needs = Literal[
     "columns",  # no report was recognised, so a member has to match the columns
-    "currency",  # the report states no currency
+    "currency",  # the files name no currency, or not the same one everywhere
     "replace",  # all of it was saved before
 ]
 
@@ -102,13 +103,15 @@ class Identification(BaseModel):
     marketplace_account_id: UUID
     report_type: ReportType | None  # null if no report was recognised
     needs: Needs | None = None  # if set, nothing was settled yet. Send the answer with the same request
+    currency: str | None = None  # that the amounts are read in. Nothing is saved before a member confirms it
+    currency_found: CurrencyFound | None = None  # what the files say about it
     files: list[ReportFile]
 
 
 class IdentifyUpload(RequestBody):
     marketplace_account_id: UUID
     report_type: ReportType | None = None  # needed only for `columns`, and to choose one of several reports
-    currency: Literal["AED"] | None = None  # needed only for a report without a currency column
+    currency: CurrencyCode | None = None  # needed if the files do not name one, and to correct what they name
     sheets: Annotated[list[SheetChoice], Field(max_length=200)] = []
     month_first: bool = False  # for dates such as 01/02/2026, if the file itself does not tell
     replace: bool = False  # reads files again that were saved before, and replaces what was saved from them
@@ -165,13 +168,16 @@ def identify_upload(
     for file_id in saved:
         del usable[file_id]
 
-    used = [sheet for found in usable.values() for sheet in used_sheets(found, kind)]
-    is_stated = all(_states_currency(kind, sheet) for sheet in used)
-    if not is_stated and body.currency is None:
-        return _answer(
+    found_currency = find_currency(kind, [used_sheets(found, kind) for found in usable.values()])
+    is_clear = found_currency.found == "clear"
+    if body.currency is None and not is_clear and found_currency.found != "no_amounts":
+        answer = _answer(
             member, upload_id, body.marketplace_account_id, kind, findings, problems, "currency", marketplace
         )
-    currency = None if is_stated and not any(_says_aed(sheet) for sheet in used) else "AED"
+        return answer.model_copy(update={"currency_found": found_currency})
+    said = None if found_currency.found == "no_amounts" else body.currency
+    stated = found_currency.codes[0] if found_currency.found in ("clear", "not_possible") else None
+    currency = Currency(said or (stated if is_clear else None), stated)
     choices = Choices(sheets=settled(usable, kind), month_first=body.month_first, replace=body.replace)
     with member.transaction() as connection:
         state = lock_step(connection, member.organization_id, upload_id, files, steps)
@@ -182,13 +188,18 @@ def identify_upload(
         else:
             connection.execute(
                 """update app.upload_batches
-                   set marketplace_account_id = %s, report_type = %s, member_currency = %s, member_choices = %s::jsonb
+                   set marketplace_account_id = %s, report_type = %s, member_choices = %s::jsonb, currency = %s,
+                       member_currency = %s, currency_found = %s, currency_note = %s, currency_note_is_unread = %s
                    where organization_id = %s and id = %s""",
                 [
                     body.marketplace_account_id,
                     kind,
-                    currency,
                     choices.stored(),
+                    currency.code,
+                    said,
+                    stated,
+                    found_currency.note,
+                    found_currency.is_unread,
                     member.organization_id,
                     upload_id,
                 ],
@@ -197,7 +208,8 @@ def identify_upload(
         set_aside(connection, member, upload_id, {file_id: problem.code for file_id, problem in problems.items()})
     if problems:
         delete_raw_files(member, upload_id, store, only=list(problems))
-    return _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems)
+    answer = _answer(member, upload_id, body.marketplace_account_id, kind, findings, problems)
+    return answer.model_copy(update={"currency": currency.code, "currency_found": found_currency})
 
 
 @router.post("/{upload_id}/map")
@@ -227,31 +239,6 @@ def map_upload(upload_id: UUID, member: CurrentMember, store: RawFiles, request:
     if problems:
         delete_raw_files(member, upload_id, store, only=list(problems))
     return _answer(member, upload_id, account_id, kind, findings, problems)
-
-
-def _states_currency(kind: ReportType, sheet: Sheet) -> bool:
-    """True also for a report that has no amounts. An empty column says nothing, and a header can say it."""
-    fields = REPORTS[kind].fields
-    if "currency" not in fields.values() or sheet.says_aed or _says_aed(sheet) or sheet.rows <= 1:
-        return True
-    amounts = {"amount", "credit_amount"} & set(fields.values())
-    if amounts and not any(name and fields[name] in amounts for name in sheet.names):
-        return True  # an export of orders or stock without any amounts
-    looks = sheet.looks_like or ["text"] * len(sheet.names)
-    return any(
-        name and fields[name] == "currency" and look != "empty" for name, look in zip(sheet.names, looks, strict=False)
-    )
-
-
-def _says_aed(sheet: Sheet) -> bool:
-    """Such as "Amount (AED)", in a sheet without a column for the currency."""
-    has_column = any(name and "currency" in name for name in sheet.names)
-    if sheet.says_aed and not has_column:
-        return True
-    return not has_column and any(
-        name and "aed" in re.split(r"[\W_]+", normal(header))
-        for name, header in zip(sheet.names, sheet.headers, strict=False)
-    )
 
 
 def _does_not_fit(found: Findings, kind: ReportType) -> ReportFileProblem:
@@ -405,19 +392,19 @@ def _check_marketplace(kind: ReportType, own: str | None, marketplace: Marketpla
 class Identified(NamedTuple):
     account_id: UUID
     kind: ReportType
-    currency: str | None
+    currency: Currency
     choices: Choices
 
 
 def identified_as(connection: Connection, organization_id: UUID, upload_id: UUID) -> Identified:
     row = connection.execute(
-        """select marketplace_account_id, report_type, member_currency, member_choices from app.upload_batches
+        """select marketplace_account_id, report_type, currency, currency_found, member_choices from app.upload_batches
            where organization_id = %s and id = %s""",
         [organization_id, upload_id],
     ).fetchone()
     if row is None or row[1] not in REPORTS:
         raise RuntimeError("An identified upload has no known report")
-    return Identified(row[0], row[1], row[2], Choices.model_validate(row[3]))
+    return Identified(row[0], row[1], Currency(row[2], row[3]), Choices.model_validate(row[4]))
 
 
 def _keep_mapping(connection: Connection, member: Member, account_id: UUID, kind: ReportType, sheet: Sheet) -> None:

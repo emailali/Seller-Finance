@@ -5,7 +5,8 @@ import { ChevronDown, TriangleAlert } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFilters } from "@/components/layout/filters-provider";
-import { Money } from "@/components/shared/money";
+import { CurrencySelect } from "@/components/shared/currency-select";
+import { InCurrency, Money } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { TactileButton } from "@/components/shared/tactile-button";
 import { Button } from "@/components/ui/button";
@@ -24,11 +25,12 @@ import { cn } from "@/lib/utils";
 import type { Notice } from "./expense-calculator-drawer";
 import { draftOf, emptyDraft, useExpenses, type ExpenseDraft } from "./expense-provider";
 
-type Errors = Partial<Record<"amount" | "description" | "date" | "vatAmount", string>>;
+type Errors = Partial<Record<"amount" | "currency" | "description" | "date" | "vatAmount", string>>;
 
 export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) => void }) {
   const { draft, setDraft, reload, scope, setScope } = useExpenses();
-  const { period, today } = useFilters();
+  const { period, today, currency: shown, showCurrency } = useFilters();
+  const currency = draft.currency ?? shown;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState(false);
@@ -77,19 +79,20 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (saving) return;
-    const amount = parseAmountInput(draft.amount);
-    const vat = draft.vatAmount.trim() ? parseAmountInput(draft.vatAmount, { allowZero: true }) : null;
+    const amount = parseAmountInput(draft.amount, { currency });
+    const vat = draft.vatAmount.trim() ? parseAmountInput(draft.vatAmount, { allowZero: true, currency }) : null;
     const description = draft.description.trim();
     const problems: Errors = {};
     if (!amount.ok) problems.amount = amount.reason;
+    if (!currency) problems.currency = "Choose a currency.";
     if (!description) problems.description = "Say what it was for.";
     if (!draft.date) problems.date = "Pick a date.";
     if (vat && !vat.ok) problems.vatAmount = vat.reason;
     if (amount.ok && vat?.ok && toFils(vat.value) > toFils(amount.value))
       problems.vatAmount = "VAT cannot be more than the amount.";
     setErrors(problems);
-    if (!amount.ok || (vat && !vat.ok) || Object.keys(problems).length > 0) {
-      const first = (["amount", "description", "date", "vatAmount"] as const).find((name) => problems[name]);
+    if (!amount.ok || !currency || (vat && !vat.ok) || Object.keys(problems).length > 0) {
+      const first = (["amount", "currency", "description", "date", "vatAmount"] as const).find((name) => problems[name]);
       // The field has to be on screen before it can take the focus.
       if (first === "date" || first === "vatAmount") flushSync(() => setDetailsOpen(true));
       if (first) focusField(first);
@@ -104,12 +107,16 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
       category: draft.category,
       note: draft.note.trim(),
       treatment: draft.treatment,
+      currency,
     };
     setSaving(true);
     try {
       if (draft.editingId) await api.updateExpense(draft.editingId, input, draft.version);
       else await api.createExpense(input, draft.key);
       reload();
+      const elsewhere = currency !== shown;
+      // The list shows one currency at a time, so it follows the entry.
+      if (elsewhere) showCurrency(currency);
       setDraft(emptyDraft());
       setDetailsOpen(false);
       focusField("amount");
@@ -118,7 +125,8 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
       onNotice({
         text: (
           <>
-            {verb} {input.description}, <Money value={input.amount} />.
+            {verb} {input.description}, <InCurrency code={currency}><Money value={input.amount} /></InCurrency>.
+            {elsewhere && ` Every page now shows ${currency}.`}
             {hidden && ` It is dated ${formatDate(input.date)}, outside the selected dates.`}
             {scheduled && ` Scheduled: it counts from ${formatDate(input.date)}.`}
           </>
@@ -155,14 +163,26 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
     <form ref={form} onSubmit={submit} noValidate className="space-y-4 px-5 py-4" aria-label={editing ? "Edit expense" : "Add expense"}>
       {editing && <p className="text-sm font-semibold">Editing entry</p>}
       <div>
-        <Label htmlFor={`${id}-amount`} className="mb-1.5">Amount (AED)</Label>
-        <Input
-          id={`${id}-amount`} name="amount" inputMode="decimal" autoComplete="off" autoFocus
-          placeholder="0.00" value={draft.amount} {...describe("amount")}
-          onChange={(event) => change({ amount: event.target.value })}
-          className="num h-11 text-lg md:text-lg"
-        />
+        <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3">
+          <div>
+            <Label htmlFor={`${id}-amount`} className="mb-1.5">Amount{currency && ` (${currency})`}</Label>
+            <Input
+              id={`${id}-amount`} name="amount" inputMode="decimal" autoComplete="off" autoFocus
+              placeholder="0.00" value={draft.amount} {...describe("amount")}
+              onChange={(event) => change({ amount: event.target.value })}
+              className="num h-11 text-lg md:text-lg"
+            />
+          </div>
+          <div>
+            <Label htmlFor={`${id}-currency`} className="mb-1.5">Currency</Label>
+            <CurrencySelect
+              id={`${id}-currency`} name="currency" value={currency ?? ""} {...describe("currency")}
+              onValueChange={(code) => change({ currency: code })} className="h-11"
+            />
+          </div>
+        </div>
         {errorText("amount")}
+        {errorText("currency")}
       </div>
 
       <div>
@@ -266,7 +286,7 @@ export function ExpenseForm({ onNotice }: { onNotice: (notice: Notice | null) =>
           </div>
         </div>
         <div>
-          <Label htmlFor={`${id}-vat`} className="mb-1.5">VAT included (AED), optional</Label>
+          <Label htmlFor={`${id}-vat`} className="mb-1.5">VAT included{currency && ` (${currency})`}, optional</Label>
           <Input
             id={`${id}-vat`} name="vatAmount" inputMode="decimal" autoComplete="off"
             value={draft.vatAmount} {...describe("vatAmount")}

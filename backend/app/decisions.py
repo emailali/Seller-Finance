@@ -243,8 +243,8 @@ def _decide_one(connection: Connection, member: Member, row: dict[str, Any], bod
         raise AppError("A skipped row counts nowhere, so it needs no amount.", 422)
     if action == "adjust" and body.amount is None and not is_skipped:
         raise AppError(
-            "No amount in AED could be read from this row, so it cannot be accepted as it is. Enter the amount, or "
-            "skip the row.",
+            "No amount in the currency of this upload could be read from this row, so it cannot be accepted as it is. "
+            "Enter the amount, or skip the row.",
             409,
         )
     if body.amount is not None and not body.amount:
@@ -347,12 +347,15 @@ def earlier_decisions(connection: Connection, organization_id: UUID, statement_i
             """select decision.id, decision.kind, decision.classification, decision.amount, decision.decided_by,
                       decision.decided_at, held.sheet_number, held.row_number, held.fee_name as label, held.order_ref,
                       held.marketplace_sku, held.posted_on, held.amount as read_amount, file.sha256,
+                      batch.currency,
                       statement.statement_ref, account.marketplace
                from app.held_row_decisions decision
                join app.quarantined_lines held
                  on held.organization_id = decision.organization_id and held.id = decision.quarantined_line_id
                join app.upload_files file
                  on file.organization_id = held.organization_id and file.id = held.upload_file_id
+               join app.upload_batches batch
+                 on batch.organization_id = file.organization_id and batch.id = file.upload_batch_id
                join app.statements statement
                  on statement.organization_id = held.organization_id and statement.id = held.statement_id
                join app.marketplace_accounts account on account.organization_id = statement.organization_id
@@ -393,7 +396,9 @@ def compare(book: Book, earlier: list[Earlier], refs: dict[str | None, str], sha
         if len(items) == len(rows) == 1:
             items[0].row = rows[0]
     for item in earlier:
-        _settle(item)
+        # An amount that was typed in dirhams is not the same number of dollars, so that decision ends
+        if item.saved["kind"] == "classification" or item.saved["currency"] == book.currency.code:
+            _settle(item)
 
 
 def _place(item: Earlier) -> Place:
@@ -416,7 +421,7 @@ def _settle(item: Earlier) -> None:
         return
     amount = _amount(row)
     is_typed = saved["kind"] == "adjustment"
-    # The database asks the same: a classification keeps the amount that was read, and AED is not assumed.
+    # The database asks the same: a classification keeps the amount that was read, and no currency is assumed.
     is_skipped = saved["classification"] == "left_out"
     same = (amount or Decimal(0)) == saved["amount"] if is_skipped else amount == saved["amount"]
     fits = (is_typed or same) and row["reason"] != "other_marketplace"

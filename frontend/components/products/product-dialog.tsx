@@ -3,7 +3,7 @@
 import { Link2, Trash2, Unlink } from "lucide-react";
 import { useId, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
-import { Money } from "@/components/shared/money";
+import { Money, useCurrency, useInCurrency } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,8 @@ const keyOf = (code: ProductCode) => `${code.account_id} ${code.sku}`;
 export function ProductDialog({ product, products, canChange, onClose, onChanged }: ProductDialogProps) {
   const id = useId();
   const { period, today } = useFilters();
+  const currency = useCurrency()!; // of the products on the page
+  const named = useInCurrency();
   const { listings, costs } = product;
   const [typed, setTyped] = useState("");
   const [day, setDay] = useState(costs.length > 0 ? today : startOfMonth(period.from));
@@ -59,11 +61,11 @@ export function ProductDialog({ product, products, canChange, onClose, onChanged
   }
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    const amount = parseAmountInput(typed, { allowZero: true });
+    const amount = parseAmountInput(typed, { allowZero: true, currency });
     setDone("");
     if (!amount.ok) return setProblem(amount.reason.replace(" Use Reverse to cancel an entry.", ""));
     if (!day || day < "2000-01-01" || day > last) return setProblem("Pick a first day, at most one year from now.");
-    void run(() => api.saveCost(listings[0], amount.value, day, sameDay?.id ?? null), "The cost is saved.");
+    void run(() => api.saveCost(listings[0], amount.value, day, sameDay?.id ?? null, currency), "The cost is saved.");
   }
 
   return (
@@ -79,7 +81,7 @@ export function ProductDialog({ product, products, canChange, onClose, onChanged
           <form onSubmit={submit} noValidate className="space-y-3">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <Label htmlFor={`${id}-cost`} className="mb-1.5">Unit cost (AED)</Label>
+                <Label htmlFor={`${id}-cost`} className="mb-1.5">{named("Unit cost")}</Label>
                 <Input
                   id={`${id}-cost`} inputMode="decimal" autoComplete="off" autoFocus className="num" value={typed}
                   onChange={(event) => { setTyped(event.target.value); setProblem(null); }}

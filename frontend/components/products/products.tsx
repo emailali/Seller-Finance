@@ -7,7 +7,7 @@ import { Card } from "@/components/shared/card";
 import { Cell, DataTable, Head, RowHead, Under } from "@/components/shared/data-table";
 import { HeroFigure, HeroMoney, Range } from "@/components/shared/figure";
 import { InfoTip } from "@/components/shared/info-tip";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { ReportPage } from "@/components/shared/report-page";
 import { NoFigure, Stat } from "@/components/shared/stat";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -111,7 +111,7 @@ function Page({ data, reload }: { data: ProductPage; reload: () => void }) {
                 <p>Figures are without VAT and on statements that ended in this range.</p>
               </InfoTip>
             </h2>
-            <p className="text-xs text-muted-foreground">AED, without VAT.</p>
+            <p className="text-xs text-muted-foreground"><Currency />, without VAT.</p>
           </div>
           <Input
             value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Find a product code" type="search"

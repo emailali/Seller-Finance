@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ContactDrawer } from "@/components/contact/contact-drawer";
+import { InCurrency } from "@/components/shared/money";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { GUIDES, guidePath } from "@/lib/guides";
 import { BRAND } from "@/lib/navigation";
@@ -28,7 +29,10 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
         </div>
       </header>
 
-      <main id="main" tabIndex={-1} className="outline-none">{children}</main>
+      <main id="main" tabIndex={-1} className="outline-none">
+        {/* The examples and guides are about UAE marketplaces */}
+        <InCurrency code="AED">{children}</InCurrency>
+      </main>
 
       <footer className="border-t">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm text-muted-foreground md:grid-cols-[1fr_auto] md:px-6">

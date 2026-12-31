@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from app.analytics import Range, Source, Sums, by_end, check_range, choose, fill, load_sources
+from app.currencies import AskedCurrency, shown_currency
 from app.engine import Figure, Figures, Status, bridge, calculate
 from app.expenses import BusinessDate
 from app.money import Money
@@ -62,6 +63,7 @@ class BridgeStep(Between):
 class Overview(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     is_sample: Literal[False] = False
     statements: int
     latest_statement_on: date | None  # in any range
@@ -105,7 +107,11 @@ def _between(figure: Figure) -> Between:
 
 
 def build(
-    period: tuple[date, date], marketplace: MarketplaceFilter, now: Sequence[Source], latest: date | None
+    period: tuple[date, date],
+    marketplace: MarketplaceFilter,
+    currency: str,
+    now: Sequence[Source],
+    latest: date | None,
 ) -> Overview:
     sums, found = Sums(now), figures_of(now)
     groups, by_month = by_end([source for source in now if source.counts])
@@ -125,6 +131,7 @@ def build(
     return Overview(
         period=Range(from_=period[0], to=period[1]),
         marketplace=marketplace,
+        currency=currency,
         statements=len(sums.counted),
         latest_statement_on=latest,
         lines_without_vat_facts=sum(source.unknown_lines for source in sums.counted),
@@ -153,12 +160,14 @@ def get_overview(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> Overview:
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        everything = load_sources(cursor, member.organization_id, marketplace)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        everything = load_sources(cursor, member.organization_id, marketplace, shown)
         choose(everything)
         now = [source for source in everything if from_date <= source.end <= to_date]
         fill(cursor, member.organization_id, now)
     latest = max((source.end for source in everything if source.counts), default=None)
-    return build((from_date, to_date), marketplace, now, latest)
+    return build((from_date, to_date), marketplace, shown, now, latest)

@@ -1,12 +1,12 @@
 import { sumAmounts, toFils } from "./money.ts";
 import {
-  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, CURRENCIES_FOUND, DATA_STATUSES as STATUSES, DECISION_FATES, DEDUCTIONS, FIGURE_REASONS,
   FILE_NOTES, FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_NEEDS, UPLOAD_STATES,
 } from "./codes.ts";
 import {
-  EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Expense, type ExpenseList, type HeldRows, type Identification,
+  EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Currencies, type Expense, type ExpenseList, type HeldRows, type Identification,
   type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OrderDetail, type OrderPage,
   type OverviewResponse, type PasswordSaved, type Preview, type TeamMember, type Upload,
   type UploadFile, type UploadList, type Validation,
@@ -64,6 +64,10 @@ function report(field: string, code: string, used: string | null) {
 export function day(value: unknown, field: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(field);
 }
+/** An amount without its currency, or with something that is no code, must not reach the screen. */
+export function currency(value: unknown, field = "currency") {
+  if (typeof value !== "string" || !/^[A-Z]{3}$/.test(value)) fail(field);
+}
 /** A count or a size. Never an amount of money. */
 export function count(value: unknown, field: string, least = 1) {
   if (!Number.isSafeInteger(value) || (value as number) < least) fail(field);
@@ -96,6 +100,7 @@ export function checkFigure(value: unknown, field: string): Json {
 
 export function checkOverview(value: unknown): OverviewResponse {
   const body = object(value, "overview");
+  currency(body.currency);
   flag(body.is_sample, "is_sample");
   oneOf(body.marketplace, MARKETPLACES, "marketplace");
   const period = object(body.period, "period");
@@ -124,6 +129,17 @@ export function checkOverview(value: unknown): OverviewResponse {
   return value as OverviewResponse;
 }
 
+export function checkCurrencies(value: unknown): Currencies {
+  const body = object(value, "currencies");
+  currency(body.current, "currencies.current");
+  for (const item of list(body.saved, "currencies.saved")) {
+    const saved = object(item, "currencies.saved");
+    currency(saved.currency, "currencies.saved.currency");
+    for (const key of ["reports", "expenses"]) count(saved[key], `currencies.saved.${key}`, 0);
+  }
+  return value as Currencies;
+}
+
 export function checkFlags(value: unknown): AdvisorFlag[] {
   for (const item of list(value, "flags")) {
     const entry = object(item, "flags");
@@ -142,6 +158,7 @@ export function checkExpense(value: unknown): Expense {
   const entry = object(value, "expense");
   for (const key of ["id", "description", "note", "created_at"]) text(entry[key], `expense.${key}`);
   amount(entry.amount, "expense.amount");
+  currency(entry.currency, "expense.currency");
   if (entry.vat_amount !== null) amount(entry.vat_amount, "expense.vat_amount");
   day(entry.date, "expense.date");
   oneOf(entry.category, EXPENSE_CATEGORIES, "expense.category");
@@ -157,6 +174,7 @@ export const checkExpenses = (value: unknown): Expense[] => list(value, "expense
 
 export function checkExpenseList(value: unknown): ExpenseList {
   const body = object(value, "expense list");
+  currency(body.currency);
   checkExpenses(body.expenses);
   const totals = object(body.totals, "totals");
   for (const key of TOTALS) amount(totals[key], `totals.${key}`);
@@ -222,6 +240,14 @@ export function checkUpload(value: unknown): Upload {
   known(upload, "state", UPLOAD_STATES, "unknown", "upload.state");
   if (upload.failure_code !== null) text(upload.failure_code, "upload.failure_code");
   if (upload.report_type !== null) known(upload, "report_type", REPORT_TYPES, "unknown", "upload.report_type");
+  for (const key of ["currency", "currency_found"]) {
+    upload[key] ??= null;
+    orNull(upload[key], currency, `upload.${key}`);
+  }
+  upload.currency_note ??= null;
+  orNull(upload.currency_note, text, "upload.currency_note");
+  upload.currency_note_is_unread ??= false;
+  flag(upload.currency_note_is_unread, "upload.currency_note_is_unread");
   list(upload.files, "upload.files").forEach(checkUploadFile);
   return value as Upload;
 }
@@ -279,7 +305,16 @@ export function checkIdentification(value: unknown): Identification {
   checkUpload(body.upload);
   text(body.marketplace_account_id, "marketplace_account_id");
   if (body.report_type !== null) known(body, "report_type", REPORT_TYPES, "unknown");
-  body.needs ??= null;
+  for (const key of ["currency", "currency_found", "needs"]) body[key] ??= null;
+  orNull(body.currency, currency, "currency");
+  if (body.currency_found !== null) {
+    const said = object(body.currency_found, "currency_found");
+    known(said, "found", CURRENCIES_FOUND, "unknown", "currency_found.found");
+    for (const code of list(said.codes, "currency_found.codes")) currency(code, "currency_found.codes");
+    orNull(said.suggested, currency, "currency_found.suggested");
+    orNull(said.note, text, "currency_found.note");
+    flag(said.is_unread, "currency_found.is_unread");
+  }
   if (body.needs !== null) known(body, "needs", UPLOAD_NEEDS, "unknown");
   for (const item of list(body.files, "files")) {
     const file = object(item, "files");
@@ -440,6 +475,8 @@ function checkReplaces(value: unknown) {
     text(statement.statement_ref, "replaces.statement_ref");
     count(statement.lines, "replaces.lines", 0);
     amount(statement.total, "replaces.total");
+    statement.currency ??= null;
+    orNull(statement.currency, currency, "replaces.currency");
   }
 }
 
@@ -451,6 +488,9 @@ function checkRebuild(body: Json) {
     const rebuild = object(body.rebuild, "rebuild");
     for (const id of list(rebuild.replaced_uploads, "rebuild.replaced_uploads")) text(id, "rebuild.replaced_uploads");
     flag(rebuild.changes_nothing, "rebuild.changes_nothing");
+    // An upload that was saved earlier has none.
+    rebuild.prior_currencies ??= [];
+    for (const code of list(rebuild.prior_currencies, "rebuild.prior_currencies")) currency(code, "rebuild.prior_currencies");
     for (const name of ["prior", "rebuilt"]) {
       const side = object(rebuild[name], `rebuild.${name}`);
       for (const part of ["converted", "waiting", "manual"]) {
@@ -521,6 +561,8 @@ export function checkPreview(value: unknown): Preview {
   checkValidation(value);
   const body = object(value, "preview");
   orNull(body.preview_fingerprint, text, "preview_fingerprint");
+  // Missing is not the same as "no amounts".
+  if (body.currency !== null) currency(body.currency);
   for (const key of ["needs_period", "can_repeat"]) {
     body[key] ??= false;
     flag(body[key], key);
@@ -575,6 +617,7 @@ function joinUnknown(deductions: Analytics["deductions"]): Analytics["deductions
 
 export function checkAnalytics(value: unknown): Analytics {
   const body = object(value, "analytics");
+  currency(body.currency);
   const range = (part: unknown, field: string) => {
     const { from, to } = object(part, field);
     day(from, `${field}.from`);
@@ -713,6 +756,7 @@ function checkOrderItem(value: unknown) {
 
 export function checkOrders(value: unknown): OrderPage {
   const body = object(value, "orders");
+  currency(body.currency);
   const period = object(body.period, "period");
   for (const key of ["from", "to"]) day(period[key], `period.${key}`);
   oneOf(body.marketplace, MARKETPLACES, "marketplace");
@@ -739,6 +783,7 @@ export function checkOrders(value: unknown): OrderPage {
 
 export function checkOrder(value: unknown): OrderDetail {
   const body = object(value, "order");
+  currency(body.currency);
   oneOf(body.marketplace, SELLER_MARKETPLACES, "order.marketplace");
   for (const key of ["account", "order_ref"]) text(body[key], `order.${key}`);
   for (const part of list(body.items, "items")) {

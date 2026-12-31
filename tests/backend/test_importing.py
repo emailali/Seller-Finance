@@ -33,10 +33,12 @@ def preview(person, upload):
     return person.post(f"/v1/uploads/{upload}/preview")
 
 
-def confirm(person, upload, fingerprint, key=None):
+def confirm(person, upload, fingerprint, key=None, **more):
+    """With the currency that the preview shows, as the screen sends it."""
+    known = person.get(f"/v1/uploads/{upload}").json().get("currency")
     return person.post(
         f"/v1/uploads/{upload}/confirm",
-        json={"preview_fingerprint": fingerprint},
+        json={"preview_fingerprint": fingerprint, "currency": known} | more,
         headers={"Idempotency-Key": key or str(uuid.uuid4())},
     )
 
@@ -210,7 +212,9 @@ def test_a_newer_download_of_a_statement_replaces_the_old_one(owner_browser, own
     first, _ = saved(owner_browser)
     waiting, waiting_preview = previewed(owner_browser, FILE + b"\n")
     second, shown = previewed(owner_browser, report(SETTLEMENT, [FACTS, *LINES]))
-    assert shown["replaces"]["statements"] == [{"statement_ref": "S-1", "lines": 4, "total": "82.50"}]
+    assert shown["replaces"]["statements"] == [
+        {"statement_ref": "S-1", "lines": 4, "total": "82.50", "currency": "AED"}
+    ]
     body = confirm(owner_browser, second, shown["preview_fingerprint"]).json()
     assert body["replaced"] == shown["replaces"]
     live = owner.execute(
@@ -371,8 +375,9 @@ def test_rows_that_the_database_could_refuse_are_saved_or_held(owner_browser, ow
         line("Order", "ItemPrice", "Principal", "1.00", currency="usd"),
         line("Order", "ItemPrice", "Principal", "1.00", settlement_id="not a number"),
     ]
-    upload, body = saved(owner_browser, report(SETTLEMENT, [FACTS, *strange]))
-    assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (1, 5)
+    upload, body = saved(owner_browser, report(SETTLEMENT, [FACTS, *strange]), currency="AED")
+    # A statement that names no currency is in the one that the member said
+    assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (2, 4)
     held = rows(
         owner, "quarantined_lines", upload, "row_number, marketplace_sku, currency_text, t.statement_id is null"
     )
@@ -381,7 +386,6 @@ def test_rows_that_the_database_could_refuse_are_saved_or_held(owner_browser, ow
         (5, None, None, False),
         (6, "CUP", None, False),
         (7, "CUP", "usd", False),
-        (8, "CUP", None, True),
     ]
     assert "example.com" not in json.dumps(body)
 

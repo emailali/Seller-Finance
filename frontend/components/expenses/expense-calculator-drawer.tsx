@@ -6,7 +6,7 @@ import { Dialog } from "radix-ui";
 import { useRef, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { useSession } from "@/components/session/session-provider";
-import { Money } from "@/components/shared/money";
+import { InCurrency, Money } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { Button } from "@/components/ui/button";
 import { isMockApi } from "@/lib/api";
@@ -63,7 +63,7 @@ export function ExpenseCalculatorDrawer() {
                 exit={{ x: "100%" }}
                 transition={{ type: "spring", stiffness: 360, damping: 38 }}
               >
-                <DrawerBody />
+                <DrawerInCurrency />
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>
@@ -71,6 +71,11 @@ export function ExpenseCalculatorDrawer() {
       </AnimatePresence>
     </Dialog.Root>
   );
+}
+
+/** The amounts of the entries, which can still be those of the currency before while new ones load. */
+function DrawerInCurrency() {
+  return <InCurrency code={useExpenses().currency}><DrawerBody /></InCurrency>;
 }
 
 function DrawerBody() {
@@ -81,7 +86,7 @@ function DrawerBody() {
 
   const ready = entries !== null && !loadError;
   const totals = loadError ? null : scope === "all" ? allTotals : periodTotals;
-  // No total is shown until the server has sent it: AED 0.00 would read as a fact.
+  // No total is shown until the server has sent it: a zero would read as a fact.
   const total = (value: DecimalString | undefined, className: string) =>
     value === undefined
       ? <span className="text-sm">{loadError ? "Not available" : "Loading"}</span>

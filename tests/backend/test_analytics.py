@@ -79,7 +79,7 @@ def test_a_held_row_of_a_list_of_payouts_is_no_missing_payout():
     listed = source("noon_payout_summary", held_rows=1, held=D("3496.38"))
     listed.id = None
     choose([listed])
-    held = build((date(2026, 1, 1), date(2026, 1, 31)), "all", [listed], []).figures.held
+    held = build((date(2026, 1, 1), date(2026, 1, 31)), "all", "AED", [listed], []).figures.held
     assert (listed.not_counted, held.rows, held.amount) == ("payout_list", 1, D(0))
 
 
@@ -88,14 +88,14 @@ def test_an_estimated_vat_marks_only_the_vat():
     one.add("sale", "Net proceeds", D(100), D(5), False)
     one.add("fee", "Referral fee including VAT", D("-10.50"), D("-0.50"), True)
     one.checks = check(Totals(D("89.50"), stated=D("89.50")))
-    figures = build((date(2026, 1, 1), date(2026, 1, 31)), "all", [one], []).figures
+    figures = build((date(2026, 1, 1), date(2026, 1, 31)), "all", "AED", [one], []).figures
     assert (figures.vat.status, figures.vat.on_sales, figures.vat.on_fees) == ("estimated", D(5), D("0.50"))
     assert figures.net_payout.status == "matched"
 
 
 def test_many_end_dates_become_months():
     days = [source(end=day, month=month) for month in (1, 3, 5, 7) for day in range(1, 32)]
-    body = build((date(2026, 1, 1), date(2026, 12, 31)), "all", days, [])
+    body = build((date(2026, 1, 1), date(2026, 12, 31)), "all", "AED", days, [])
     assert body.points_are_months
     assert [(p.from_.month, p.to.day, p.statements) for p in body.points] == [(m, 31, 31) for m in (1, 3, 5, 7)]
 
@@ -177,7 +177,7 @@ def test_a_statement_without_a_total_cannot_be_checked(owner_browser):
 def test_rows_without_a_statement_number_are_not_lost(owner_browser):
     other = {"settlement-id": "S-9", "currency": "AED", "posted-date": "05.01.2024"}
     rows = [row | {"settlement-id": "a+b", "currency": "USD"} for row in LINES]
-    saved(owner_browser, report(SETTLEMENT, [*rows, LINES[0] | other]))
+    saved(owner_browser, report(SETTLEMENT, [*rows, LINES[0] | other]), currency="AED")
     everything = {"from": "2026-01-01", "to": "2100-12-31"}
     body = analytics(owner_browser, **everything)
     assert (body["health"]["state"], body["health"]["statements"]) == ("held_rows", 0), "S-9 is in another range"
@@ -235,7 +235,7 @@ def test_noon_is_checked_against_its_list_of_payouts(owner_browser):
 
 
 def test_an_orders_report_is_no_payout(owner_browser):
-    saved(owner_browser, report(ORDERS, [ORDER, ORDER | {"amazon-order-id": "A-2", "currency": "USD"}]))
+    saved(owner_browser, report(ORDERS, [ORDER, ORDER | {"amazon-order-id": "A-2", "currency": "USD"}]), currency="AED")
     body = analytics(owner_browser)
     assert (body["figures"]["gross_sales"]["amount"], body["figures"]["held"]["amount"]) == ("0.00", "0.00")
     assert (body["figures"]["held"]["rows"], body["figures"]["held"]["percent"]) == (1, "50.0")

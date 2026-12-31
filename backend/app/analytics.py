@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.balance import Balance, Checks, Totals, check, worst
 from app.cells import UAE, key
+from app.currencies import AskedCurrency, of_currency, shown_currency
 from app.engine import Evidence, Figure, SavedLine, Status, status_of
 from app.errors import AppError
 from app.expenses import BusinessDate
@@ -243,6 +244,7 @@ class Analytics(BaseModel):
     period: Range
     previous_period: Range
     marketplace: Literal["all", "amazon_ae", "noon"]
+    currency: str  # of every amount here. Reports in another currency are not in it
     health: Health
     figures: Figures
     points: list[Point]  # one for each day on which a statement ends, or for each month
@@ -267,6 +269,7 @@ class Source:
     kind: ReportType
     start: date | None
     end: date
+    currency: str | None = None  # two sources of different currencies are never added up
     stated: Decimal | None = None
     is_stated_by_account: bool = False  # the total is on the statement of account, and not on the statement itself
     not_counted: NotCounted | None = None
@@ -635,8 +638,11 @@ def _row(source: Source) -> StatementRow:
 # From the database
 
 
-def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: str) -> list[Source]:
-    """Every live statement, because one outside the range can still have the same money as one inside it."""
+def load_sources(
+    cursor: Cursor[dict[str, Any]], organization_id: UUID, marketplace: str, currency: str
+) -> list[Source]:
+    """Every live statement in one currency, because one outside the range can still have the same money as one inside
+    it. No statement of another currency gets past this place."""
     rows = cursor.execute(
         """select s.id, s.upload_batch_id, s.statement_ref, s.period_start, s.period_end, s.stated_total,
                   b.report_type, a.id as account_id, a.marketplace, a.display_name,
@@ -645,8 +651,9 @@ def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketpl
            from app.statements s
            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
            join app.marketplace_accounts a on a.organization_id = s.organization_id and a.id = s.marketplace_account_id
-           where s.organization_id = %s and s.superseded_at is null and (%s = 'all' or a.marketplace = %s)""",
-        [organization_id, marketplace, marketplace],
+           where s.organization_id = %s and s.superseded_at is null and b.currency = %s
+             and (%s = 'all' or a.marketplace = %s)""",
+        [organization_id, currency, marketplace, marketplace],
     ).fetchall()
     sources = [
         Source(
@@ -659,6 +666,7 @@ def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketpl
             kind=row["report_type"],
             start=row["period_start"],
             end=row["period_end"],
+            currency=currency,
             stated=row["stated_total"],
             is_rebuilt=row["is_rebuilt"],
         )
@@ -698,6 +706,7 @@ def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketpl
                and t.statement_id is null and t.resolution is null
            ) h
            where b.organization_id = %s and b.state = 'processed' and (%s = 'all' or a.marketplace = %s)
+             and coalesce(b.currency, %s) = %s
              and (o.rows > 0 or h.rows > 0)
              and (o.all_rows = 0 or o.rows > 0)
              and (o.all_rows > 0 or not exists (
@@ -712,7 +721,7 @@ def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketpl
                             and s.upload_batch_id = b.id and s.superseded_at is null)
                   or not exists (select from app.statements s where s.organization_id = b.organization_id
                                    and s.upload_batch_id = b.id))""",
-        [organization_id, marketplace, marketplace],
+        [organization_id, marketplace, marketplace, currency, currency],
     ).fetchall()
     for row in rows:
         sources.append(
@@ -726,6 +735,7 @@ def load_sources(cursor: Cursor[dict[str, Any]], organization_id: UUID, marketpl
                 kind=row["report_type"],
                 start=None,
                 end=row["last_day"] or row["confirmed_at"].astimezone(UAE).date(),
+                currency=currency,
                 converted_rows=row["order_rows"],
                 held_rows=row["held_rows"],
                 held=row["amount"],
@@ -801,21 +811,24 @@ def payout_number(kind: ReportType, statement_ref: str) -> str:
     return statement_ref.removeprefix(prefix)
 
 
-def confirmed_at_bank(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> dict[tuple[UUID, str], Decimal]:
-    """By account and payout number, so that a rebuild of the statement keeps what a member confirmed."""
+type PayoutKey = tuple[UUID, str, str | None]  # account, payout number and currency
+
+
+def confirmed_at_bank(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> dict[PayoutKey, Decimal]:
+    """By account, payout number and currency, so that a rebuild of the statement keeps what a member confirmed."""
     rows = cursor.execute(
-        """select marketplace_account_id, payout_ref, bank_amount from app.payout_confirmations
+        """select marketplace_account_id, payout_ref, currency, bank_amount from app.payout_confirmations
            where organization_id = %s and voided_at is null""",
         [organization_id],
     )
-    return {(row["marketplace_account_id"], row["payout_ref"]): row["bank_amount"] for row in rows}
+    return {(row["marketplace_account_id"], row["payout_ref"], row["currency"]): row["bank_amount"] for row in rows}
 
 
 def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: dict[UUID, Source]) -> None:
     """Noon's list of payouts names the statement by its payout number. A member can confirm what the bank received."""
-    listed: dict[tuple[UUID, str], Decimal] = {}
+    listed: dict[PayoutKey, Decimal] = {}
     for row in cursor.execute(
-        """select p.statement_id, p.payout_ref, p.amount, s.marketplace_account_id, b.report_type
+        """select p.statement_id, p.payout_ref, p.amount, s.marketplace_account_id, b.report_type, b.currency
            from app.payouts p
            join app.statements s on s.organization_id = p.organization_id and s.id = p.statement_id
            join app.upload_batches b on b.organization_id = s.organization_id and b.id = s.upload_batch_id
@@ -824,27 +837,34 @@ def _load_payouts(cursor: Cursor[dict[str, Any]], organization_id: UUID, by_id: 
     ):
         own = by_id.get(row["statement_id"])
         if row["report_type"] == "noon_payout_summary":
-            listed[row["marketplace_account_id"], row["payout_ref"]] = row["amount"]
+            listed[row["marketplace_account_id"], row["payout_ref"], row["currency"]] = row["amount"]
             if own:
                 own.converted_rows += 1
         elif own and row["report_type"] == "noon_transactions":
             own.converted_rows += 1  # a payout is a row of this export, and none of its lines
     totals = {
-        (row["marketplace_account_id"], row["statement_ref"]): row["amount"]
+        (row["marketplace_account_id"], row["statement_ref"], row["currency"]): row["amount"]
         for row in cursor.execute(
-            """select marketplace_account_id, statement_ref, sum(amount) as amount from app.side_records
-               where organization_id = %s and kind = 'statement_total' and superseded_at is null group by 1, 2""",
+            """select r.marketplace_account_id, r.statement_ref, b.currency, sum(r.amount) as amount
+               from app.side_records r
+               join app.upload_files f on f.organization_id = r.organization_id and f.id = r.upload_file_id
+               join app.upload_batches b on b.organization_id = f.organization_id and b.id = f.upload_batch_id
+               where r.organization_id = %s and r.kind = 'statement_total' and r.superseded_at is null
+               group by 1, 2, 3""",
             [organization_id],
         )
     }
     confirmed = confirmed_at_bank(cursor, organization_id)
     for source in by_id.values():
         if source.kind in ("noon_statement_report", "noon_statement_detail") and source.ref:
-            source.listed_payout = listed.get((source.account_id, source.ref))
-            if source.stated is None and (total := totals.get((source.account_id, source.ref))) is not None:
+            source.listed_payout = listed.get((source.account_id, source.ref, source.currency))
+            if (
+                source.stated is None
+                and (total := totals.get((source.account_id, source.ref, source.currency))) is not None
+            ):
                 source.stated, source.is_stated_by_account = total, True
         if source.ref and source.is_one_deposit:
-            source.bank = confirmed.get((source.account_id, payout_number(source.kind, source.ref)))
+            source.bank = confirmed.get((source.account_id, payout_number(source.kind, source.ref), source.currency))
 
 
 def check_range(start: date, end: date) -> None:
@@ -880,11 +900,13 @@ def get_analytics(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: Literal["all", "amazon_ae", "noon"] = "all",
+    currency: AskedCurrency = None,
 ) -> Analytics:
     check_range(from_date, to_date)
     before_from, before_to = previous_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        everything = load_sources(cursor, member.organization_id, marketplace)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        everything = load_sources(cursor, member.organization_id, marketplace, shown)
         choose(everything)
         now = [source for source in everything if from_date <= source.end <= to_date]
         before = [source for source in everything if before_from <= source.end <= before_to]
@@ -900,17 +922,24 @@ def get_analytics(
             [member.organization_id, marketplace, marketplace],
         ).fetchone()
         invoices = cursor.execute(
-            """select count(distinct (r.marketplace_account_id, r.record_ref)) as invoices,
+            f"""select count(distinct (r.marketplace_account_id, r.record_ref)) as invoices,
                       coalesce(sum(r.vat_amount), 0) as vat
                from app.side_records r join app.marketplace_accounts a
                  on a.organization_id = r.organization_id and a.id = r.marketplace_account_id
-               where r.organization_id = %s and r.kind = 'fee_invoice' and r.superseded_at is null
-                 and (%s = 'all' or a.marketplace = %s) and coalesce(r.period_end, r.happened_on) between %s and %s""",
-            [member.organization_id, marketplace, marketplace, from_date, to_date],
+               where r.organization_id = %(organization)s and r.kind = 'fee_invoice' and r.superseded_at is null
+                 and (%(place)s = 'all' or a.marketplace = %(place)s) and {of_currency("r")}
+                 and coalesce(r.period_end, r.happened_on) between %(start)s and %(end)s""",
+            {
+                "organization": member.organization_id,
+                "place": marketplace,
+                "currency": shown,
+                "start": from_date,
+                "end": to_date,
+            },
         ).fetchone()
     assert saved and invoices
     return build(
-        (from_date, to_date), marketplace, now, before,
+        (from_date, to_date), marketplace, shown, now, before,
         latest=max((source.end for source in everything if source.counts), default=None),
         waiting=saved["waiting"], last_saved=saved["last_saved"],
         invoiced=(invoices["invoices"], invoices["vat"]),
@@ -920,6 +949,7 @@ def get_analytics(
 def build(
     period: tuple[date, date],
     marketplace: Literal["all", "amazon_ae", "noon"],
+    currency: str,
     now: Sequence[Source],
     before: Sequence[Source],
     *,
@@ -940,6 +970,7 @@ def build(
         period=Range(from_=period[0], to=period[1]),
         previous_period=Range(from_=previous[0], to=previous[1]),
         marketplace=marketplace,
+        currency=currency,
         health=_health(sums, waiting, last_saved),
         figures=Figures(
             gross_sales=_amount(sums.gross, earlier.gross, there_was_one, status),

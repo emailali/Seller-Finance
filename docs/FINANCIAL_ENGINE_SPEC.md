@@ -97,8 +97,10 @@ converted into a line of the type `unmapped` and no longer held, so the payout i
   prints them for equal units.
 - **Formulas without a saved result** (`backend/app/inspect_worker.py`): `+ - * /`, SUM and ROUND over cells of the same row are worked out
   with decimals. Anything else, and a cell such as `#REF!`, holds its row and is named. A saved result is used as it is.
-- **Currency:** AED is never assumed. If a report has no currency column, a member must say that every amount is in AED. An empty cell in
-  such a column still holds its row.
+- **Currency:** none is ever assumed, converted or added to another. A report is in one currency, which a member confirms. If its files name none
+  or more than one, the member must say it first, and rows in another currency are held. Text about a currency that cannot be read never
+  stops a file: it is kept as printed and marked. Currencies with three decimals (BHD, IQD, JOD, KWD, LYD, OMR, TND) are recognised and
+  refused, because amounts are kept with two.
 - **Settlement overview:** a table with one row for each settlement (number, date, gross, fees, refunds, net). Each row must add up. It is saved
   as `overview-<number>`, so it never replaces the marketplace's own report.
 - **VAT that Amazon keeps** (`ItemWithheldTax`, `MarketplaceFacilitatorVAT-...`) is a VAT line. Nothing says whether it reached the tax authority.
@@ -365,7 +367,7 @@ serious comes first:
 
 ## Quarantine rules
 
-A line is quarantined when its needed amount or reference cannot be read, its currency is not AED, its VAT does not add up, its amounts
+A line is quarantined when its needed amount or reference cannot be read, its currency is not the one of its report, its VAT does not add up, its amounts
 do not give the total that the row states, or it repeats another row. An unknown label, a renamed or a missing column is no reason (D32).
 
 - **A sheet without all amount columns** is read in part. If its columns do not explain the total of a row, the rest becomes an `unmapped`
@@ -377,7 +379,7 @@ do not give the total that the row states, or it repeats another row. An unknown
 - Every held row has one exact reason, from the list `REASONS` in `backend/app/validation.py`. It is saved apart from the lines, with
   that reason, when the member confirms.
 - **A row with a readable amount** keeps that amount. A member says only what it is, or leaves out a row that is held as a double.
-- **A row without a readable amount in AED cannot be marked as resolved.** A member can enter a manual adjustment, which is saved as such.
+- **A row without a readable amount in the currency of its report cannot be marked as resolved.** A member can enter a manual adjustment, which is saved as such.
 - Holding rows never changes a stated total, and no total is adjusted to make a balance pass.
 - Nothing is guessed. A similar fee name is a suggestion for a person, not a classification.
 

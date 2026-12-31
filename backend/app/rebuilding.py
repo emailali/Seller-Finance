@@ -32,6 +32,7 @@ class Rebuild(BaseModel):
     replaced_uploads: list[UUID]
     prior: Side
     rebuilt: Side
+    prior_currencies: list[str]  # what the replaced uploads are in. Not added to the new one
     changes_nothing: bool  # true if both readings are the same. It is then not saved
 
 
@@ -39,6 +40,7 @@ class Rebuild(BaseModel):
 class ReadingBefore:
     side: Side
     content: "Content"
+    currencies: list[str]
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class Content:
     orders: tuple[Any, ...]
     sides: tuple[Any, ...]
     lines_with_sku: int
+    currencies: frozenset[str]
 
 
 def prior_reading(connection: Connection, organization_id: UUID, uploads: list[UUID]) -> ReadingBefore:
@@ -109,7 +112,15 @@ def prior_reading(connection: Connection, organization_id: UUID, uploads: list[U
     statements = rows(
         f"select statement_ref, period_start, period_end, stated_total from app.statements s {of_statements}"
     )
+    currencies = [
+        found
+        for (found,) in rows(
+            """select distinct currency from app.upload_batches
+               where organization_id = %(organization)s and id = any(%(uploads)s) and currency is not null order by 1"""
+        )
+    ]
     return ReadingBefore(
+        currencies=currencies,
         side=Side(
             converted_rows=converted + found_orders[0] + sides[0] + paid_rows[0][0],
             converted_amount=amount,
@@ -126,12 +137,13 @@ def prior_reading(connection: Connection, organization_id: UUID, uploads: list[U
             orders=tuple(found_orders),
             sides=tuple(sides),
             lines_with_sku=with_sku,
+            currencies=frozenset(currencies),
         ),
     )
 
 
 def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | None]]) -> Content:
-    """`statements` has the reference to save, the facts, and the stated total in AED."""
+    """`statements` has the reference to save, the facts, and the stated total."""
     lines: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     held: dict[tuple[str, str | None], list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
     payouts = [(found.statement_ref or "", stated) for _, found, stated in statements if stated is not None]
@@ -165,4 +177,5 @@ def read_now(book: Book, statements: list[tuple[str, StatementCheck, Decimal | N
         orders=tuple(orders),
         sides=tuple(sides),
         lines_with_sku=with_sku,
+        currencies=frozenset(filter(None, [book.currency.code])),
     )

@@ -3,7 +3,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Money, useCurrency, useInCurrency } from "@/components/shared/money";
 import { Segmented } from "@/components/shared/segmented";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
@@ -169,6 +169,8 @@ interface EditFormProps {
 }
 
 function EditForm({ row, same, busy, onSay, onCancel }: EditFormProps) {
+  const currency = useCurrency();
+  const named = useInCurrency();
   const id = useId();
   const mustType = row.amount === null || row.action === "adjust";
   const [what, setWhat] = useState<Classification | "">("");
@@ -181,7 +183,7 @@ function EditForm({ row, same, busy, onSay, onCancel }: EditFormProps) {
     event.preventDefault();
     if (!what) return setProblem({ of: "what", text: "Choose what this row is." });
     if (typed.trim().startsWith("-")) return setProblem({ of: "amount", text: "Enter the amount without a minus, and choose its effect above." });
-    const amount = parseAmountInput(typed);
+    const amount = parseAmountInput(typed, { currency });
     if (!amount.ok) return setProblem({ of: "amount", text: amount.reason });
     const value = direction === "in" ? amount.value : negate(amount.value);
     const isRead = !mustType && row.amount !== null && toFils(value) === toFils(row.amount);
@@ -218,7 +220,7 @@ function EditForm({ row, same, busy, onSay, onCancel }: EditFormProps) {
         options={[{ value: "in", label: "Raises the payout" }, { value: "out", label: "Lowers the payout" }]}
       />
       <div>
-        <Label htmlFor={`${id}-amount`} className="mb-1.5">Amount (AED)</Label>
+        <Label htmlFor={`${id}-amount`} className="mb-1.5">{named("Amount")}</Label>
         <Input
           id={`${id}-amount`} inputMode="decimal" autoComplete="off" placeholder="0.00" value={typed} className="num sm:w-48"
           onChange={(event) => {
@@ -228,7 +230,7 @@ function EditForm({ row, same, busy, onSay, onCancel }: EditFormProps) {
           {...(problem?.of === "amount" && { "aria-invalid": true, "aria-describedby": `${id}-problem` })}
         />
         <p className="mt-1 max-w-prose text-xs text-muted-foreground">
-          {mustType && "No amount in AED could be read from this row. "}
+          {mustType && `No amount${currency ? ` in ${currency}` : ""} could be read from this row. `}
           A value that you type is saved as a manual adjustment and marked as typed. It never makes a check against the
           report&apos;s total pass.
         </p>

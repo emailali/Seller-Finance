@@ -7,7 +7,7 @@ from decimal import Decimal as D
 import pytest
 from app import inspection, validation
 from app.inspection import Number, Pick, read_rows
-from app.lines import Layout, Reader, Record, amazon_line_type, key
+from app.lines import Currency, Layout, Reader, Record, amazon_line_type, key
 from psycopg import sql
 from test_identification import (
     NOON_NOTED,
@@ -62,12 +62,12 @@ def report(headers, rows, delimiter="\t") -> bytes:
     return "\n".join(printed).encode()
 
 
-def ready(person, content, marketplace="amazon_ae", file_type="csv"):
+def ready(person, content, marketplace="amazon_ae", file_type="csv", **answers):
     files = content if isinstance(content, list) else [content]
     accounts = person.get("/v1/marketplace-accounts").json()
     account = next((a["id"] for a in accounts if a["marketplace"] == marketplace), None)
     upload = inspected(person, *files, file_type=file_type)
-    response = identify(person, upload, account or add_account(person, marketplace))
+    response = identify(person, upload, account or add_account(person, marketplace), **answers)
     assert response.json()["upload"]["state"] == "identified", response.text
     assert map_columns(person, upload).json()["upload"]["state"] == "mapped"
     return upload
@@ -218,7 +218,9 @@ def test_unclear_facts_are_held_and_the_lines_are_still_converted(owner_browser,
 
 
 def test_a_settlement_in_another_currency_is_held_as_a_whole(owner_browser):
-    body = validated(owner_browser, report(SETTLEMENT, [FACTS | {"currency": "USD"}, *LINES]))
+    dollars = report(SETTLEMENT, [FACTS | {"currency": "USD"}, *LINES])
+    dirhams = report(SETTLEMENT, [FACTS | {"settlement-id": "S-2", "total-amount": ""}])
+    body = validated(owner_browser, [dollars, dirhams], currency="AED")
     assert (body["rows"]["converted"], body["rows"]["held_for_review"]) == (0, 5)
     (reason,) = body["held_for_review"]["reasons"]
     assert (reason["reason"], reason["amount"]) == ("unsupported_currency", "0.00"), "dollars are not added up as AED"
@@ -305,7 +307,7 @@ def test_orders(owner_browser):
         order("Shipped", currency="USD"),
         order("Shipped", sku=""),
     ]
-    body = validated(owner_browser, report(ORDERS, rows))
+    body = validated(owner_browser, report(ORDERS, rows), currency="AED")
     assert body["rows"]["ignored"] == {"cancelled": 1, "not_shipped": 1}
     assert body["converted"]["orders"] == {
         "orders": 4,
@@ -369,7 +371,7 @@ def test_noon_with_either_sign_gives_the_same_figures(owner_browser, sign):
 )
 def test_noon_rows_that_are_not_certain(owner_browser, row, reason, amount):
     good = noon("Order", "100.00", "-10.00", "-0.50", "89.50")
-    body = validated(owner_browser, report(NOON_STATEMENT, [good, good, row], ","), "noon")
+    body = validated(owner_browser, report(NOON_STATEMENT, [good, good, row], ","), "noon", currency="AED")
     (found,) = body["held_for_review"]["items"]
     assert (found["row_number"], found["reason"], found["amount"]) == (4, reason, amount)
     assert totals(body["converted"]["statements"][0]) == {"sale": "200.00", "fee": "-20.00", "vat": "-1.00"}
@@ -430,7 +432,7 @@ def test_payouts_among_noon_transactions_are_not_sales(owner_browser):
 
 
 def read(kind, *rows):
-    return list(Reader(kind).read(lambda: map(Record, rows)))
+    return list(Reader(kind, currency=Currency("AED")).read(lambda: map(Record, rows)))
 
 
 def test_a_named_noon_fee():

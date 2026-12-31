@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from app.analytics import Source, Sums, check_range, choose, fill, load_sources
+from app.currencies import AskedCurrency, shown_currency
 from app.engine import Status
 from app.errors import AppError
 from app.expenses import BusinessDate
@@ -188,6 +189,7 @@ router = APIRouter(prefix="/v1/advisor", tags=["advisor"])
 def list_flags(
     member: CurrentMember,
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
     from_date: Annotated[BusinessDate | None, Query(alias="from")] = None,
     to_date: Annotated[BusinessDate | None, Query(alias="to")] = None,
 ) -> list[Flag]:
@@ -197,16 +199,17 @@ def list_flags(
     start, end = (from_date, to_date) if from_date and to_date else _ALWAYS
     check_range(start, end)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        everything = load_sources(cursor, member.organization_id, marketplace)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        everything = load_sources(cursor, member.organization_id, marketplace, shown)
         choose(everything)
         now = [source for source in everything if start <= source.end <= end]
         fill(cursor, member.organization_id, now)
-        orders = orders_of_range(cursor, member.organization_id, marketplace, start, end)
+        orders = orders_of_range(cursor, member.organization_id, marketplace, shown, start, end)
         flags = [
             *statement_flags(now),
             *payout_flags(payouts_of(cursor, member.organization_id, everything, now)),
             *_conflicts(cursor, member.organization_id, now),
-            *order_flags(orders, load_catalog(cursor, member.organization_id)),
+            *order_flags(orders, load_catalog(cursor, member.organization_id, shown)),
             *check_flags(now),
         ]
     order = get_args(FlagKind)

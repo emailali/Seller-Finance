@@ -7,7 +7,7 @@ import { Card } from "@/components/shared/card";
 import { Cell, DataTable, Head, RowHead, Under } from "@/components/shared/data-table";
 import { HeroMoney } from "@/components/shared/figure";
 import { InfoTip } from "@/components/shared/info-tip";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { ReportPage } from "@/components/shared/report-page";
 import { NoFigure, Stat } from "@/components/shared/stat";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -70,7 +70,7 @@ function Page({ data }: { data: FeesPage }) {
   );
 }
 
-const Title = ({ id, children, note, info }: { id: string; children: React.ReactNode; note: string; info?: React.ReactNode }) => (
+const Title = ({ id, children, note, info }: { id: string; children: React.ReactNode; note: React.ReactNode; info?: React.ReactNode }) => (
   <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 @max-xl:px-4">
     <div>
       <h2 id={id} className="font-semibold">{children}</h2>
@@ -86,7 +86,7 @@ const Nothing = ({ children }: { children: React.ReactNode }) => (
 function Names({ data }: { data: FeesPage }) {
   return (
     <Card aria-labelledby="names-title" className="@container min-w-0 p-0">
-      <Title id="names-title" note="AED. Each fee under the name on the statement.">Fees by Name</Title>
+      <Title id="names-title" note={<><Currency />. Each fee under the name on the statement.</>}>Fees by Name</Title>
       {data.names.length === 0 ? <Nothing>No fee on these statements.</Nothing> : (
         <DataTable
           label="Table of fees"
@@ -121,7 +121,7 @@ function Refunds({ data }: { data: FeesPage }) {
   return (
     <Card aria-labelledby="refunds-title" className="@container min-w-0 p-0">
       <Title
-        id="refunds-title" note="AED. The largest first."
+        id="refunds-title" note={<><Currency />. The largest first.</>}
         info={<p>The share is of the sales of the same product in this range. A refund of an earlier sale counts here, so it can be above 100%.</p>}
       >
         Refunds by Product
@@ -166,7 +166,7 @@ function Unusual({ data }: { data: FeesPage }) {
         id="unusual-title" note="Worth a look, and no proof of an error."
         info={(
           <>
-            <p>Each sale is compared with the middle rate of the same product in the same account, once there are three. It shows here from 1 percentage point and AED 1.00 of difference.</p>
+            <p>Each sale is compared with the middle rate of the same product in the same account, once there are three. It shows here from 1 percentage point and <Currency /> 1.00 of difference.</p>
             <p>Orders with a refund, a held row or a decision by hand are left out. A change of category or price can explain a difference.</p>
           </>
         )}

@@ -8,7 +8,7 @@ import { isMockApi } from "@/lib/api";
 import { navItemClass } from "./sidebar-nav";
 
 const RULES = [
-  ["Totals are exact", "Amounts are added in whole fils. Percentages such as VAT are rounded to the nearest fils."],
+  ["Totals are exact", "Amounts are added in whole fils, cents or pence, and never across two currencies. Percentages such as VAT are rounded to the nearest one."],
   ["Status travels with the number", "Each headline figure says whether it is matched, estimated or incomplete."],
   ["Inventory is not an expense", "Stock purchases are left out of operating expenses by default, so COGS is not counted twice."],
   // Planned behaviour. Do not state it as fact until the backend enforces file deletion.

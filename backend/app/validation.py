@@ -31,7 +31,19 @@ from app.identification import (
     identified_as,
 )
 from app.inspection import NOTES, PROBLEMS, Findings, Note, Pick, Rows, Sheet, read_rows
-from app.lines import RULES_VERSION, ZERO, Layout, LineType, Outcome, Reader, Reason, Record, SideKind, SideState
+from app.lines import (
+    RULES_VERSION,
+    ZERO,
+    Currency,
+    Layout,
+    LineType,
+    Outcome,
+    Reader,
+    Reason,
+    Record,
+    SideKind,
+    SideState,
+)
 from app.money import Money, money_context
 from app.raw_files import RawFileStore
 from app.reports import COST_LISTS, ORDER_REPORTS, REPORTS, SIDE_REPORTS, ReportType
@@ -61,7 +73,7 @@ REASONS: dict[Reason, str] = {
     "unreadable_date": "The row has no date that can be read, and it cannot be placed in time without one.",
     "unreadable_reference": "A number that the row needs is missing or unusable. The label says which one and why.",
     "missing_sku": "The product code is missing or cannot be used.",
-    "unsupported_currency": "The row is not in AED, and the app does not convert money.",
+    "unsupported_currency": "The row is not in the currency of this upload, and the app does not convert money.",
     "amounts_do_not_add_up": "The amounts of this row do not give the total that the row states.",
     "conflicting_signs": "The plus or minus signs of this row do not fit the other rows of this file.",
     "conflicting_columns": "Two columns for the same thing have different values, so it is unclear which one counts.",
@@ -227,7 +239,7 @@ class HeldRow(BaseModel):
 
 Action = Literal[
     "classify",  # the amount was read. It can be accepted, corrected or skipped
-    "adjust",  # no amount in AED was read, so a member can type it, or skip the row
+    "adjust",  # no amount in the currency of the upload was read, so a member can type it, or skip the row
     "skip_only",  # another marketplace's money cannot count here
     "upload_again",  # it belongs to no statement that is saved. A better file helps, or the row is skipped
 ]
@@ -321,7 +333,7 @@ class Book:
         account_id: UUID,
         kind: ReportType,
         imported: list[tuple[date, date]],
-        member_currency: str | None = None,
+        currency: Currency | None = None,
         rows: BinaryIO | None = None,
         choices: Choices | None = None,
     ) -> None:
@@ -329,12 +341,13 @@ class Book:
         self.kind = kind
         said = choices or Choices()
         self.period = said.period
-        self.reader = Reader(kind, imported, member_currency=member_currency, month_first=said.month_first)
+        self.currency = currency or Currency(None)
+        self.reader = Reader(kind, imported, currency=self.currency, month_first=said.month_first)
         self.statements: dict[str | None, Statement] = {}
         self.payouts: list[PayoutFound] = []
         self._rows = rows
         self._kept_apart: dict[Place, tuple[Reason, str | None]] = {}
-        basis = [RULES_VERSION, kind, str(account_id), member_currency, said.model_dump_json()]
+        basis = [RULES_VERSION, kind, str(account_id), self.currency.code, self.currency.stated, said.model_dump_json()]
         self._digest = hashlib.sha256(json.dumps(basis).encode())
         self.rows_read = self._converted = 0
         self._ignored: Counter[str] = Counter()
@@ -544,9 +557,9 @@ class Book:
             ]
             held = sum((total for _, total in self._reasons.values()), ZERO)
         stated = [
-            PayoutFound(payout_ref=name, paid_on=facts.paid_on, amount=facts.total)
+            PayoutFound(payout_ref=name, paid_on=facts.paid_on, amount=total)
             for name, facts in self.reader.amazon.statements.items()
-            if name and facts.total is not None and facts.currency == "aed"
+            if name and (total := facts.total_in(self.currency)) is not None
         ]
         labels = sorted(self._labels.items(), key=lambda item: -item[1][0])[:SHOWN]
         return {
@@ -616,7 +629,7 @@ class Book:
             start, end, is_from_rows = statement.first, statement.last, True
             if (start is None or end is None) and self.period and (statement.totals or name):
                 (start, end), is_from_rows = self.period, False
-        stated = facts.total if facts and facts.currency == "aed" else None
+        stated = facts.total_in(self.currency) if facts else None
         difference = None if stated is None else statement.read - stated
         return StatementCheck(
             statement_ref=name,
@@ -662,9 +675,9 @@ def read_everything(
     imported: list[tuple[date, date]],
 ) -> Iterator[tuple[Book, Problems, dict[UUID, Findings]]]:
     """The rows stay readable until the end of the `with` block."""
-    account_id, kind, member_currency, choices = identified
+    account_id, kind, currency, choices = identified
     with tempfile.TemporaryFile() as kept:
-        book = Book(account_id, kind, imported, member_currency, kept, choices)
+        book = Book(account_id, kind, imported, currency, kept, choices)
         problems: Problems = {}
         empty: Problems = {}
 
@@ -696,6 +709,8 @@ def read_everything(
                     problems[file_id] = ReportFileProblem(code="too_many_statements", detail=detail)
                 if book.reader.has_unclear_days:
                     found.notes.append("month_first" if choices.month_first else "day_first")
+                if book.reader.has_unread_currency:
+                    found.notes.append("currency_unread")
                 if book.reader.amazon.has_positive_fees:
                     found.notes.append("fees_positive")
 

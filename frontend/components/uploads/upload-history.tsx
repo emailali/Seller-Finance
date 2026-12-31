@@ -54,6 +54,7 @@ export function UploadHistory({ uploads, canEdit, onContinue, onCancel, onShow }
                   {[
                     moment,
                     `${count} ${count === 1 ? "file" : "files"}`,
+                    upload.currency,
                     count > 0 && upload.files.map((file) => formatBytes(file.size_bytes)).join(" + "),
                     rawFileText(upload),
                   ].filter(Boolean).join(" · ")}
@@ -67,6 +68,7 @@ export function UploadHistory({ uploads, canEdit, onContinue, onCancel, onShow }
                   <p className="mt-0.5 text-xs text-muted-foreground">It was not confirmed in time, so nothing was saved.</p>
                 )}
               </div>
+              {upload.currency_note_is_unread && <StatusBadge status="estimated" label="Currency note not understood" />}
               <StatusBadge {...STATE[upload.state]} />
               {canEdit && isWaiting(upload) && (
                 <div className="flex gap-2">

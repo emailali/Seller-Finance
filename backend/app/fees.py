@@ -19,6 +19,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from app.analytics import FEES, DeductionKey, Percent, Range, Source, Sums, by_end, check_range, meaning, percent
+from app.currencies import AskedCurrency, shown_currency
 from app.engine import Status
 from app.expenses import BusinessDate
 from app.lifecycle import Item, MarketplaceFilter, OrdersOfRange, orders_of_range
@@ -30,7 +31,7 @@ from app.vat import ZERO
 SHOWN = 50
 LEAST_ITEMS = 3  # with fewer, no rate is the usual one
 LEAST_POINTS = Decimal(1)  # percentage points
-LEAST_AMOUNT = Decimal(1)  # AED
+LEAST_AMOUNT = Decimal(1)  # in the currency of the page
 
 
 class FeeGroup(BaseModel):
@@ -88,6 +89,7 @@ class UnusualCharge(BaseModel):
 class Fees(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     status: Status
     statements: int
     held_rows: int
@@ -277,10 +279,12 @@ def get_fees(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> Fees:
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        orders = orders_of_range(cursor, member.organization_id, marketplace, from_date, to_date, filled=True)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        orders = orders_of_range(cursor, member.organization_id, marketplace, shown, from_date, to_date, filled=True)
         now = {name: source for name, source in orders.view.sources.items() if name in orders.view.in_range}
         names = _names(cursor, member.organization_id, now)
     sums = Sums(list(now.values()))
@@ -292,6 +296,7 @@ def get_fees(
         return Fees(
             period=Range(from_=from_date, to=to_date),
             marketplace=marketplace,
+            currency=shown,
             status=sums.status(),
             statements=len(sums.counted),
             held_rows=sums.held_rows,

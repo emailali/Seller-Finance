@@ -6,8 +6,8 @@ import { EXPENSE_CATEGORIES, type Expense, type ExpenseInput } from "@/lib/types
 import { API_URL, Browser, checkError, input, join, newKey, newOwner } from "./browser";
 
 const EXPENSE = [
-  "amount", "category", "created_at", "date", "description", "id", "is_sample", "is_scheduled", "note", "reversal_of",
-  "treatment", "vat_amount", "version",
+  "amount", "category", "created_at", "currency", "date", "description", "id", "is_sample", "is_scheduled", "note",
+  "reversal_of", "treatment", "vat_amount", "version",
 ];
 const MONEY = /^-?(0|[1-9]\d*)\.\d{2}$/;
 const today = todayInUae();
@@ -31,7 +31,7 @@ async function create(person: Browser, fields: Partial<ExpenseInput> = {}): Prom
 async function list(person: Browser, period?: { from: string; to: string }) {
   await person.run((api) => api.listExpenses(period));
   const body = checkExpenseList(person.last.json);
-  assert.deepEqual(Object.keys(body).sort(), ["expenses", "totals"]);
+  assert.deepEqual(Object.keys(body).sort(), ["currency", "expenses", "totals"]);
   body.expenses.forEach(checkWire);
   for (const total of Object.values(body.totals)) assert.match(total, MONEY);
   return body;
@@ -44,6 +44,7 @@ beforeAll(async () => {
 
 test("an empty list still has four totals", async () => {
   assert.deepEqual(await list(owner), {
+    currency: "AED",
     expenses: [],
     totals: {
       actual_operating_total: "0.00", actual_excluded_inventory_total: "0.00",
@@ -234,7 +235,7 @@ test("no endpoint was added without a decision about its contract test", async (
     "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
     "POST /v1/uploads/{id}/inspect", "POST /v1/uploads/{id}/cancel",
     "POST /v1/uploads/{id}/identify", "POST /v1/uploads/{id}/map", "POST /v1/uploads/{id}/validate", "POST /v1/uploads/{id}/preview",
-    "POST /v1/uploads/{id}/confirm", "GET /v1/uploads/{id}/result", "GET /v1/marketplace-accounts",
+    "POST /v1/uploads/{id}/confirm", "PUT /v1/uploads/{id}/currency", "GET /v1/currencies", "GET /v1/uploads/{id}/result", "GET /v1/marketplace-accounts",
     "GET /v1/uploads/{id}/held-rows", "POST /v1/uploads/{id}/held-rows/decide", "POST /v1/uploads/{id}/held-rows/reopen",
     "POST /v1/marketplace-accounts",
     "POST /v1/leads", "GET /v1/payouts", "POST /v1/payouts/confirm", "POST /v1/payouts/take-back", "GET /v1/reconciliation", "GET /v1/fees",

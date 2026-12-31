@@ -10,7 +10,7 @@ import type { Analytics as Data, AnalyticsPoint, AnalyticsStatement } from "@/li
 const mocks = vi.hoisted(() => ({ answer: null as unknown as (query: unknown) => Promise<unknown>, orders: null as unknown as (query: unknown) => Promise<unknown> }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  api: { getAnalytics: (query: unknown) => mocks.answer(query), listOrders: (query: unknown) => mocks.orders(query) },
+  api: { getCurrencies: async () => ({ current: "AED", saved: [{ currency: "AED", reports: 1, expenses: 0 }] }), getAnalytics: (query: unknown) => mocks.answer(query), listOrders: (query: unknown) => mocks.orders(query) },
 }));
 
 import { FiltersProvider, useFilters } from "@/components/layout/filters-provider";
@@ -35,7 +35,7 @@ const row = (ref: string, more: Partial<AnalyticsStatement> = {}): AnalyticsStat
 const HELD = { held_rows: 1, held_amount: "3.25" };
 function report({ from, to, marketplace }: ReportQuery, more: Partial<Data> = {}): Data {
   return {
-    period: { from, to }, previous_period: { from: "2026-11-01", to: "2026-11-30" }, marketplace,
+    currency: "AED", period: { from, to }, previous_period: { from: "2026-11-01", to: "2026-11-30" }, marketplace,
     health: {
       state: "held_rows", statements: 2, balances: { passed: 1, failed: 0, not_possible: 1 }, held_rows: 1,
       uploads_waiting: 1, last_saved_at: "2026-12-24T11:05:00Z",
@@ -78,7 +78,7 @@ beforeEach(() => {
   answer = report;
   mocks.orders = async () => null;
   mocks.answer = async (query) => {
-    asked.push(query as ReportQuery);
+    asked.push(JSON.parse(JSON.stringify(query))); // a key without a value is not sent
     const body = answer(query as ReportQuery);
     return body && checkAnalytics(body);
   };
@@ -227,7 +227,8 @@ test("a picked date is forgotten when the filters change", async () => {
   await press("14 Dec 2026");
   await press("Only Noon");
   await waitFor(() => assert.equal(asked.at(-1)!.marketplace, "noon"));
-  assert.notEqual(asked.at(-1)!.from, asked.at(-1)!.to);
+  // Not "a range of more than one day": on the first of a month, this month is one day
+  assert.notEqual(asked.at(-1)!.from, "2026-12-14");
   assert.ok(!screen.queryByRole("button", { name: "Back to the whole range" }));
 });
 
@@ -370,7 +371,7 @@ test("the badges of a period, and the change of a share", () => {
 
 const STAGES = ["settled", "refunded", "refund_pending", "awaiting_payout", "unverified"] as const;
 const ordersPage = ({ from, to, marketplace }: ReportQuery) => ({
-  period: { from, to }, marketplace, items: [], total: 0, offset: 0,
+  currency: "AED", period: { from, to }, marketplace, items: [], total: 0, offset: 0,
   strip: {
     net_payout: "0.00", without_order: "0.00", reserve_held: "0.00", matches: [], lists: [],
     stages: STAGES.map((stage) => ({

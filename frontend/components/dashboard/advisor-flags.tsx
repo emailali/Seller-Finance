@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
+import { useCurrency } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { useAsync } from "@/hooks/use-async";
@@ -17,8 +18,8 @@ const FIRST = 8;
 
 /** Everything that stands between the reports and a confirmed figure, for the range and marketplace on screen. */
 export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
-  const { period: { from, to }, marketplace } = useFilters();
-  const load = useCallback(() => api.listAdvisorFlags({ from, to, marketplace }), [from, to, marketplace]);
+  const { period: { from, to }, marketplace, asked } = useFilters();
+  const load = useCallback(() => api.listAdvisorFlags({ from, to, marketplace, currency: asked }), [from, to, marketplace, asked]);
   const { data: flags, error, loading, retry } = useAsync(load);
   const [showsAll, setShowsAll] = useState(!compact);
   const shown = showsAll ? flags : flags?.slice(0, FIRST);
@@ -61,7 +62,7 @@ export function AdvisorFlags({ compact = false }: { compact?: boolean }) {
 }
 
 function Row({ flag }: { flag: AdvisorFlag }) {
-  const { badge, title, detail, action } = flagText(flag);
+  const { badge, title, detail, action } = flagText(flag, useCurrency());
   return (
     <li className="min-w-0 bg-card px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">

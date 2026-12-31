@@ -25,7 +25,7 @@ const LABEL: Record<ExportKind, { name: string; note: string }> = {
 /** Files with the same range and marketplace as the page. */
 export function ExportMenu() {
   const session = useSession();
-  const { period, marketplace } = useFilters();
+  const { period, marketplace, currency } = useFilters();
   const [preparing, setPreparing] = useState(false);
   const [said, setSaid] = useState<{ text: string; isProblem: boolean } | null>(null);
   if (!exportsApi || !session) return null;
@@ -60,15 +60,15 @@ export function ExportMenu() {
           <DropdownMenuLabel>
             CSV files
             <span className="block text-xs font-normal text-muted-foreground">
-              <span className="num">{formatPeriod(period)}</span>, {MARKETPLACE_LABEL[marketplace]}
+              <span className="num">{formatPeriod(period)}</span>, {MARKETPLACE_LABEL[marketplace]}{currency && `, ${currency}`}
             </span>
           </DropdownMenuLabel>
           {EXPORT_KINDS.map((kind) => (
             <DropdownMenuItem
               key={kind} disabled={preparing}
               onSelect={() => void run(
-                LABEL[kind].name, `ledgerpulse-${kind}-${period.from}-to-${period.to}.csv`,
-                () => client.exportTable(kind, { ...period, marketplace }),
+                LABEL[kind].name, `ledgerpulse-${kind}${currency ? `-${currency}` : ""}-${period.from}-to-${period.to}.csv`,
+                () => client.exportTable(kind, { ...period, marketplace, ...(currency && { currency }) }),
               )}
             >
               <FileSpreadsheet aria-hidden />

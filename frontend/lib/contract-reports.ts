@@ -3,7 +3,7 @@ import {
   SIDE_STATES,
 } from "./codes.ts";
 import {
-  amount, checkFigure, count, day, fail, flag, known, list, object, oneOf, orNull, text, type Json,
+  amount, checkFigure, count, currency, day, fail, flag, known, list, object, oneOf, orNull, text, type Json,
 } from "./contract.ts";
 import type { FeesPage, Payout, PayoutPage, ProductCost, ProductPage, Reconciliation } from "./types.ts";
 
@@ -49,6 +49,7 @@ export function checkPayout(value: unknown): Payout {
 
 export function checkPayouts(value: unknown): PayoutPage {
   const body = object(value, "payouts");
+  currency(body.currency);
   checkRange(body);
   const totals = object(body.totals, "totals");
   for (const key of ["payouts", "confirmed", "waiting", "listed_only"]) count(totals[key], `totals.${key}`, 0);
@@ -72,6 +73,7 @@ export function checkPayouts(value: unknown): PayoutPage {
 
 export function checkReconciliation(value: unknown): Reconciliation {
   const body = object(value, "reconciliation");
+  currency(body.currency);
   const period = object(body.period, "period");
   for (const key of ["from", "to"]) day(period[key], `period.${key}`);
   oneOf(body.marketplace, ["all", ...SELLER_MARKETPLACES], "marketplace");
@@ -129,6 +131,7 @@ export function checkReconciliation(value: unknown): Reconciliation {
 
 export function checkFees(value: unknown): FeesPage {
   const body = object(value, "fees");
+  currency(body.currency);
   checkRange(body);
   known(body, "status", DATA_STATUSES, "incomplete");
   for (const key of ["statements", "held_rows", "refunded_products_total", "unusual_total", "compared_items"])
@@ -194,6 +197,7 @@ function checkCode(value: unknown) {
 
 export function checkProducts(value: unknown): ProductPage {
   const body = object(value, "products");
+  currency(body.currency);
   checkRange(body);
   const totals = object(body.totals, "totals");
   for (const key of [

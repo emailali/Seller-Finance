@@ -127,5 +127,5 @@ export async function join(owner: Browser, role: string): Promise<Browser> {
 export const newKey = () => crypto.randomUUID();
 export const input = (fields: Partial<ExpenseInput>): ExpenseInput => ({
   amount: "105.00", vat_amount: null, description: "Office rent", date: "2026-01-15", category: "Rent", note: "",
-  treatment: "operating", ...fields,
+  treatment: "operating", currency: "AED", ...fields,
 });

@@ -11,6 +11,7 @@ import { BRAND, isActive, NAV_LINKS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { PrivacyDialog } from "./privacy-dialog";
+import { useFilters } from "./filters-provider";
 import { ThemeToggle } from "./theme-toggle";
 
 export const navItemClass =
@@ -25,6 +26,7 @@ interface SidebarNavProps {
 export function SidebarNav({ id, onNavigate }: SidebarNavProps) {
   const pathname = usePathname();
   const { drawerOpen, openDrawer } = useExpenses();
+  const { currency } = useFilters();
 
   const links = NAV_LINKS.map(({ href, label, icon: Icon }) => {
     const active = isActive(pathname, href);
@@ -74,7 +76,7 @@ export function SidebarNav({ id, onNavigate }: SidebarNavProps) {
         <BrandMark />
         <div>
           <p className="text-sm leading-tight font-semibold">{BRAND}</p>
-          <p className="num text-[11px] text-muted-foreground">UAE • AED</p>
+          <p className="num text-[11px] text-muted-foreground">UAE{currency && ` • ${currency}`}</p>
         </div>
       </div>
 

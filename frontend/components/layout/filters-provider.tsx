@@ -1,8 +1,11 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { InCurrency } from "@/components/shared/money";
+import { useAsync } from "@/hooks/use-async";
+import { api } from "@/lib/api";
 import { resolvePreset, todayInUae, type Period, type PeriodPreset } from "@/lib/period";
-import type { Marketplace } from "@/lib/types";
+import type { Currencies, CurrencyCode, Marketplace } from "@/lib/types";
 
 interface Filters {
   /** The current UAE date. Moves on at midnight, also in a tab left open. */
@@ -13,6 +16,14 @@ interface Filters {
   setCustomPeriod: (period: Period) => void;
   marketplace: Marketplace;
   setMarketplace: (marketplace: Marketplace) => void;
+  /** What the pages ask for. Undefined until somebody chose one, and then the server decides. */
+  asked: CurrencyCode | undefined;
+  /** What the pages show. Null until it is known. */
+  currency: CurrencyCode | null;
+  /** Everything that something is saved in. */
+  saved: Currencies["saved"];
+  /** Shows the whole dashboard in this currency. Also for one that was saved in just now. */
+  showCurrency: (currency: CurrencyCode) => void;
 }
 
 const FiltersContext = createContext<Filters | null>(null);
@@ -22,6 +33,10 @@ export function FiltersProvider({ children }: { children: React.ReactNode }) {
   const [preset, choosePreset] = useState<PeriodPreset>("this-month");
   const [custom, setCustomPeriod] = useState<Period | null>(null);
   const [marketplace, setMarketplace] = useState<Marketplace>("all");
+
+  const [asked, setAsked] = useState<CurrencyCode>();
+  const { data: currencies, retry: reloadCurrencies } = useAsync(useCallback(() => api.getCurrencies(), []));
+  const currency = asked ?? currencies?.current ?? null;
 
   const [today, setToday] = useState(todayInUae);
   useEffect(() => {
@@ -52,10 +67,17 @@ export function FiltersProvider({ children }: { children: React.ReactNode }) {
       setCustomPeriod,
       marketplace,
       setMarketplace,
+      asked,
+      currency,
+      saved: currencies?.saved ?? [],
+      showCurrency: (next) => {
+        setAsked(next);
+        reloadCurrencies();
+      },
     }),
-    [today, preset, from, to, marketplace],
+    [today, preset, from, to, marketplace, asked, currency, currencies, reloadCurrencies],
   );
-  return <FiltersContext value={value}>{children}</FiltersContext>;
+  return <FiltersContext value={value}><InCurrency code={currency}>{children}</InCurrency></FiltersContext>;
 }
 
 export function useFilters() {

@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
-import { Money } from "@/components/shared/money";
+import { Money, useCurrency, useInCurrency } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,24 +24,26 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({ payout, onClose, onDone, onChanged }: ConfirmDialogProps) {
   const id = useId();
   const { today } = useFilters();
+  const currency = useCurrency()!; // of the payouts on the page
+  const named = useInCurrency();
   const [typed, setTyped] = useState("");
   const [day, setDay] = useState(payout.paid_on && payout.paid_on <= today ? payout.paid_on : "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ field: "amount" | "day" | null; text: string } | null>(null);
-  const amount = typed.trim() ? parseAmountInput(typed, { allowZero: true }) : null;
+  const amount = typed.trim() ? parseAmountInput(typed, { allowZero: true, currency }) : null;
   const difference = amount?.ok ? toFils(amount.value) - toFils(payout.expected) : null;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const entered = parseAmountInput(typed, { allowZero: true });
+    const entered = parseAmountInput(typed, { allowZero: true, currency });
     if (!entered.ok) return setProblem({ field: "amount", text: entered.reason.replace(" Use Reverse to cancel an entry.", "") });
     if (!day) return setProblem({ field: "day", text: "Pick the day of the deposit." });
     if (day > today) return setProblem({ field: "day", text: "The day must not be in the future." });
     setBusy(true);
     setProblem(null);
     try {
-      const saved = await api.confirmPayout(payout, entered.value, day);
+      const saved = await api.confirmPayout(payout, entered.value, day, currency);
       onDone(saved.state === "differs"
         ? `${payout.payout_ref} is saved with a difference. No other figure changed.`
         : `${payout.payout_ref} is confirmed.`);
@@ -69,7 +71,7 @@ export function ConfirmDialog({ payout, onClose, onDone, onChanged }: ConfirmDia
         <form onSubmit={submit} noValidate className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <Label htmlFor={`${id}-amount`} className="mb-1.5">Amount received (AED)</Label>
+              <Label htmlFor={`${id}-amount`} className="mb-1.5">{named("Amount received")}</Label>
               <Input
                 id={`${id}-amount`} inputMode="decimal" autoComplete="off" className="num" value={typed} autoFocus
                 onChange={(event) => { setTyped(event.target.value); setProblem(null); }} {...describe("amount")}

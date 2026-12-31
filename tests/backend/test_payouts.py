@@ -30,6 +30,7 @@ def confirm(person, payout, amount=None, expected=201, day="2026-01-16", more=No
     body = {
         "account_id": payout["account_id"], "payout_ref": payout["payout_ref"],
         "bank_amount": amount or payout["expected"], "received_on": day, "expected": payout["expected"],
+        "currency": "AED",
     } | (more or {})  # fmt: skip
     response = person.post("/v1/payouts/confirm", json=body)
     assert response.status_code == expected, response.text
@@ -37,7 +38,7 @@ def confirm(person, payout, amount=None, expected=201, day="2026-01-16", more=No
 
 
 def take_back(person, payout, expected=204):
-    name = {"account_id": payout["account_id"], "payout_ref": payout["payout_ref"]}
+    name = {"account_id": payout["account_id"], "payout_ref": payout["payout_ref"], "currency": "AED"}
     response = person.post("/v1/payouts/take-back", json=name)
     assert response.status_code == expected, response.text
 
@@ -132,7 +133,7 @@ def test_two_people_at_the_same_time(owner_browser, owner):
     def send(amount):
         body = {
             "account_id": payout["account_id"], "payout_ref": "S-1", "bank_amount": amount,
-            "received_on": "2026-01-16", "expected": "82.50",
+            "received_on": "2026-01-16", "expected": "82.50", "currency": "AED",
         }  # fmt: skip
         found.append(owner_browser.post("/v1/payouts/confirm", json=body).status_code)
 

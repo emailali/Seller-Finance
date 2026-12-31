@@ -49,7 +49,7 @@ test("a file has the range and marketplace of the page, and says so in its name"
   const [kind, query] = mocks.table.mock.calls[0] as [string, ReportQuery];
   assert.equal(kind, "statement-lines");
   assert.equal(query.marketplace, "all");
-  assert.deepEqual(mocks.saved, [[file, `ledgerpulse-statement-lines-${query.from}-to-${query.to}.csv`]]);
+  assert.deepEqual(mocks.saved, [[file, `ledgerpulse-statement-lines-AED-${query.from}-to-${query.to}.csv`]]);
 });
 
 test("a refusal is shown in the server's words, and nothing is saved", async () => {

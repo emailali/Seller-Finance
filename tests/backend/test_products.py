@@ -36,7 +36,7 @@ def code_of(one, place=0):
 
 
 def cost(person, one, amount="40.00", day="2026-01-01", replaces=None, expected=201, **more):
-    body = code_of(one) | {"unit_cost": amount, "effective_from": day, "replaces": replaces} | more
+    body = code_of(one) | {"unit_cost": amount, "effective_from": day, "replaces": replaces, "currency": "AED"} | more
     response = person.post("/v1/products/costs", json=body)
     assert response.status_code == expected, response.text
     return response.json()
@@ -217,7 +217,7 @@ def test_two_people_at_the_same_time(january, owner):
     found = []
 
     def send(amount):
-        body = code_of(one) | {"unit_cost": amount, "effective_from": "2026-01-01"}
+        body = code_of(one) | {"unit_cost": amount, "effective_from": "2026-01-01", "currency": "AED"}
         found.append(january.post("/v1/products/costs", json=body).status_code)
 
     threads = [threading.Thread(target=send, args=[f"{amount}.00"]) for amount in (1, 2, 3, 4)]

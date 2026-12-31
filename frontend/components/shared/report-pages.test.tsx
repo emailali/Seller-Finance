@@ -15,6 +15,7 @@ vi.mock("@/lib/api", async (original) => ({
 }));
 vi.mock("@/components/session/session-provider", () => ({ useSession: () => ({ organization: { role: mocks.role } }) }));
 
+import { CurrencyChoice } from "@/components/layout/currency-choice";
 import { FiltersProvider } from "@/components/layout/filters-provider";
 import { Fees } from "@/components/fees/fees";
 import { MonthCheck } from "@/components/payouts/month-check";
@@ -33,7 +34,7 @@ const totals = (more: Partial<PayoutPage["totals"]> = {}): PayoutPage["totals"] 
   expected: "82.50", payouts: 1, confirmed: 0, received: null, difference: null, waiting: 1, waiting_amount: "82.50", listed_only: 0,
   listed_only_amount: "0.00", reserve_held: "0.00", reserve_released: "0.00", ...more,
 });
-const about = ({ from, to, marketplace }: ReportQuery) => ({ period: { from, to }, marketplace, latest_statement_on: "2026-12-14" });
+const about = ({ from, to, marketplace }: ReportQuery) => ({ currency: "AED", period: { from, to }, marketplace, latest_statement_on: "2026-12-14" });
 const payouts = (query: ReportQuery, rows: Payout[], sums = totals()): PayoutPage =>
   ({ ...about(query), totals: sums, payouts: rows, planned: [], planned_total: 0 });
 
@@ -73,7 +74,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView ??= () => {};
   mocks.role = "owner";
-  mocks.api = {};
+  mocks.api = { getCurrencies: async () => ({ current: "AED", saved: [] }) };
 });
 afterEach(cleanup);
 const use = (more: Partial<FinanceApi>) => Object.assign(mocks.api, more);
@@ -238,7 +239,7 @@ test("the checks refuse amounts that are not exact, and a result with costs miss
 });
 
 const month = ({ from, to, marketplace }: ReportQuery, more: Partial<Reconciliation> = {}): Reconciliation => ({
-  period: { from, to }, marketplace, state: "incomplete", problems: 0,
+  currency: "AED", period: { from, to }, marketplace, state: "incomplete", problems: 0,
   statements: [{
     account_id: "a-1", account: "Main shop", statement_ref: "STMT-1", ended_on: "2026-12-04", is_saved: true, read: "85.00", stated: null,
     difference: null, held_rows: 0, charged: "15.00", invoiced: null, invoice_difference: null, payout: "cannot_check", invoices: "cannot_check",
@@ -281,4 +282,29 @@ test("the month check stays away without any report", async () => {
   show(<MonthCheck />);
   await waitFor(() => assert.ok(asked.mock.calls.length > 0));
   assert.equal(screen.queryByText("Month check"), null);
+});
+
+test("choosing a currency turns every page to it, and asks the server for nothing else", async () => {
+  const asked: string[] = [];
+  const saved = [{ currency: "AED", reports: 2, expenses: 1 }, { currency: "USD", reports: 1, expenses: 0 }];
+  use({
+    getCurrencies: async () => ({ current: "AED", saved }),
+    getPayouts: async (query) => {
+      asked.push(`payouts ${query.currency}`);
+      return checkPayouts({ ...payouts(query, [payout()]), currency: query.currency ?? "AED" });
+    },
+    getReconciliation: async (query) => {
+      asked.push(`check ${query.currency}`);
+      return checkReconciliation({ ...month(query), currency: query.currency ?? "AED" });
+    },
+  });
+  show(<><CurrencyChoice /><MonthCheck /><Payouts /></>);
+  await screen.findByText(/compared with each other, in AED/);
+  await userEvent.click(screen.getByRole("radio", { name: "USD" }));
+  await screen.findByText(/compared with each other, in USD/);
+  await screen.findByText(/all marketplaces, in USD/);
+  assert.deepEqual(asked.toSorted(), ["check USD", "check undefined", "payouts USD", "payouts undefined"]);
+  const amounts = [...document.querySelectorAll("data")].map((item) => item.textContent!);
+  assert.ok(amounts.some((text) => text.startsWith("USD")));
+  assert.ok(!amounts.some((text) => text.startsWith("AED")), "no amount keeps the old label");
 });

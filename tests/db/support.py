@@ -151,7 +151,14 @@ def seed_tenant(owner, name: str) -> Tenant:
         )
         product = add("products", sku="SKU-1")
         listing = add("product_listings", marketplace_account_id=account, marketplace_sku="M-1", product_id=product)
-        add("product_costs", product_id=product, unit_cost="5", effective_from="2026-01-01", created_by=user)
+        add(
+            "product_costs",
+            product_id=product,
+            unit_cost="5",
+            currency="AED",
+            effective_from="2026-01-01",
+            created_by=user,
+        )
         statement = add(
             "statements",
             marketplace_account_id=account,
@@ -194,6 +201,7 @@ def seed_tenant(owner, name: str) -> Tenant:
             payout_id=payout,
             marketplace_account_id=account,
             payout_ref="P-1",
+            currency="AED",
             statement_id=statement,
             bank_amount="90",
             received_on="2026-12-01",
@@ -234,6 +242,7 @@ def seed_tenant(owner, name: str) -> Tenant:
             expense_date="2026-12-01",
             category="Rent",
             treatment="operating",
+            currency="AED",
             idempotency_key="shared-key-1",
             request_hash=HASH,
             created_by=user,
@@ -256,6 +265,7 @@ def new_expense(connection, tenant: Tenant, **changes) -> uuid.UUID:
         "expense_date": uae_today(),
         "category": "Rent",
         "treatment": "operating",
+        "currency": "AED",
         "reversal_of": None,
         "idempotency_key": uuid.uuid4().hex,
         "request_hash": HASH,

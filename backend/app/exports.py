@@ -26,6 +26,7 @@ from psycopg.rows import dict_row
 
 from app.analytics import NotCounted, Source, check_range, choose, fill, load_sources
 from app.audit import record
+from app.currencies import AskedCurrency, shown_currency
 from app.errors import AppError
 from app.expenses import BusinessDate
 from app.lifecycle import MarketplaceFilter, orders_of_range
@@ -120,20 +121,27 @@ class Asked:
     """What the person chose, inside a transaction of theirs."""
 
     def __init__(
-        self, connection: Connection, organization_id: UUID, start: date, end: date, marketplace: MarketplaceFilter
+        self,
+        connection: Connection,
+        organization_id: UUID,
+        start: date,
+        end: date,
+        marketplace: MarketplaceFilter,
+        currency: str,
     ) -> None:
         self.connection = connection
         self.organization_id = organization_id
         self.start = start
         self.end = end
         self.marketplace = marketplace
+        self.currency = currency  # of every amount in the file, and in the header of its column
 
     def cursor(self) -> Cursor[dict[str, Any]]:
         return self.connection.cursor(row_factory=dict_row)
 
     def sources(self, cursor: Cursor[dict[str, Any]]) -> tuple[list[Source], list[Source]]:
         """All, and those that end in the range, as on every page."""
-        everything = load_sources(cursor, self.organization_id, self.marketplace)
+        everything = load_sources(cursor, self.organization_id, self.marketplace, self.currency)
         choose(everything)
         return everything, [source for source in everything if self.start <= source.end <= self.end]
 
@@ -168,7 +176,7 @@ def statement_lines(asked: Asked) -> Table:
     """The rows that count add up to the net payout of the same range on the Analytics page."""
     header = (
         *_STATEMENT, "Report type", "Sheet", "Row", "Posted on", "Order", "Product code", "Line type", "Label",
-        "Amount without VAT (AED)", "VAT (AED)", "Amount with VAT (AED)", "VAT treatment", "VAT source",
+        "Amount without VAT ({})", "VAT ({})", "Amount with VAT ({})", "VAT treatment", "VAT source",
         "Where it comes from", "Counts in the figures", "Item", "Shipment", "Reference number",
         "Marketplace SKU", "Shipped on", "Delivered on",
     )  # fmt: skip
@@ -217,7 +225,7 @@ def statement_lines(asked: Asked) -> Table:
 def held_rows(asked: Asked) -> Table:
     header = (
         *_STATEMENT, "Report type", "Sheet", "Row", "Posted on", "Order", "Product code", "Label",
-        "Amount (AED)", "Currency in the file", "Why it is held", "State", "Decided as", "Decided amount (AED)",
+        "Amount ({})", "Currency in the file", "Why it is held", "State", "Decided as", "Decided amount ({})",
         "Decided at",
     )  # fmt: skip
     with asked.cursor() as cursor:
@@ -256,12 +264,14 @@ def held_rows(asked: Asked) -> Table:
 def orders(asked: Asked) -> Table:
     header = (
         "Marketplace", "Account", "Order", "Product code", "Other product code", "Quantity", "Sold on",
-        "Last posted on", "Stage", "Why", "Match", "What the match rests on", "Price in the orders report (AED)",
-        "Paid in this range (AED)", "Paid on all statements (AED)", "Refunds (AED)", "Refunds requested (AED)",
-        "Held rows", "Held amount (AED)", "Rows decided by hand", "Statements",
+        "Last posted on", "Stage", "Why", "Match", "What the match rests on", "Price in the orders report ({})",
+        "Paid in this range ({})", "Paid on all statements ({})", "Refunds ({})", "Refunds requested ({})",
+        "Held rows", "Held amount ({})", "Rows decided by hand", "Statements",
     )  # fmt: skip
     with asked.cursor() as cursor:
-        found = orders_of_range(cursor, asked.organization_id, asked.marketplace, asked.start, asked.end)
+        found = orders_of_range(
+            cursor, asked.organization_id, asked.marketplace, asked.currency, asked.start, asked.end
+        )
     items = [found.view.show(item) for item in found.found]
     items.sort(key=lambda one: (one.sold_on or one.last_posted_on or date.min, one.order_ref, one.sku or ""))
     return header, (
@@ -278,10 +288,10 @@ def orders(asked: Asked) -> Table:
 
 def payouts(asked: Asked) -> Table:
     header = (
-        "Marketplace", "Account", "Payout", "Period start", "Period end", "Paid on", "Sum of the rows (AED)",
-        "Stated by the statement (AED)", "Stated by the list of payouts (AED)", "Expected (AED)", "FeeDiff",
-        "FeeDiff amount (AED)", "Held rows", "Held amount (AED)", "Bank", "Received (AED)", "Received on",
-        "Received less expected (AED)", "Where it comes from",
+        "Marketplace", "Account", "Payout", "Period start", "Period end", "Paid on", "Sum of the rows ({})",
+        "Stated by the statement ({})", "Stated by the list of payouts ({})", "Expected ({})", "FeeDiff",
+        "FeeDiff amount ({})", "Held rows", "Held amount ({})", "Bank", "Received ({})", "Received on",
+        "Received less expected ({})", "Where it comes from",
     )  # fmt: skip
     origins = {"list": "List of payouts only, in no total"}
     with asked.cursor() as cursor:
@@ -303,14 +313,16 @@ def payouts(asked: Asked) -> Table:
 
 def products(asked: Asked) -> Table:
     header = (
-        "Product codes", "Sold items", "Units", "Net sales, lowest (AED)", "Net sales, highest (AED)",
-        "Contribution, lowest (AED)", "Contribution, highest (AED)", "Product costs (AED)",
-        "Contribution after product costs, lowest (AED)", "Contribution after product costs, highest (AED)",
-        "Product cost", "Latest unit cost (AED)", "Latest unit cost from",
+        "Product codes", "Sold items", "Units", "Net sales, lowest ({})", "Net sales, highest ({})",
+        "Contribution, lowest ({})", "Contribution, highest ({})", "Product costs ({})",
+        "Contribution after product costs, lowest ({})", "Contribution after product costs, highest ({})",
+        "Product cost", "Latest unit cost ({})", "Latest unit cost from",
     )  # fmt: skip
     with asked.cursor() as cursor:
-        sold = orders_of_range(cursor, asked.organization_id, asked.marketplace, asked.start, asked.end, filled=True)
-        catalog = load_catalog(cursor, asked.organization_id)
+        sold = orders_of_range(
+            cursor, asked.organization_id, asked.marketplace, asked.currency, asked.start, asked.end, filled=True
+        )
+        catalog = load_catalog(cursor, asked.organization_id, asked.currency)
     found, _ = build_products(sold, catalog, catalog.product_of)
 
     def ends(known: Known | None) -> tuple[Cell, Cell]:
@@ -330,16 +342,22 @@ def products(asked: Asked) -> Table:
 def expenses(asked: Asked) -> Table:
     """Both marketplaces, because an expense belongs to none."""
     header = (
-        "Date", "Description", "Category", "Treatment", "Amount (AED)", "VAT in it (AED)", "Note", "Scheduled",
+        "Date", "Description", "Category", "Treatment", "Amount ({})", "VAT in it ({})", "Note", "Scheduled",
         "Reverses the entry", "Entry",
     )  # fmt: skip
     found = asked.stream(
         """select id, expense_date, description, category, treatment, amount, vat_amount, note, is_scheduled,
                   reversal_of
            from app.live_expenses
-           where organization_id = %(organization)s and expense_date between %(start)s and %(end)s
+           where organization_id = %(organization)s and currency = %(currency)s
+             and expense_date between %(start)s and %(end)s
            order by expense_date, created_at, id""",
-        {"organization": asked.organization_id, "start": asked.start, "end": asked.end},
+        {
+            "organization": asked.organization_id,
+            "currency": asked.currency,
+            "start": asked.start,
+            "end": asked.end,
+        },
     )
     return header, (
         (
@@ -371,7 +389,8 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "uploads": (
         "upload_batches",
         (
-            "id", "marketplace_account_id", "state", "report_type", "failure_code", "member_currency", "created_by",
+            "id", "marketplace_account_id", "state", "report_type", "failure_code", "currency", "currency_found",
+            "currency_note", "member_currency", "created_by",
             "created_at", "confirmed_by", "confirmed_at", "seller_refs",
         ),
         "created_at, id",
@@ -489,7 +508,9 @@ RECORDS: dict[str, tuple[str, tuple[str, ...], str]] = {
 
 _READ_ME = """Every record that LedgerPulse holds for this organization, as it was saved.
 
-- Amounts are in AED, with a point before the decimals. Times are in UTC.
+- Amounts have a point before the decimals. The currency column of uploads.csv says what the amounts of a report are in
+  now. The one next to an amount is what it was at the moment of saving. Never add up two currencies.
+- Times are in UTC.
 - Rows with a date under superseded_at, voided_at or deleted_at were replaced, taken back or deleted. They count in no
   figure, and are here for your history. So do not add up a whole column.
 - A text that starts like a formula has a quote mark (') in front, so that a spreadsheet program does not run it.
@@ -566,14 +587,22 @@ def export_table(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> StreamingResponse:
     """The rows behind a page, for the same range and marketplace."""
     check_range(from_date, to_date)
 
     def write(file: IO[bytes], connection: Connection) -> tuple[int, dict[str, str]]:
-        asked = Asked(connection, member.organization_id, from_date, to_date, marketplace)
-        details = {"kind": kind, "from": from_date.isoformat(), "to": to_date.isoformat(), "marketplace": marketplace}
-        return write_csv(file, TABLES[kind](asked)), details
+        with connection.cursor(row_factory=dict_row) as cursor:
+            shown = shown_currency(cursor, member.organization_id, currency)
+        asked = Asked(connection, member.organization_id, from_date, to_date, marketplace, shown)
+        details = {
+            "kind": kind, "from": from_date.isoformat(), "to": to_date.isoformat(), "marketplace": marketplace,
+            "currency": shown,
+        }  # fmt: skip
+        header, rows = TABLES[kind](asked)
+        named = [name.replace("({})", f"({shown})") for name in header]  # "Amount ({})" is of one currency
+        return write_csv(file, (named, rows)), details
 
     name = f"ledgerpulse-{kind}-{from_date}-to-{to_date}.csv"
     return _answer(request, member, write, name, "text/csv; charset=utf-8")

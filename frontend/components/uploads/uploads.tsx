@@ -2,6 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useFilters } from "@/components/layout/filters-provider";
 import { useSession } from "@/components/session/session-provider";
 import { Card } from "@/components/shared/card";
 import { TactileButton } from "@/components/shared/tactile-button";
@@ -10,16 +11,17 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAsync } from "@/hooks/use-async";
 import { ApiError, uploadsApi, type UploadsApi } from "@/lib/api";
-import { MARKETPLACE_LABEL, type ConfirmChoices, type MarketplaceAccount, type ReportType, type Upload } from "@/lib/types";
+import { MARKETPLACE_LABEL, type ConfirmChoices, type CurrencyCode, type ImportResult, type MarketplaceAccount, type ReportType, type Upload } from "@/lib/types";
 import {
   failureLabel, hasEnded, rawFilesDeleted, readUpload, REPORT, type Choice, type Outcome, type Problems, type Step,
 } from "@/lib/uploads";
 import { AccountPicker } from "./account-picker";
+import { CurrencyQuestion } from "./currency";
 import { FilePicker, type ChosenFile } from "./file-picker";
 import { ColumnMatcher } from "./column-matcher";
 import { Folder, isReady, split, unusable, type Part, type PartOutcome } from "./folder";
 import { Progress } from "./progress";
-import { CurrencyQuestion, ReplaceQuestion } from "./questions";
+import { ReplaceQuestion } from "./questions";
 import type { FileActions } from "./reading-report";
 import { UploadHistory } from "./upload-history";
 import { PreviewView, ResultView } from "./upload-preview";
@@ -73,6 +75,11 @@ async function digest(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+/** Another choice is another request, so it needs a key of its own. */
+async function keyFor(key: string, choices: ConfirmChoices): Promise<string> {
+  const said = JSON.stringify(choices);
+  return said === "{}" ? key : `${key}.${await digest(said)}`;
+}
 /** The server looked at this file and does not want it. Sending it again would not help. */
 const isRefusal = (cause: unknown) => cause instanceof ApiError && [413, 415, 422].includes(cause.status);
 
@@ -87,6 +94,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   );
   const { data, error: loadError, loading, retry: reload } = useAsync(load);
 
+  const { showCurrency } = useFilters();
   const [view, setView] = useState<View>({ at: "start" });
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [chosenAccount, setAccount] = useState("");
@@ -256,21 +264,56 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
 
   async function saveAll() {
     const { signal } = folderRun.current;
+    let shown: CurrencyCode | null = null;
     for (const part of (parts ?? []).filter(isReady)) {
       if (part.outcome?.at !== "preview") continue;
       const { preview, key = part.key } = part.outcome;
       patch(part.key, { step: "save" });
       try {
-        const result = await client.confirmUpload(preview.upload.id, preview.preview_fingerprint!, key, {});
+        // The list names the currency of each, and the button says them again.
+        const choices = preview.currency ? { currency: preview.currency } : {};
+        const result = await client.confirmUpload(
+          preview.upload.id, preview.preview_fingerprint!, await keyFor(key, choices), choices,
+        );
+        shown ??= result.upload.currency;
         patch(part.key, { step: null, outcome: { at: "saved", result } });
       } catch (cause) {
         // The preview stays, so that the report can be opened and saved by itself. Its key makes sure of one import.
         const message = `It was not saved. ${messageOf(cause)}`;
         patch(part.key, { step: null, outcome: { at: "stopped", id: preview.upload.id, message } });
       }
-      if (signal.aborted) return;
+      if (signal.aborted) break;
     }
+    if (shown) showCurrency(shown);
     reload();
+  }
+
+  /** One answer for every report of the drop that names no clear currency. */
+  async function answerAll(asking: Part[], currency: CurrencyCode) {
+    const { signal } = folderRun.current;
+    for (const part of asking) {
+      if (part.outcome?.at !== "choose") continue;
+      const { id } = part.outcome;
+      const next = { ...part.wish, currency };
+      patch(part.key, { step: "identify", wish: next });
+      try {
+        const outcome = await readUpload(client, id, { accountId, ...next }, (step) => patch(part.key, { step }), signal);
+        if (signal.aborted) return;
+        patch(part.key, { step: null, outcome: keyed(outcome) });
+      } catch (cause) {
+        if (signal.aborted) return;
+        patch(part.key, { step: null, outcome: { at: "stopped", id, message: messageOf(cause) } });
+      }
+    }
+  }
+
+  /** The page shows the upload as it is now, and the dashboard follows it. */
+  async function changeCurrency(result: ImportResult, to: CurrencyCode, from: CurrencyCode) {
+    const upload = await client.changeCurrency(result.upload.id, to, from);
+    const changed = { ...result, upload };
+    setView((current) => (current.at === "saved" && current.result.upload.id === upload.id ? { ...current, result: changed } : current));
+    if (openPart.current) patch(openPart.current, { outcome: { at: "saved", result: changed } });
+    showCurrency(to);
   }
 
   /** Goes on with what the person said, from wherever the upload is. */
@@ -403,10 +446,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
     setView({ ...shown, isSaving: true, error: null });
     try {
       const { upload, preview_fingerprint: print } = shown.preview;
-      // Another choice is another request, so it needs a key of its own.
-      const said = JSON.stringify(choices);
-      const key = said === "{}" ? shown.key : `${shown.key}.${await digest(said)}`;
-      const result = await client.confirmUpload(upload.id, print, key, choices);
+      const result = await client.confirmUpload(upload.id, print, await keyFor(shown.key, choices), choices);
+      if (result.upload.currency) showCurrency(result.upload.currency);
       if (signal.aborted) return;
       savedReports.current.add(result.report_type);
       const others = new Set(shown.preview.unused_sheets.flatMap(({ report_type: kind }) =>
@@ -461,7 +502,8 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         return (
           <Folder
             parts={parts ?? []} account={accountName(accountId)} canSave={canEdit} notSent={notSent} leftOut={badFiles}
-            onOpen={openReport} onSaveAll={() => void saveAll()} onDone={() => backToStart()}
+            onOpen={openReport} onSaveAll={() => void saveAll()}
+            onCurrency={(asking, currency) => void answerAll(asking, currency)} onDone={() => backToStart()}
           />
         );
 
@@ -482,6 +524,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
                 sheets: [{ sha256, sheetNumber }], ...(kind && kind !== "unknown" && { report: kind }),
               });
             }}
+            onReadIn={sentFiles.length === 0 ? undefined : (currency) => readAgain(view.preview.upload, { ...wish, currency })}
             onUpload={() => (openPart.current ? backToFolder() : backToStart({
               text: "The preview is not saved yet. It waits for you under Earlier uploads, for up to 24 hours.", isError: false,
             }))}
@@ -495,6 +538,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
             account={accountName(view.result.marketplace_account_id)}
             fileName={fileNames(view.result.upload)} others={view.others}
             onRead={(kind) => void send(sentFiles, { report: kind })} // a currency was said for one report, not for the next
+            onCurrency={!canEdit || view.result.report_type === "product_costs" ? undefined : (to, from) => changeCurrency(view.result, to, from)}
             actions={actionsFor(view.result.upload, view.problems)} onUpload={leave} onDone={leave}
           />
         );
@@ -530,7 +574,12 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
         const chosen = wish.report && options.includes(wish.report) ? wish.report : undefined;
         const { found } = view;
         if (found?.needs === "currency")
-          return <CurrencyQuestion onAed={() => goOn(view.id, { ...wish, currency: "AED" })} onCancel={onCancel} />;
+          return (
+            <CurrencyQuestion
+              found={found.currency_found} onCancel={onCancel}
+              onChoose={(currency) => goOn(view.id, { ...wish, currency })}
+            />
+          );
         if (found?.needs === "replace")
           return (
             <ReplaceQuestion

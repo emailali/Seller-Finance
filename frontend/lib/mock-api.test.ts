@@ -18,7 +18,7 @@ beforeEach(() => window.localStorage.clear());
 test("entries saved before this version are kept", async () => {
   store(old("a", "10.00", today));
   const { expenses } = await mockApi.listExpenses();
-  assert.deepEqual(expenses, [{ ...old("a", "10.00", today), vat_amount: null, version: 1, is_scheduled: false }]);
+  assert.deepEqual(expenses, [{ ...old("a", "10.00", today), vat_amount: null, version: 1, currency: "AED", is_scheduled: false }]);
   assert.equal(window.localStorage.getItem(`${KEY}.unreadable`), null);
 });
 

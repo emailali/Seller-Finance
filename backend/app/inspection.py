@@ -10,11 +10,19 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Literal, get_args
+from typing import Annotated, BinaryIO, Literal, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.inspect_worker import MAX_COLUMNS, MAX_OUTPUT, MAX_ROWS, MAX_SECONDS, MAX_SHEETS, SHOWN_CHARACTERS
+from app.inspect_worker import (
+    FEW_VALUES,
+    MAX_COLUMNS,
+    MAX_OUTPUT,
+    MAX_ROWS,
+    MAX_SECONDS,
+    MAX_SHEETS,
+    SHOWN_CHARACTERS,
+)
 from app.reports import KNOWN_HEADERS, ReportType
 
 logger = logging.getLogger(__name__)
@@ -56,7 +64,14 @@ PROBLEMS: dict[Problem, str] = {
 assert set(PROBLEMS) == set(get_args(Problem))
 
 Note = Literal[
-    "letters_lost", "broken_rows", "outside_links", "files_inside", "day_first", "month_first", "fees_positive"
+    "letters_lost",
+    "broken_rows",
+    "outside_links",
+    "files_inside",
+    "day_first",
+    "month_first",
+    "currency_unread",
+    "fees_positive",
 ]
 """Something odd about a file that was read all the same."""
 NOTES: dict[Note, str] = {
@@ -66,6 +81,8 @@ NOTES: dict[Note, str] = {
     "files_inside": "The workbook has other files inside it. They were not opened.",
     "day_first": "Dates such as 01/02/2026 were read with the day first, as in the UAE.",
     "month_first": "Dates such as 01/02/2026 were read with the month first, as you chose.",
+    "currency_unread": "The currency column has text that names no currency. Those rows were read in the currency you "
+    "confirm. Check that this is right.",
     "fees_positive": "This file prints fees without a minus sign. They were read as amounts taken from the payout.",
 }
 assert set(NOTES) == set(get_args(Note))
@@ -78,6 +95,17 @@ class InspectionUnavailable(Exception):
 ColumnLook = Literal["empty", "amount", "number", "date", "text"]
 
 
+type Text = Annotated[str, Field(max_length=SHOWN_CHARACTERS)]
+
+
+class CurrencyNotes(BaseModel):
+    """What the worker saw about the currency, as printed. The API decides what it means (see currencies.py)."""
+
+    above: list[Text] = Field(default=[], max_length=5)  # lines above the table
+    columns: dict[int, Annotated[list[Text], Field(max_length=FEW_VALUES)]] = {}  # by position, from 1
+    marks: list[Text] = Field(default=[], max_length=FEW_VALUES)  # signs at amounts, in the first rows
+
+
 class Sheet(BaseModel):
     name: str | None = Field(max_length=SHOWN_CHARACTERS)  # null for a CSV file
     is_hidden: bool
@@ -88,7 +116,7 @@ class Sheet(BaseModel):
     )  # the row with known names of columns, or else a guess: the fullest of the first rows
     headers: list[str] = Field(max_length=MAX_COLUMNS)
     formula_cells: int = Field(ge=0)
-    says_aed: bool = Field(default=False, exclude=True)  # a line above the table gives the currency
+    currency_notes: CurrencyNotes = Field(default_factory=lambda: CurrencyNotes(), exclude=True)
     looks_like: list[ColumnLook] = Field(default=[], max_length=MAX_COLUMNS)  # one for each header
     # The rest is ours. choices.py sets it before anything uses it, whatever the worker says
     report: ReportType | None = Field(default=None, exclude=True)

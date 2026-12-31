@@ -2,7 +2,7 @@ import type { DecimalString } from "./money";
 import type { Period } from "./period";
 import type {
   ARRIVALS, CHECK_OUTCOMES,
-  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, COST_STATES, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
+  BALANCES, BRIDGE_STEPS, CLASSIFICATIONS, COLUMN_LOOKS, COST_STATES, CURRENCIES_FOUND, DATA_STATUSES, DECISION_FATES, DEDUCTIONS, EXPECTED_FROM, FIGURE_REASONS, FILE_NOTES,
   FILE_PROBLEMS, FLAG_KINDS, FLAG_TARGETS, HEALTH_STATES, HELD_REASONS, HELD_ROW_ACTIONS, INVOICE_STATES, LINE_TYPES, LIVE_CHECKS, MATCH_REASONS,
   NOT_COUNTED, ORDER_MATCHES, ORDER_STAGES, ORDER_STEPS, PAYOUT_ORIGINS, PAYOUT_STATES, REPORT_PROBLEMS, REPORT_TYPES, SELLER_MARKETPLACES,
   SIDE_KINDS, SIDE_STATES, STAGE_REASONS, UPLOAD_FILE_TYPES, UPLOAD_NEEDS, UPLOAD_STATES,
@@ -18,6 +18,28 @@ export type Marketplace = "all" | "amazon_ae" | "noon";
 export const MARKETPLACE_LABEL: Record<Marketplace, string> = {
   all: "all marketplaces", amazon_ae: "Amazon.ae", noon: "Noon",
 };
+
+/** An ISO 4217 code, such as "AED". Amounts of two currencies are never added up. */
+export type CurrencyCode = string;
+
+/** What the saved uploads and expenses are in. */
+export interface Currencies {
+  /** What a page shows if it does not ask for another one. */
+  current: CurrencyCode;
+  /** The current one first. Empty before the first upload. */
+  saved: { currency: CurrencyCode; reports: number; expenses: number }[];
+}
+
+/** What the files say about their currency. */
+export interface CurrencyFound {
+  found: (typeof CURRENCIES_FOUND)[number] | Unknown;
+  codes: CurrencyCode[];
+  /** To fill in the question with. Never used without the person's word. */
+  suggested: CurrencyCode | null;
+  /** As printed. Only shown. */
+  note: string | null;
+  is_unread: boolean;
+}
 
 /** Provenance of a figure, or the state of a record. */
 export type DataStatus = (typeof DATA_STATUSES)[number];
@@ -52,6 +74,8 @@ export interface BridgeStep extends Figure {
 }
 
 export interface OverviewResponse {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   is_sample: boolean;
   period: Period;
   marketplace: Marketplace;
@@ -103,6 +127,7 @@ export interface ExpenseInput {
   category: ExpenseCategory;
   note: string;
   treatment: ExpenseTreatment;
+  currency: CurrencyCode;
 }
 
 export interface Expense extends ExpenseInput {
@@ -126,6 +151,8 @@ export interface ExpenseTotals {
 }
 
 export interface ExpenseList {
+  /** Of every entry and total here. */
+  currency: CurrencyCode;
   expenses: Expense[];
   totals: ExpenseTotals;
 }
@@ -192,6 +219,14 @@ export interface Upload {
   /** Known once the report was identified. */
   report_type: ReportType | null;
   created_at: string;
+  /** Of all its amounts. Null before Identify, and for a report without amounts. */
+  currency: CurrencyCode | null;
+  /** What the files name. Another one than `currency` if a member corrected it. */
+  currency_found: CurrencyCode | null;
+  /** What the files say, as printed. */
+  currency_note: string | null;
+  /** Some of that names no currency. */
+  currency_note_is_unread: boolean;
   files: UploadFile[];
 }
 
@@ -275,6 +310,9 @@ export interface Identification {
   marketplace_account_id: string;
   /** Null if a file could not be identified. */
   report_type: ReportType | null;
+  /** What the amounts are read in. Nothing is saved before the person confirms it. */
+  currency: CurrencyCode | null;
+  currency_found: CurrencyFound | null;
   /** If set, nothing was settled yet. Then ask the person, and send the answer with Identify again. */
   needs: (typeof UPLOAD_NEEDS)[number] | Unknown | null;
   files: {
@@ -382,7 +420,8 @@ export interface Validation extends Reading {
 
 /** Earlier imports that would no longer count, because this upload has the same statements or orders. */
 export interface Replaces {
-  statements: { statement_ref: string; lines: number; total: string }[];
+  /** Each total is in the currency of its own upload. */
+  statements: { statement_ref: string; lines: number; total: string; currency: CurrencyCode | null }[];
   order_lines: number;
   side_records: number;
 }
@@ -403,6 +442,8 @@ export interface RebuildSide {
 /** The same file was saved before, and this reading takes its place. */
 export interface Rebuild {
   replaced_uploads: string[];
+  /** Of the earlier reading. With two of them, its amounts are not to be shown as one sum. */
+  prior_currencies: CurrencyCode[];
   prior: RebuildSide;
   rebuilt: RebuildSide;
   /** Then the server saves it only if the person asks for that. */
@@ -467,6 +508,8 @@ export interface SheetColumns {
 }
 
 export interface Preview extends Validation {
+  /** Of every amount here. Confirm sends it back. Null for a report without amounts. */
+  currency: CurrencyCode | null;
   /** Send it with Confirm. Null if the upload has ended, or if a period is needed first. */
   preview_fingerprint: string | null;
   /** Rows were converted, and none has a date. Ask for the preview again with a period. */
@@ -516,6 +559,8 @@ export interface LabelDecision {
   classification: Classification;
 }
 export interface ConfirmChoices {
+  /** As the person confirmed it, next to the button. */
+  currency?: CurrencyCode;
   /** Decisions in conflict that the member gives up for the new reading. */
   useReport?: string[];
   rows?: RowDecision[];
@@ -600,6 +645,8 @@ export interface AnalyticsStatement {
 }
 
 export interface Analytics {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: { from: string; to: string };
   previous_period: { from: string; to: string };
   marketplace: Marketplace;
@@ -740,6 +787,8 @@ export interface OrderStrip {
 }
 
 export interface OrderPage {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: { from: string; to: string };
   marketplace: Marketplace;
   strip: OrderStrip;
@@ -765,6 +814,7 @@ export interface OrderItemDetail extends OrderItem {
 }
 
 export interface OrderDetail {
+  currency: CurrencyCode;
   marketplace: SellerMarketplace;
   account: string;
   order_ref: string;
@@ -842,6 +892,8 @@ export interface Payout {
 }
 
 export interface PayoutPage {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: Period;
   marketplace: Marketplace;
   /** Without the payouts that only stand on Noon's list. */
@@ -875,6 +927,8 @@ export interface PayoutPage {
 }
 
 export interface FeesPage {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: Period;
   marketplace: Marketplace;
   status: DataStatus;
@@ -975,6 +1029,8 @@ export interface Product {
   same_code_as: ProductCode | null;
 }
 export interface ProductPage {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: Period;
   marketplace: Marketplace;
   statements: number;
@@ -1000,6 +1056,8 @@ export interface ProductPage {
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 /** Do the statements, the statement of account, invoices, bank, orders and stock payments say the same? */
 export interface Reconciliation {
+  /** Of every amount here. */
+  currency: CurrencyCode;
   period: Period;
   marketplace: Marketplace;
   state: "empty" | "differs" | "incomplete" | "matches";

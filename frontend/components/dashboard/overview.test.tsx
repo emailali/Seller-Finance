@@ -12,10 +12,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  api: { getOverview: (query: unknown) => mocks.overview(query), listAdvisorFlags: (query: unknown) => mocks.flags(query) },
+  api: { getCurrencies: async () => ({ current: "AED", saved: [{ currency: "AED", reports: 1, expenses: 0 }] }), getOverview: (query: unknown) => mocks.overview(query), listAdvisorFlags: (query: unknown) => mocks.flags(query) },
 }));
 vi.mock("@/components/expenses/expense-provider", () => ({
-  useExpenses: () => ({ entries: [], loadError: null, periodTotals: { actual_operating_total: "10.00" } }),
+  useExpenses: () => ({ entries: [], currency: "AED", loadError: null, periodTotals: { actual_operating_total: "10.00" } }),
 }));
 // The chart is loaded when it is needed. Its own test is below.
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
@@ -36,7 +36,7 @@ const point = (day: string, low: string, high: string) => ({
 });
 /** The month that tests/backend/test_profit_errors.py works out by hand. */
 const month = ({ from, to, marketplace }: ReportQuery, more: Partial<OverviewResponse> = {}): OverviewResponse => ({
-  is_sample: false, period: { from, to }, marketplace, statements: 2, latest_statement_on: "2026-01-31",
+  currency: "AED", is_sample: false, period: { from, to }, marketplace, statements: 2, latest_statement_on: "2026-01-31",
   lines_without_vat_facts: 4, held_rows: 1,
   net_sales_ex_vat: metric(range("1276.19", "1300.00"), ["held_rows", "vat_unknown"]),
   marketplace_costs: metric(range("230.00", "240.95"), ["held_rows", "vat_unknown"]),
@@ -144,7 +144,7 @@ test("a contribution below zero is said in words", async () => {
 test("flags ask for the range on screen, and link to the place that explains them", async () => {
   const asked: unknown[] = [];
   mocks.flags = async (query) => {
-    asked.push(query);
+    asked.push(JSON.parse(JSON.stringify(query)));
     return checkFlags([
       flag("quarantined_lines", { count: 1, amount: "3.25", names: ["S-1"], target: "uploads" }),
       flag("needs_orders_export", { target: "unmatched_orders" }), flag("missing_cogs", { names: ["CUP"], target: "products" }),
@@ -178,7 +178,7 @@ test("every flag has words of its own, for one and for many", () => {
   const seen = new Set<string>();
   for (const kind of FLAG_KINDS) {
     for (const count of [0, 1, 2]) {
-      const { badge, title, detail } = flagText(flag(kind, { count, other_count: 1, amount: "1.00" }));
+      const { badge, title, detail } = flagText(flag(kind, { count, other_count: 1, amount: "1.00" }), "AED");
       assert.ok(badge && title && detail, kind);
       assert.ok(!/undefined|null|NaN|\b1 \w+s\b(?! )/.test(`${title} ${detail}`), `${kind}: ${title} ${detail}`);
       if (count === 2) seen.add(title);

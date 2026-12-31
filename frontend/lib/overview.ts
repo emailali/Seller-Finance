@@ -1,6 +1,6 @@
 import { formatCount, rowsText } from "./analytics";
 import { formatAmount } from "./money";
-import type { AdvisorFlag, BridgeKey, FigureReason, FlagTarget, OverviewResponse } from "./types";
+import type { AdvisorFlag, BridgeKey, CurrencyCode, FigureReason, FlagTarget, OverviewResponse } from "./types";
 
 const some = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;
 const verb = (count: number, one: string, many: string) => (count === 1 ? one : many);
@@ -45,9 +45,9 @@ export interface FlagText {
 }
 
 /** The server sends codes and numbers only, so every link here is one of this app. */
-export function flagText(flag: AdvisorFlag): FlagText {
+export function flagText(flag: AdvisorFlag, currency: CurrencyCode | null): FlagText {
   const { kind, check, count, other_count: other, amount, names } = flag;
-  const aed = amount === null ? "" : `AED ${formatAmount(amount)}`;
+  const money = amount === null ? "" : `${currency ? `${currency} ` : ""}${formatAmount(amount)}`;
   const listed = names.length === 0 ? "" : ` ${names.join(", ")}${count > names.length ? " and others" : ""}.`;
   // Its count is of rows, so it cannot tell whether statements are left out. The server names up to three.
   const inStatements = names.length === 0 ? "" : ` In ${names.join(", ")}${names.length === 3 ? ", for example" : ""}.`;
@@ -57,25 +57,25 @@ export function flagText(flag: AdvisorFlag): FlagText {
       return {
         badge: "Does not match", action,
         title: `${some(count, "statement")} ${verb(count, "does", "do")} not match`,
-        detail: `${amount === null ? "" : `Off by ${aed} in total. `}No figure is changed to close the gap.${listed}`,
+        detail: `${amount === null ? "" : `Off by ${money} in total. `}No figure is changed to close the gap.${listed}`,
       };
     case "bank_mismatch":
       return {
         badge: "Bank differs", action,
         title: `${some(count, "deposit")} ${verb(count, "differs", "differ")} from the payout`,
-        detail: `Off by ${aed} in total, by what a member entered.${listed}`,
+        detail: `Off by ${money} in total, by what a member entered.${listed}`,
       };
     case "quarantined_lines":
       return {
         badge: "Held for review", action,
         title: `${rowsText(count)} ${verb(count, "waits", "wait")} for your review`,
-        detail: `${aed} is held and in none of the figures.${other > 0 ? ` ${rowsText(other)} without a readable amount.` : ""}${inStatements}`,
+        detail: `${money} is held and in none of the figures.${other > 0 ? ` ${rowsText(other)} without a readable amount.` : ""}${inStatements}`,
       };
     case "unmapped_lines":
       return {
         badge: "Not mapped", action,
         title: `${some(count, "line")} ${verb(count, "has", "have")} a label that the app does not know`,
-        detail: `They change the payout by ${aed}, and count as no sale, fee or refund.${inStatements}`,
+        detail: `They change the payout by ${money}, and count as no sale, fee or refund.${inStatements}`,
       };
     case "decision_conflicts":
       return {
@@ -126,13 +126,13 @@ export function flagText(flag: AdvisorFlag): FlagText {
       return {
         badge: "By hand", action,
         title: `${rowsText(count)} ${verb(count, "counts", "count")} as a member decided`,
-        detail: `Together they change the payout by ${aed}.${other > 0 ? ` ${some(other, "amount")} ${verb(other, "was", "were")} typed in, and no check counts ${verb(other, "it", "them")}.` : ""}`,
+        detail: `Together they change the payout by ${money}.${other > 0 ? ` ${some(other, "amount")} ${verb(other, "was", "were")} typed in, and no check counts ${verb(other, "it", "them")}.` : ""}`,
       };
     case "unconfirmed_payout":
       return {
         badge: "Unconfirmed", action,
         title: `${some(count, "payout")} not confirmed at your bank`,
-        detail: `${aed} is expected. Compare it with your bank statement, and enter what arrived.`,
+        detail: `${money} is expected. Compare it with your bank statement, and enter what arrived.`,
       };
     case "header_check":
       return {

@@ -52,6 +52,7 @@ ENTRY = {
     "category": "Other",
     "note": "",
     "treatment": "operating",
+    "currency": "AED",
 }
 failures = 0
 
@@ -113,7 +114,7 @@ class Person:
         return self.call("POST", EXPENSES, body, Idempotency_Key=key)
 
     def listed(self) -> tuple[set, Decimal]:
-        _, body = self.call("GET", EXPENSES)
+        _, body = self.call("GET", f"{EXPENSES}?currency=AED")
         return {entry["id"] for entry in body["expenses"]}, Decimal(body["totals"]["actual_operating_total"])
 
 
@@ -152,6 +153,7 @@ def run() -> None:
         without_currency(a)
         unknown_layout(a)
         order_amounts(a)
+        currencies(a, b)
         month_of_files(a, b)
         analytics(a, b)
         orders(a, b)
@@ -415,11 +417,11 @@ def save(a: Person, b: Person, path: str) -> bool:
     counts = shown.get("rows", {})
     both = (counts.get("converted"), counts.get("held_for_review"))
     check("the preview shows what is converted and what is held", both == (2, 1), (status, shown))
-    body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+    body = {"preview_fingerprint": shown.get("preview_fingerprint"), "currency": "AED"}
     key = {"Idempotency-Key": f"check-{path[-36:]}"}
     status, _ = b.call("POST", f"{path}/confirm", body, **key)
     check("B cannot confirm it", status == 404, status)
-    status, _ = a.call("POST", f"{path}/confirm", {"preview_fingerprint": "0" * 64}, **key)
+    status, _ = a.call("POST", f"{path}/confirm", {"preview_fingerprint": "0" * 64, "currency": "AED"}, **key)
     check("another preview cannot be confirmed", status == 409, status)
     status, saved = a.call("POST", f"{path}/confirm", body, **key)
     done = status == 200 and saved["upload"]["state"] == "processed"
@@ -436,7 +438,7 @@ def held_rows(a: Person, b: Person, path: str) -> None:
     """Says what the held row is, and takes it back, because the next checks need a row that waits."""
 
     def payout() -> tuple[str, int]:
-        _, seen = a.call("GET", "/v1/analytics?from=2020-01-01&to=2100-12-31")
+        _, seen = a.call("GET", "/v1/analytics?from=2020-01-01&to=2100-12-31&currency=AED")
         (statement,) = [row for row in seen["statements"] if row["upload_id"] == path[-36:]]
         return statement["net_payout"], statement["manual_rows"]
 
@@ -476,7 +478,7 @@ def same_file_again(a: Person, content: bytes, saved_id: str, account_id: str) -
         rebuild = shown.get("rebuild") or {}
         same = rebuild.get("replaced_uploads") == [saved_id] and rebuild.get("changes_nothing") is True
         check("the same file is compared with what was saved from it", status == 200 and same, (status, shown))
-        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        body = {"preview_fingerprint": shown.get("preview_fingerprint"), "currency": "AED"}
         status, _ = a.call("POST", f"{path}/confirm", body, **{"Idempotency-Key": f"check-{path[-36:]}"})
         check("and is not saved twice", status == 409, status)
     finally:
@@ -534,7 +536,7 @@ def without_currency(a: Person) -> None:
         status, shown = a.call("POST", f"{path}/preview")
         rows = shown.get("rows", {})
         check("a row that does not add up is held", rows.get("held_for_review") == 1 and not rows["converted"], shown)
-        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        body = {"preview_fingerprint": shown.get("preview_fingerprint"), "currency": "AED"}
         status, _ = a.call("POST", f"{path}/confirm", body, **{"Idempotency-Key": f"check-{path[-36:]}"})
         check("nothing is saved if no row was converted", status == 409, status)
     finally:
@@ -594,6 +596,59 @@ def order_amounts(a: Person) -> None:
         a.call("POST", f"{path}/cancel")
 
 
+def currencies(a: Person, b: Person) -> None:
+    """A report in pounds is saved only once that is confirmed, stays apart from AED, and can be changed later."""
+    name = "Currency (check)"
+    _, accounts = a.call("GET", ACCOUNTS)
+    own = next((one["id"] for one in accounts if one["display_name"] == name), None)
+    if own is None:
+        own = a.call("POST", ACCOUNTS, {"marketplace": "amazon_ae", "display_name": name})[1]["id"]
+    row = "INVENTED-GBP\t2026-01-01\t2026-01-14\t2026-01-16\t\t{}\tOrder\t404-{}\tItemPrice\tPrincipal\t70.00\t"
+    row += "2026-01-05\tCUP\t1\t"
+    span = "/v1/analytics?from=2020-01-01&to=2100-12-31&currency="
+
+    def payout(code: str) -> str:
+        return a.call("GET", span + code)[1]["figures"]["net_payout"]["amount"]
+
+    def identified(*codes: str) -> tuple[str, dict]:
+        path = f"{UPLOADS}/{a.call('POST', UPLOADS)[1]['id']}"
+        rows = [row.format(code, number) for number, code in enumerate(codes)]
+        a.call("POST", f"{path}/files?file_type=csv", "\n".join(["\t".join(SETTLEMENT), *rows]).encode())
+        a.call("POST", f"{path}/inspect")
+        return path, a.call("POST", f"{path}/identify", {"marketplace_account_id": own, "replace": True})[1]
+
+    path, found = identified("GBP", "USD")
+    a.call("POST", f"{path}/cancel")
+    said = (found.get("needs"), (found.get("currency_found") or {}).get("found"))
+    check("a file in two currencies asks, and is not added up", said == ("currency", "mixed"), found)
+
+    path, found = identified("GBP")
+    try:
+        check("the currency of a file is found", (found.get("needs"), found.get("currency")) == (None, "GBP"), found)
+        for step in ("map", "validate"):
+            a.call("POST", f"{path}/{step}")
+        _, shown = a.call("POST", f"{path}/preview")
+        body = {"preview_fingerprint": shown.get("preview_fingerprint"), "rebuild_anyway": True}
+        key = {"Idempotency-Key": f"check-{path[-36:]}"}
+        status, _ = a.call("POST", f"{path}/confirm", body, **key)
+        check("nothing is saved before the currency is confirmed", status == 409, status)
+        dirhams, euros = payout("AED"), Decimal(payout("EUR"))
+        status, saved = a.call("POST", f"{path}/confirm", body | {"currency": "GBP"}, **key)
+        check("the report is saved in pounds", status == 200 and saved["upload"]["currency"] == "GBP", (status, saved))
+        check("and changes nothing in AED", payout("AED") == dirhams, (dirhams, payout("AED")))
+        pounds = Decimal(payout("GBP"))
+        change = {"currency": "EUR", "instead_of": "GBP"}
+        status, _ = b.call("PUT", f"{path}/currency", change)
+        check("B cannot change its currency", status == 404, status)
+        status, changed = a.call("PUT", f"{path}/currency", change)
+        check("A can change it", (status, changed.get("currency")) == (200, "EUR"), (status, changed))
+        moved = (pounds - Decimal(payout("GBP")), Decimal(payout("EUR")))
+        # An earlier check left the same statement in euros, and saving this one replaced it
+        check("the money moves over and counts once", moved == (70, 70), (moved, euros))
+    finally:
+        a.call("POST", f"{path}/cancel")
+
+
 MONTH = Path(__file__).parents[1] / "fixtures" / "noon_month"
 SHOP = "Month of files (check)"
 
@@ -608,6 +663,7 @@ def month_of_files(a: Person, b: Person) -> None:
     check("the ten files are here", len(files) == 10, len(files))
     reports: list[list[str]] = [[] for _ in files]
     done: list[str] = []
+    asked: list[str] = []
     kinds: list[str | None] = [None]
     while kinds:
         kind = kinds.pop(0)
@@ -623,6 +679,9 @@ def month_of_files(a: Person, b: Person) -> None:
             a.call("POST", f"{path}/inspect")
             said = {"marketplace_account_id": own, "replace": True} | ({"report_type": kind} if kind else {})
             status, found = a.call("POST", f"{path}/identify", said)
+            if status == 200 and found["needs"] == "currency":
+                asked.append(found["report_type"])
+                status, found = a.call("POST", f"{path}/identify", said | {"currency": "AED"})
             if status != 200 or found["needs"]:
                 check(f"{kind or 'the first report'} is recognised", False, (status, found))
                 return
@@ -640,14 +699,15 @@ def month_of_files(a: Person, b: Person) -> None:
                 fingerprint and not shown["rows"]["held_for_review"],
                 (status, shown),
             )
-            body = {"preview_fingerprint": fingerprint, "rebuild_anyway": True}
+            body = {"preview_fingerprint": fingerprint, "rebuild_anyway": True, "currency": "AED"}
             status, saved = a.call("POST", f"{path}/confirm", body, Idempotency_Key=f"check-{path[-36:]}")
             check(f"{kind} is saved", status == 200, (status, saved))
             done.append(kind)
         finally:
             a.call("POST", f"{path}/cancel")
     check("the files hold seven reports", len(done) == 7, done)
-    address = "/v1/reconciliation?from=2026-11-01&to=2026-11-30&marketplace=noon"
+    check("only the fee documents, which name no currency, ask for it", asked == ["noon_fee_documents"], asked)
+    address = "/v1/reconciliation?from=2026-11-01&to=2026-11-30&marketplace=noon&currency=AED"
     status, seen = a.call("GET", address)
     if status != 200:
         check("the month check answers", False, (status, seen))
@@ -659,7 +719,7 @@ def month_of_files(a: Person, b: Person) -> None:
     check("four payouts are at the bank and one is not due", bank == (4, "36864.86", "9551.18"), bank)
     closing = [(one["closing"], one["calculated"]) for one in seen["balances"]]
     check("the closing balance is as stated", closing == [("9551.18", "9551.18")], closing)
-    _, figures = a.call("GET", "/v1/analytics?from=2026-11-01&to=2026-11-30&marketplace=noon")
+    _, figures = a.call("GET", "/v1/analytics?from=2026-11-01&to=2026-11-30&marketplace=noon&currency=AED")
     net = figures["figures"]["net_payout"]["amount"]
     check("sending the same files again changes no total", net == "36569.67", net)
     _, foreign = b.call("GET", address)
@@ -667,7 +727,7 @@ def month_of_files(a: Person, b: Person) -> None:
 
 
 def analytics(a: Person, b: Person) -> None:
-    path = "/v1/analytics?from=2020-01-01&to=2100-12-31"
+    path = "/v1/analytics?from=2020-01-01&to=2100-12-31&currency=AED"
     status, seen = a.call("GET", path)
     done = status == 200 and bool(seen["statements"])
     check("the saved statements are in the analytics", done, (status, seen))
@@ -694,7 +754,7 @@ def analytics(a: Person, b: Person) -> None:
 
 def orders(a: Person, b: Person) -> None:
     """Follows the order of the settlement above, with a refund log that takes the place of the last check's."""
-    span = "from=2020-01-01&to=2100-12-31"
+    span = "from=2020-01-01&to=2100-12-31&currency=AED"
     path = f"/v1/analytics/orders?{span}"
     status, seen = a.call("GET", path)
     done = status == 200 and bool(seen["items"])
@@ -708,7 +768,9 @@ def orders(a: Person, b: Person) -> None:
         return str(sum(parts) + Decimal(strip["without_order"])) == strip["net_payout"] == net
 
     check("its steps add up to the net payout", adds_up(seen["strip"]), (seen["strip"], net))
-    item = next(row for row in seen["items"] if row["statements"])
+    # Of the shop that the refund log is for, and not of the Noon files
+    mine = a.call("GET", f"{path}&marketplace=amazon_ae")[1]["items"]
+    item = next(row for row in mine if row["statements"] and row["account_id"] == account(a))
     known = (item["match"], item["match_reasons"])
     check("without an orders export it stays unmatched", known == ("unmatched", ["no_orders_export"]), item)
 
@@ -739,7 +801,7 @@ def orders(a: Person, b: Person) -> None:
         a.call("POST", f"{log}/map")
         a.call("POST", f"{log}/validate")
         _, shown = a.call("POST", f"{log}/preview")
-        body = {"preview_fingerprint": shown.get("preview_fingerprint")}
+        body = {"preview_fingerprint": shown.get("preview_fingerprint"), "currency": "AED"}
         status, saved = a.call("POST", f"{log}/confirm", body, **{"Idempotency-Key": f"check-{log[-36:]}"})
         check("and saved", status == 200, (status, saved))
     finally:
@@ -763,7 +825,7 @@ def orders(a: Person, b: Person) -> None:
 
 
 def overview(a: Person, b: Person) -> None:
-    span = "from=2020-01-01&to=2100-12-31"
+    span = "from=2020-01-01&to=2100-12-31&currency=AED"
     status, seen = a.call("GET", f"/v1/overview?{span}")
     check("the overview shows figures", status == 200 and seen["statements"] > 0, (status, seen))
     if status != 200:
@@ -796,14 +858,14 @@ def overview(a: Person, b: Person) -> None:
 
 
 def payouts(a: Person, b: Person) -> None:
-    span = "from=2020-01-01&to=2100-12-31"
+    span = "from=2020-01-01&to=2100-12-31&currency=AED"
     status, page = a.call("GET", f"/v1/payouts?{span}")
     rows = [row for row in page["payouts"] if row["payout_ref"] == "INVENTED-1"] if status == 200 else []
     check("the payouts page lists the statement", len(rows) == 1, (status, page))
     if not rows:
         return
     (row,) = rows
-    where = {"account_id": row["account_id"], "payout_ref": row["payout_ref"]}
+    where = {"account_id": row["account_id"], "payout_ref": row["payout_ref"], "currency": "AED"}
     if row["confirmation"]:  # Of a check that stopped halfway
         a.call("POST", "/v1/payouts/take-back", where)
     before = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]
@@ -828,7 +890,7 @@ def payouts(a: Person, b: Person) -> None:
 
 
 def fees_and_products(a: Person, b: Person) -> None:
-    span = "from=2020-01-01&to=2100-12-31"
+    span = "from=2020-01-01&to=2100-12-31&currency=AED"
     figures = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]
     status, page = a.call("GET", f"/v1/fees?{span}")
     same = status == 200 and page["gross_sales"] == figures["gross_sales"]["amount"]
@@ -846,6 +908,7 @@ def fees_and_products(a: Person, b: Person) -> None:
     if code is None:
         return
     body = {"account_id": code["account_id"], "sku": "CUP", "unit_cost": "40.00", "effective_from": "2019-01-01"}
+    body["currency"] = "AED"
     status, _ = b.call("POST", "/v1/products/costs", body)
     check("B cannot save a cost for A's product", status == 404, status)
     status, cost = a.call("POST", "/v1/products/costs", body)
@@ -859,7 +922,7 @@ def fees_and_products(a: Person, b: Person) -> None:
 
 
 def exports(a: Person, b: Person) -> None:
-    span = "from=2020-01-01&to=2100-12-31"
+    span = "from=2020-01-01&to=2100-12-31&currency=AED"
     _, formula = a.create(ENTRY | {"description": "=1+1", "note": "-1+1"}, str(uuid.uuid4()))
     status, text = a.call("GET", f"/v1/exports/expenses?{span}")
     check("expenses can be downloaded, with amounts as numbers", status == 200 and ",105.00,5.00," in text, status)

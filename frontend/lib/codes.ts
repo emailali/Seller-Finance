@@ -64,6 +64,16 @@ export const UPLOAD_NEEDS = [
   "replace",
 ] as const;
 
+export const CURRENCIES_FOUND = [
+  "clear",
+  "missing",
+  "partly",
+  "unclear",
+  "mixed",
+  "not_possible",
+  "no_amounts",
+] as const;
+
 export const COLUMN_LOOKS = [
   "empty",
   "amount",
@@ -163,6 +173,7 @@ export const FILE_NOTES = [
   "files_inside",
   "day_first",
   "month_first",
+  "currency_unread",
   "fees_positive",
 ] as const;
 
@@ -445,6 +456,9 @@ export const LEAD_MARKETPLACES = [
   "Amazon.ae and Noon",
   "Not selling yet",
 ] as const;
+
+// Of ISO 4217, those that the app takes: with two decimals or none.
+export const CURRENCIES = "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR ISK JMD JPY KES KGS KHR KMF KPW KRW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG".split(" ");
 
 // What a column of each report can hold, and what a sheet must have: one field of each group.
 export const REPORT_FIELDS = {

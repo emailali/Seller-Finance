@@ -1,9 +1,9 @@
 /**
- * Exact AED arithmetic.
+ * Exact arithmetic, for amounts of one currency at a time.
  *
  * Amounts cross the wire and live in state as decimal strings ("1250.50"), which
- * map 1:1 to Python's Decimal. Sums happen in integer fils (1 AED = 100 fils)
- * using BigInt. No financial total is ever computed with a JavaScript float.
+ * map 1:1 to Python's Decimal. Sums happen in integer hundredths
+ * of the currency (called fils here, also for cents and pence) using BigInt. No financial total is ever computed with a JavaScript float.
  */
 export type DecimalString = string;
 
@@ -12,7 +12,7 @@ const DECIMAL = /^(-)?(\d+)(?:\.(\d{1,2})0*)?$/;
 export function toFils(value: DecimalString): bigint {
   // A JSON number would be coerced by exec(), so refuse anything but a string.
   const match = typeof value === "string" ? DECIMAL.exec(value) : null;
-  if (!match) throw new Error(`Not a valid AED amount: "${value}"`);
+  if (!match) throw new Error(`Not a valid amount: "${value}"`);
   const [, sign, whole, fraction = ""] = match;
   const fils = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
   return sign ? -fils : fils;
@@ -53,7 +53,7 @@ export function formatAmount(value: DecimalString): string {
 }
 
 /**
- * Whole-dirham number for chart geometry ONLY (pixel positions and axis ticks).
+ * Whole number for chart geometry ONLY (pixel positions and axis ticks).
  * Axis ticks are the only place it is shown. Never sum or store the result, and
  * show amounts from the original string.
  */
@@ -73,11 +73,21 @@ export type AmountInput =
 const PLAIN = /^\d+(\.\d*)?$/;
 const GROUPED = /^\d{1,3}([, ]\d{3})+(\.\d*)?$/;
 
-/** Validates what a person typed. Accepts "1250.5", "1,250.50" and "AED 1,250". */
-export function parseAmountInput(raw: string, { allowZero = false } = {}): AmountInput {
+interface AmountRules {
+  allowZero?: boolean;
+  /** Of the field. Its code can stand before or after the number, and another one is refused. */
+  currency?: string | null;
+}
+
+/** Validates what a person typed. Accepts "1250.5", "1,250.50" and, in a field for USD, "USD 1,250". */
+export function parseAmountInput(raw: string, { allowZero = false, currency = null }: AmountRules = {}): AmountInput {
+  const code = /^\s*([a-z]{3})(?![a-z])|(?<![a-z])([a-z]{3})\s*$/i.exec(raw);
+  const named = (code?.[1] ?? code?.[2])?.toUpperCase();
+  if (currency && named && named !== currency)
+    return { ok: false, reason: `This field is in ${currency}, not in ${named}.` };
   const text = raw
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/^\s*AED/i, "")
+    .replace(currency ? new RegExp(`^\\s*${currency}|${currency}\\s*$`, "gi") : "", "")
     .replace(/\s/g, " ")
     .trim();
   if (!text) return { ok: false, reason: "Enter an amount." };

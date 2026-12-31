@@ -3,7 +3,7 @@ import { formatDate } from "./period";
 import { REPORT_FIELDS, type FILE_PROBLEMS, type IGNORED_REASONS, type REPORT_PROBLEMS } from "./codes";
 import type {
   HeldReason, Identification, ImportResult, LineTotal, MarketplaceAccount, Preview, ReportType, SheetChoice, SideKind, SideState, Upload, UploadFileType,
-  UploadList, UploadState,
+  UploadList, UploadState, CurrencyCode,
 } from "./types";
 
 /** The marketplace is null if a report can be of either. */
@@ -174,8 +174,8 @@ export interface Choice {
   accountId: string;
   /** Only if the files hold more than one report. */
   report?: ReportType;
-  /** What the person said, for a report that states no currency. */
-  currency?: "AED";
+  /** What the person said, for files that do not name one currency, or to correct what they name. */
+  currency?: CurrencyCode;
   /** By the content of the file, so that they still hold when the same files go into a new upload. */
   sheets?: SheetWish[];
   /** 01/02/2026 is 2 January. */

@@ -253,7 +253,7 @@ def test_line_just_after_midnight_in_the_uae_belongs_to_the_next_day(as_a, org_a
         {"vat_amount": None},
         {"vat_source": None},
         {"vat_treatment": "unknown"},
-        {"currency": "USD"},
+        {"currency": "usd"},
         {"amount_ex_vat": "NaN", "amount_inc_vat": "NaN"},
     ],
     ids=str,

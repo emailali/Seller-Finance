@@ -46,7 +46,7 @@ def read(person, *files, marketplace="noon", file_type="csv", period=None, **ans
 def save(person, upload, shown, **more):
     return person.post(
         f"/v1/uploads/{upload}/confirm",
-        json={"preview_fingerprint": shown["preview_fingerprint"]} | more,
+        json={"preview_fingerprint": shown["preview_fingerprint"], "currency": shown["currency"]} | more,
         headers={"Idempotency-Key": f"{upload}-{len(json.dumps(more))}"},
     )
 

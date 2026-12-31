@@ -15,7 +15,7 @@ function entry(fields: Partial<Expense>): Expense {
   const date = fields.date ?? todayInUae();
   return {
     id: "e1", amount: "500.00", vat_amount: null, description: "Phone cases, 200 units", date,
-    category: "Other", note: "", treatment: "excluded_inventory",
+    category: "Other", note: "", treatment: "excluded_inventory", currency: "AED",
     created_at: "2026-12-01T00:00:00Z", is_sample: false, reversal_of: null,
     is_scheduled: isScheduled(date, todayInUae()), version: 1, ...fields,
   };
@@ -27,7 +27,7 @@ const TOTALS: ExpenseTotals = {
   upcoming_operating_total: "3333.33", upcoming_excluded_inventory_total: "44.44",
 };
 const listOf = (expenses: Expense[], totals: Partial<ExpenseTotals> = {}): ExpenseList =>
-  ({ expenses, totals: { ...TOTALS, ...totals } });
+  ({ currency: "AED", expenses, totals: { ...TOTALS, ...totals } });
 
 function OpenButton() {
   const { openDrawer } = useExpenses();
@@ -323,4 +323,22 @@ test("editing keeps the saved VAT, and clearing it means not known", async () =>
   const second = await edit([entry({ vat_amount: "23.81" })]);
   await second.user.clear(second.drawer.getByLabelText(/^VAT included/));
   assert.equal((await second.save()).vat_amount, null);
+});
+
+test("an expense in another currency is kept apart, and the pages follow it", async () => {
+  const { user, drawer, create, press } = await add();
+  await user.selectOptions(drawer.getByLabelText("Currency"), "USD");
+  const amount = drawer.getByLabelText("Amount (USD)");
+  await user.clear(amount);
+  await user.type(amount, "AED 105");
+  await press();
+  drawer.getByText("This field is in USD, not in AED.");
+  assert.equal(create.mock.calls.length, 0);
+  await user.clear(amount);
+  await user.type(amount, "105");
+  const list = vi.mocked(api.listExpenses);
+  await press();
+  await drawer.findByText(/Every page now shows USD/);
+  assert.equal(create.mock.calls[0][0].currency, "USD");
+  await waitFor(() => assert.equal(list.mock.calls.at(-1)![1], "USD"));
 });

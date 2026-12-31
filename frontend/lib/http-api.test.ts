@@ -5,7 +5,7 @@ import type { ExpenseInput } from "./types";
 
 const input: ExpenseInput = {
   amount: "105.00", vat_amount: "5.00", description: "Rent", date: "2026-12-01", category: "Rent", note: "",
-  treatment: "operating",
+  treatment: "operating", currency: "GBP",
 };
 const saved = {
   ...input, id: "e 1", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
@@ -64,7 +64,7 @@ test("every change sends the CSRF token, and reads do not", async () => {
     assert.equal(sent().headers["X-CSRF-Token"], "token-1", call);
   }
   const reader = await signedIn();
-  answer(200, { expenses: [], totals: {
+  answer(200, { currency: "AED", expenses: [], totals: {
     actual_operating_total: "0.00", actual_excluded_inventory_total: "0.00",
     upcoming_operating_total: "0.00", upcoming_excluded_inventory_total: "0.00",
   } });

@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -21,6 +21,7 @@ from decimal import Decimal
 from typing import Literal
 
 from app.cells import (
+    OtherCurrency,
     Unreadable,
     amount,
     day_comes_first,
@@ -38,12 +39,12 @@ from app.cells import (
     why_no_amount,
     why_no_reference,
 )
-from app.inspect_worker import meaning
+from app.inspect_worker import CURRENCIES, currencies_in, meaning
 from app.inspection import Cell
 from app.money import money_context, to_money
 from app.reports import AFTER_DISCOUNT, COST_LISTS, ORDER_REPORTS, SIDE_REPORTS, UNIT_PRICES, ReportType
 
-RULES_VERSION = "2026-12-30.1"  # change it with every change to how a row is understood
+RULES_VERSION = "2026-12-31.1"  # change it with every change to how a row is understood
 
 LineType = Literal["sale", "refund", "fee", "vat", "reserve_held", "reserve_released", "adjustment", "unmapped"]
 Reason = Literal[
@@ -328,20 +329,36 @@ _NUMBERS = {
 }
 
 
+@dataclass(frozen=True)
+class Currency:
+    """The one currency of an upload. No amount of another one is ever added to it."""
+
+    code: str | None  # as a member confirms it. None for a report without amounts
+    stated: str | None = None  # what every file says, if that is something else and the member corrected it
+
+    @property
+    def accepted(self) -> tuple[str, ...]:
+        return tuple(code for code in (self.code, self.stated) if code)
+
+    def takes(self, found: Collection[str]) -> bool:
+        return not set(found).isdisjoint(self.accepted)
+
+
 @dataclass
 class _Row:
     """Reads the fields of one row. Remembers what it could read, so that a held row shows it."""
 
     record: Record
     dates: Dates
-    usual_currency: str | None = None  # of the file, or what the member said if the file states none
+    currency: Currency  # of the upload
+    own_currency: tuple[str, ...] = ()  # of the file that has the row, if all its rows name the same one
     statement: str | None = None
     order_ref: str | None = None
     sku: str | None = None
     amount: Decimal | None = None
     posted_on: date | None = None
     posted_at: datetime | None = None
-    currency: str | None = None
+    other_currency: str | None = None  # only if it is why the row is held
     refs: Refs | None = None
 
     def cell(self, name: str) -> Cell:
@@ -351,7 +368,9 @@ class _Row:
 
     def money(self, name: str) -> Decimal | None:
         try:
-            return amount(self.cell(name))
+            return amount(self.cell(name), self.currency.accepted)
+        except OtherCurrency as other:
+            raise self.not_ours(str(other)) from None
         except Unreadable:
             raise self.no_amount(name) from None
 
@@ -409,14 +428,24 @@ class _Row:
         )
         self.sku = self.sku or self.refs.other_sku  # the seller's own code can be missing
 
-    def require_dirham(self, otherwise: str | None = None) -> None:
-        """`otherwise` is what the statement says, for a row that has no currency of its own."""
-        found = key(self.cell("currency")) or otherwise or self.usual_currency
-        if found != "aed":
-            self.amount = None  # dollars must not be added to dirhams
-            printed = text_of(self.cell("currency")) or (found or "").upper()
-            self.currency = printed if re.fullmatch("[A-Za-z]{1,10}", printed) else None
-            raise _Hold("unsupported_currency", None if printed else "currency: not stated")
+    def require_currency(self, otherwise: tuple[str, ...] | None = None) -> None:
+        """`otherwise` is what the statement says, for a row that has no currency of its own. A text that names no
+        currency is no reason to hold the row: a member confirmed the currency of the upload, and gets a note."""
+        printed = text_of(self.cell("currency"))
+        own = currencies_in(printed)
+        found = own or otherwise or self.own_currency
+        if self.currency.code is None:
+            self.amount = None
+            raise _Hold("unsupported_currency", "currency: not stated")
+        names_two = len(set(re.findall("[A-Z]{3}", printed)) & set(CURRENCIES)) > 1  # "AED / USD" is not clear
+        if names_two or (found and not self.currency.takes(found)):
+            raise self.not_ours(printed if own else found[0])
+
+    def not_ours(self, printed: str) -> _Hold:
+        self.amount = None  # dollars must not be added to dirhams
+        is_word = re.fullmatch("[A-Za-z]{1,10}", printed)
+        self.other_currency = printed if is_word else None
+        return _Hold("unsupported_currency", None if is_word else f"currency: {' / '.join(currencies_in(printed))}")
 
     def done(
         self,
@@ -447,7 +476,7 @@ class _Row:
             posted_on=self.posted_on,
             posted_at=self.posted_at,
             period=period,
-            currency=self.currency,
+            currency=self.other_currency,
         )
 
 
@@ -532,7 +561,7 @@ class StatementFacts:
     period_end: date | None = None
     paid_on: date | None = None
     total: Decimal | None = None
-    currency: str | None = None
+    currency: tuple[str, ...] | None = None  # none if the statement does not name one
     unreadable: set[str] = field(default_factory=set)
     conflicting: set[str] = field(default_factory=set)
     _days: dict[str, Counter[date]] = field(default_factory=dict)
@@ -541,7 +570,13 @@ class StatementFacts:
     def unclear(self) -> list[str]:
         return sorted(self.unreadable | self.conflicting)
 
-    def keep(self, name: str, value: date | Decimal | str | None) -> None:
+    def total_in(self, currency: Currency) -> Decimal | None:
+        """The stated total. None if it is of another currency, or if that is not clear."""
+        if "currency" in self.unclear or (self.currency and not currency.takes(self.currency)):
+            return None
+        return self.total if currency.code else None
+
+    def keep(self, name: str, value: date | Decimal | tuple[str, ...] | None) -> None:
         if isinstance(value, date):  # Amazon can repeat the dates on every row, and one row may be wrong
             days = self._days.setdefault(name, Counter())
             days[value] += 1
@@ -568,7 +603,7 @@ _FACTS = {"period_start": "period_start", "period_end": "period_end", "paid_on":
 def _fact(row: _Row, name: str) -> date | Decimal | None:
     cell = row.cell(_FACTS[name])
     if name == "total":
-        return amount(cell)
+        return amount(cell, row.currency.accepted)
     found = row.dates.read(cell)
     return found[0] if found else None
 
@@ -617,7 +652,7 @@ class AmazonSettlement:
         if text_of(row.record.cells.get("amount")) and not text_of(row.record.cells.get(_FACTS["total"])):
             return  # the currency of a single line. It must not cast doubt on the whole statement
         try:
-            facts.keep("currency", key(row.cell("currency")) or None)
+            facts.keep("currency", currencies_in(text_of(row.cell("currency"))) or None)
         except _Hold:
             facts.unreadable.add("currency")
 
@@ -633,7 +668,7 @@ class AmazonSettlement:
         row.posted_on, row.posted_at = row.find_day("posted_at", "posted_on")
         kind, group, description = (row.cell(name) for name in ("line_type", "amount_type", "fee_name"))
         row.amount = row.money("amount")
-        row.require_dirham(facts.currency)
+        row.require_currency(facts.currency)
         if row.amount is None:
             if key(kind) or key(group) or key(description):
                 raise row.no_amount("amount")
@@ -706,7 +741,7 @@ def read_order(row: _Row, kind: ReportType) -> Outcome:
     has_amount = "amount" in row.record.cells  # an export for each item can have none, and says so with its columns
     if has_amount:
         row.amount = row.money("amount")
-        row.require_dirham()
+        row.require_currency()
     status = _order_status(kind, printed)
     if row.order_ref is None:
         raise row.no_ref("order_ref")
@@ -790,7 +825,7 @@ def read_bank(row: _Row, ahead: "Ahead") -> Outcome:
     if not paid_in or paid_in < 0 or row.money("debit_amount"):
         return row.done(ignored="no_deposit")
     row.amount = paid_in
-    row.require_dirham()
+    row.require_currency()
     row.posted_on, _ = row.day("happened_on")
     # The days that the file covers tell whether a payout is late, or not due yet
     record = SideRecord("bank_credit", "done", record_ref=row.ref("record_ref"), amount=row.amount, period=ahead.period)
@@ -936,7 +971,7 @@ def read_stock(row: _Row) -> Outcome:
         place = label(row.record.cells.get("record_kind"))
         return row.done(side=SideRecord("stock_count", "done", label=place, units=lost))
     row.amount = row.money("amount")
-    row.require_dirham()
+    row.require_currency()
     if row.amount is None:
         raise row.no_amount("amount")
     row.read_order()
@@ -968,7 +1003,7 @@ def read_cost(row: _Row) -> Outcome:
     cost = row.money("unit_cost")
     if cost is None or cost < 0:
         raise row.no_amount("unit_cost")
-    row.require_dirham()
+    row.require_currency()
     return row.done(cost=Cost(cost, other if other != row.sku else None))
 
 
@@ -983,7 +1018,7 @@ def read_side(row: _Row, kind: ReportType, ahead: Ahead) -> Outcome:
         return read_stock(row)
     if kind != "amazon_fba_returns":
         row.amount = row.money("amount")
-        row.require_dirham()
+        row.require_currency()
     if "order_ref" in row.record.cells:
         row.read_order()
     row.posted_on, _ = row.day("happened_on")
@@ -1190,7 +1225,7 @@ def read_noon(row: _Row, kind: ReportType, signs: Signs) -> Outcome:
     row.amount = row.money("net_amount")
     if row.amount is None and "net_amount" in row.record.cells:
         raise row.no_amount("net_amount")
-    row.require_dirham()
+    row.require_currency()
 
     named = "fee_name" if kind == "noon_statement_detail" else "line_type"
     what, name = key(row.cell(named)), label(row.cell(named))
@@ -1240,7 +1275,7 @@ def read_noon_payout(row: _Row, signs: Signs) -> Outcome:
     row.statement = row.ref("payout_ref") or _made_up_ref(row, "payout_ref")
     if len(row.statement) > 57:  # importing.py puts "payout-" in front of it
         raise _Hold("unreadable_reference", "Payout number: too long")
-    row.require_dirham()
+    row.require_currency()
     if any(row.money(name) for name in ("sale_amount", *_PAYOUT_DEDUCTIONS)):
         total = _payout_sum(row, deductions_are_positive=signs.of(row, "noon_payout_summary"))
         if abs(total - row.amount) > TOLERANCE and not row.record.is_partial:
@@ -1265,7 +1300,7 @@ def read_overview(row: _Row, signs: Signs) -> Outcome:
     row.statement = row.ref("statement_ref") or _made_up_ref(row, "statement_ref")
     if len(row.statement) > 55:  # importing.py puts "overview-" in front of it
         raise _Hold("unreadable_reference", "Statement number: too long")
-    row.require_dirham()
+    row.require_currency()
     period = _period(row, "statement_date", "paid_on")
     total, lines = _sum(row, "settlement_overview", deductions_are_positive=signs.of(row, "settlement_overview"))
     return row.done(*_explain_all(row, row.amount, total, lines), period=period)
@@ -1305,21 +1340,21 @@ class Reader:
     imported: list[tuple[date, date]] = field(default_factory=list)
     """Periods of earlier exports that name no statement. Their rows must not count twice."""
     amazon: AmazonSettlement = field(default_factory=AmazonSettlement)
-    member_currency: str | None = None
+    currency: Currency = field(default_factory=lambda: Currency(None))
     month_first: bool = False
     """What a member said about dates such as 01/02/2026."""
     has_unclear_days: bool = False  # some dates of the last file were read with the usual order of day and month
-    _currency: str | None = None  # of the file that is being read, if it uses only one
+    has_unread_currency: bool = False  # the last file has text for the currency that names none
+    _own: tuple[str, ...] = ()  # the currency of the file that is being read, if it uses only one
     _payouts: set[str] = field(default_factory=set)
     _seen: dict[bytes, object] = field(default_factory=dict)
     _numbers: set[object] = field(default_factory=set)
     sellers: set[str] = field(default_factory=set)
 
     def _row(self, record: Record, dates: Dates) -> _Row:
-        currency = self._currency or key(self.member_currency)
-        row = _Row(record, dates, currency)
+        row = _Row(record, dates, self.currency, self._own)
         if record.with_vat and self.kind.startswith("noon"):  # the total of the row tells which of the two is in it
-            other = _Row(record.with_vat, dates, currency)
+            other = _Row(record.with_vat, dates, self.currency, self._own)
             with suppress(_Hold):
                 if not _signs_that_fit(row, self.kind) and _signs_that_fit(other, self.kind):
                     return other
@@ -1336,21 +1371,23 @@ class Reader:
         `place` says which file and sheet the last record came from."""
         dates, signs = Dates(dates_from_1904, day_first=not self.month_first), Signs()
         orders: set[bool | None] = set()
-        currencies: set[str] = set()
-        self.has_unclear_days = self.amazon.has_positive_fees = False
+        currencies: set[tuple[str, ...]] = set()
+        self.has_unread_currency = self.has_unclear_days = self.amazon.has_positive_fees = False
         for record in records():
             if record.is_header or record.is_broken:
                 continue
             cells = [record.cells.get(name) for name in DATE_FIELDS]
             orders.update(map(day_comes_first, cells))
             self.has_unclear_days |= any(map(is_ambiguous_day, cells))
-            currencies.add(key(record.cells.get("currency")))
+            printed = record.cells.get("currency")
+            currencies.add(meant := currencies_in(text_of(printed)))
+            self.has_unread_currency |= not meant and not is_empty(printed)
         orders.discard(None)
         if len(orders) == 1 and not self.month_first:
             dates.day_first = orders == {True}
             self.has_unclear_days = False
-        currencies.discard("")
-        self._currency = next(iter(currencies)) if len(currencies) == 1 else None
+        currencies.discard(())
+        self._own = next(iter(currencies)) if len(currencies) == 1 else ()
         ahead = Ahead()
         if self.kind in AHEAD:
             for record in records():

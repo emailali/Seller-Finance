@@ -3,7 +3,7 @@
 import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Card } from "@/components/shared/card";
-import { Money } from "@/components/shared/money";
+import { Currency, Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,7 +46,7 @@ export function OrdersTable({ orders, ref }: OrdersTableProps) {
         <div className="flex flex-wrap items-end justify-between gap-3 px-5 pt-5 pb-3 @max-xl:px-4">
           <div>
             <h2 id={`${id}-title`} className="font-semibold">Orders and Products</h2>
-            <p className="text-xs text-muted-foreground">AED. One row for each product of an order. Open one to see every step.</p>
+            <p className="text-xs text-muted-foreground"><Currency />. One row for each product of an order. Open one to see every step.</p>
           </div>
           <form
             role="search" className="flex w-full gap-2 sm:w-72"

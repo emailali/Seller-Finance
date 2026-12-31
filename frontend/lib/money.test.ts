@@ -35,11 +35,14 @@ test("rounds rates half away from zero", () => {
 
 test("parses typed amounts", () => {
   const value = (raw: string) => {
-    const parsed = parseAmountInput(raw);
+    const parsed = parseAmountInput(raw, { currency: "AED" });
     return parsed.ok ? parsed.value : null;
   };
   assert.equal(value("1,250.5"), "1250.50");
   assert.equal(value("AED 1250"), "1250.00");
+  assert.equal(value("1250 aed"), "1250.00");
+  const other = parseAmountInput("USD 50", { currency: "AED" });
+  assert.ok(!other.ok && other.reason === "This field is in AED, not in USD.");
   assert.equal(value("٥٠"), "50.00");
   assert.equal(value("007"), "7.00");
   assert.equal(value(" 1 250.50 "), "1250.50");

@@ -1,6 +1,6 @@
 # UAE marketplace financial intelligence
 
-Reconciles Amazon.ae and Noon sales, fees and payouts in AED.
+Reconciles Amazon.ae and Noon sales, fees and payouts, in AED or any other currency with two decimals or none.
 
 | Folder | Holds | State |
 | --- | --- | --- |

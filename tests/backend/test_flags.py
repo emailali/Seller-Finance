@@ -154,8 +154,8 @@ def costs(owner_browser, owner):
 
     def add(first: str):
         return one(
-            """insert into app.product_costs (organization_id, product_id, unit_cost, effective_from, created_by)
-               values (%s, %s, 40, %s, %s) returning id""",
+            """insert into app.product_costs (organization_id, product_id, unit_cost, currency, effective_from, created_by)
+               values (%s, %s, 40, 'AED', %s, %s) returning id""",
             organization, product, first, member,
         )  # fmt: skip
 

@@ -23,6 +23,7 @@ from app.analytics import Classification
 from app.audit import record
 from app.balance import check_saved
 from app.choices import used_sheets
+from app.currencies import CurrencyCode
 from app.decisions import (
     MAX_ROWS,
     Decide,
@@ -42,7 +43,7 @@ from app.lines import RULES_VERSION
 from app.money import Money, MoneyInput, money_context
 from app.products import save_costs
 from app.rebuilding import ReadingBefore, Rebuild, Side, prior_reading, read_now
-from app.reports import ORDER_REPORTS, SIDE_REPORTS, ReportType, missing
+from app.reports import COST_LISTS, ORDER_REPORTS, SIDE_REPORTS, ReportType, missing
 from app.requests import RequestBody
 from app.sessions import CurrentMember, Member
 from app.uploads import (
@@ -80,6 +81,7 @@ class ReplacedStatement(BaseModel):
     statement_ref: str
     lines: int
     total: Money
+    currency: str | None = None  # of its own upload, which can be another one than that of this upload
 
 
 class Replaces(BaseModel):
@@ -105,6 +107,7 @@ class UnusedSheet(BaseModel):
 
 
 class Preview(Validation):
+    currency: str | None  # of every amount here. Confirm needs it. Null for a report without amounts
     preview_fingerprint: str | None  # null if the upload has ended, or if a period is needed first
     needs_period: bool = False  # rows were converted, and none has a date. Ask for the preview again with a period
     can_repeat: bool = (
@@ -163,6 +166,7 @@ class ConfirmUpload(RequestBody):
     rows: Annotated[list[RowDecision], Field(max_length=MAX_ROWS)] = []
     labels: Annotated[list[LabelDecision], Field(max_length=100)] = []
     other_seller: bool = False  # the member knows that the files name another seller than the saved ones
+    currency: CurrencyCode | None = None  # as the member confirms it. Only left out if they gave it at Identify
     rebuild_anyway: bool = False  # saves a reading that is the same as the earlier one
 
 
@@ -226,6 +230,7 @@ def preview_upload(
             problems=problems,
             preview_fingerprint=plan.fingerprint or None,
             needs_period=needs_period,
+            currency=identified.currency.code,
             can_repeat=choices.replace,
             replaces=plan.replaces,
             rebuild=plan.rebuild,
@@ -278,6 +283,8 @@ def confirm_upload(
         wanted["use_report"] = sorted(map(str, body.use_report))
     if body.rows or body.labels or body.rebuild_anyway:
         wanted["decisions"] = body.model_dump_json(include={"rows", "labels", "rebuild_anyway"})
+    if body.currency:
+        wanted["currency"] = body.currency
     if body.other_seller:
         wanted["other_seller"] = True
     request_hash = hash_of(wanted)
@@ -291,7 +298,8 @@ def confirm_upload(
         identified = identified_as(connection, member.organization_id, upload_id)
         imported = periods_in_the_way(connection, member.organization_id, upload_id, files, identified)
 
-    account_id, kind, _, choices = identified
+    account_id, kind, currency, choices = identified
+    _check_currency(member, upload_id, currency.code, body.currency)
     with read_everything(files, store, request, identified, imported) as (book, problems, _):
         if problems:  # it was fine a moment ago, so this is a busy server and not the file
             raise AppError("The files could not be read again. Nothing was saved. Please try again.", 503)
@@ -358,6 +366,39 @@ def confirm_upload(
     return get_result(upload_id, member)
 
 
+class NewCurrency(RequestBody):
+    currency: CurrencyCode
+    instead_of: Annotated[str, StringConstraints(pattern="^[A-Z]{3}$")]  # what the person saw
+
+
+@router.put("/{upload_id}/currency")
+def change_currency(upload_id: UUID, body: NewCurrency, member: CurrentMember) -> Upload:
+    """Corrects the currency of a saved upload. It changes one field, and no amount: the same rows then count on the
+    pages of the other currency, and no longer on those of the first. Doing it twice changes nothing."""
+    with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
+        state = lock_upload(connection, member.organization_id, upload_id)
+        saved = read_upload(cursor, member.organization_id, upload_id)
+        if saved.currency == body.currency:
+            return saved
+        if state != "processed":
+            raise AppError("This upload is not saved yet. Choose the currency while you save it.", 409)
+        if saved.currency is None:
+            raise AppError("This report has no amounts, so it needs no currency.", 409)
+        if saved.report_type in COST_LISTS:
+            raise AppError("Product costs keep the currency they were saved in. Upload the list again instead.", 409)
+        if saved.currency != body.instead_of:
+            raise AppError("Somebody changed this currency meanwhile. Reload the page and look at it again.", 409)
+        connection.execute(
+            "update app.upload_batches set currency = %s where organization_id = %s and id = %s",
+            [body.currency, member.organization_id, upload_id],
+        )
+        record(
+            connection, member.organization_id, member.user_id, "upload.currency_changed",
+            entity=("upload_batch", upload_id), details={"from": saved.currency, "to": body.currency},
+        )  # fmt: skip
+        return read_upload(cursor, member.organization_id, upload_id)
+
+
 @router.get("/{upload_id}/result")
 def get_result(upload_id: UUID, member: CurrentMember) -> ImportResult:
     """What was saved and what is held for review, as it was at that moment."""
@@ -391,6 +432,21 @@ def _is_retry(connection: Connection, member: Member, upload_id: UUID, key: str,
     if tuple(row) != (upload_id, request_hash):
         raise AppError("This Idempotency-Key was already used for something else.", 409)
     return True
+
+
+def _check_currency(member: Member, upload_id: UUID, currency: str | None, confirmed: str | None) -> None:
+    """A currency that the app only found in the files is not enough to save anything."""
+    if currency is None:
+        return
+    with member.transaction() as connection:
+        row = connection.execute(
+            "select member_currency from app.upload_batches where organization_id = %s and id = %s",
+            [member.organization_id, upload_id],
+        ).fetchone()
+    if confirmed is None and not (row and row[0]):
+        raise AppError(f"The files say {currency}. Confirm this currency, or choose another one, before saving.", 409)
+    if confirmed and confirmed != currency:
+        raise AppError(f"This preview is in {currency}. Read the files in {confirmed} first.", 409)
 
 
 def _stored_fingerprint(connection: Connection, member: Member, upload_id: UUID) -> str | None:
@@ -489,11 +545,13 @@ def _plan(
         replace=identified.choices.replace,
     ).rebuilds
     old = connection.execute(
-        """select s.id, s.statement_ref, count(l.id), coalesce(sum(l.amount_inc_vat), 0) from app.statements s
+        """select s.id, s.statement_ref, count(l.id), coalesce(sum(l.amount_inc_vat), 0), u.currency
+           from app.statements s
+           join app.upload_batches u on u.organization_id = s.organization_id and u.id = s.upload_batch_id
            left join app.statement_lines l on l.organization_id = s.organization_id and l.statement_id = s.id
            where s.organization_id = %s and s.superseded_at is null
              and ((s.marketplace_account_id = %s and s.statement_ref = any(%s)) or s.upload_batch_id = any(%s))
-           group by s.id, s.statement_ref order by s.statement_ref, s.id""",
+           group by s.id, s.statement_ref, u.currency order by s.statement_ref, s.id""",
         [organization, book.account_id, list(refs.values()), rebuilds],
     ).fetchall()
     orders = sides = 0
@@ -538,7 +596,10 @@ def _plan(
     return _Plan(
         statement_ids=statement_ids,
         replaces=Replaces(
-            statements=[ReplacedStatement(statement_ref=ref, lines=lines, total=total) for _, ref, lines, total in old],
+            statements=[
+                ReplacedStatement(statement_ref=ref, lines=lines, total=total, currency=currency)
+                for _, ref, lines, total, currency in old
+            ],
             order_lines=orders,
             side_records=sides,
         ),
@@ -671,6 +732,7 @@ def _rebuild(book: Book, rebuilds: list[UUID], prior: ReadingBefore, decisions: 
     return Rebuild(
         replaced_uploads=rebuilds,
         prior=prior.side,
+        prior_currencies=prior.currencies,
         rebuilt=rebuilt,
         changes_nothing=now == prior.content,
     )
@@ -678,7 +740,7 @@ def _rebuild(book: Book, rebuilds: list[UUID], prior: ReadingBefore, decisions: 
 
 def _stated(book: Book, name: str | None) -> Decimal | None:
     facts = book.reader.amazon.statements.get(name)
-    return facts.total if facts and facts.currency == "aed" else None
+    return facts.total_in(book.currency) if facts else None
 
 
 def _load_orders(connection: Connection, book: Book) -> None:
@@ -715,7 +777,7 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
             """insert into app.statements
                  (id, organization_id, marketplace_account_id, upload_batch_id, statement_ref, period_start, period_end,
                   period_is_from_rows, stated_total, currency)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'AED')""",
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             [
                 statements[name],
                 organization,
@@ -725,27 +787,32 @@ def _save(connection: Connection, member: Member, upload_id: UUID, book: Book, p
                 found.period_start,
                 found.period_end,
                 found.period_is_from_rows,
-                facts.total if facts and facts.currency == "aed" else None,
+                stated := facts.total_in(book.currency) if facts else None,
+                book.currency.code,
             ],
         )
-        if name and facts and facts.total is not None and facts.currency == "aed":
+        if name and facts and stated is not None:
             _insert(
                 connection,
                 "payouts",
                 _PAYOUTS,
-                [(organization, statements[name], name, facts.total, facts.paid_on, "AED")],
+                [(organization, statements[name], name, stated, facts.paid_on, book.currency.code)],
             )
     vat = VatReader(book.kind)
     if vat.must_look:
         for row in book.kept_rows():
             vat.look(row)
     for rows in batched(book.kept_rows(), _AT_ONCE):
-        _insert(connection, "payouts", _PAYOUTS, _payouts(organization, statements, rows))
-        _insert(connection, "statement_lines", _LINES, _lines(organization, statements, vat, rows))
-        _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, rows))
-        _insert(connection, "side_records", _SIDES, _side_records(organization, book.account_id, rows))
+        _insert(connection, "payouts", _PAYOUTS, _payouts(organization, statements, book.currency.code, rows))
+        _insert(connection, "statement_lines", _LINES, _lines(organization, statements, book.currency.code, vat, rows))
+        _insert(connection, "order_lines", _ORDERS, _orders(organization, book.account_id, book.currency.code, rows))
+        _insert(
+            connection, "side_records", _SIDES, _side_records(organization, book.account_id, book.currency.code, rows)
+        )
         _insert(connection, "quarantined_lines", _HELD, _held(organization, statements, rows))
-    save_costs(connection, member, book.account_id, (row for row in book.kept_rows() if row["cost"]))
+    if book.currency.code:
+        costs = (row for row in book.kept_rows() if row["cost"])
+        save_costs(connection, member, book.account_id, book.currency.code, costs)
     connection.execute(
         "update app.upload_batches set seller_refs = %s where organization_id = %s and id = %s",
         [plan.seller.found, organization, upload_id],
@@ -903,15 +970,17 @@ def _place(organization: UUID, row: Row) -> tuple[Any, ...]:
     return organization, UUID(row["file"]), row["sheet"], row["row"]
 
 
-def _payouts(organization: UUID, statements: dict[str | None, UUID], rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+def _payouts(
+    organization: UUID, statements: dict[str | None, UUID], currency: str | None, rows: Iterable[Row]
+) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         if row["payout"]:
             ref, paid_on, amount = row["payout"]
-            yield organization, statements[row["statement"]], ref, amount, paid_on, "AED"
+            yield organization, statements[row["statement"]], ref, amount, paid_on, currency
 
 
 def _lines(
-    organization: UUID, statements: dict[str | None, UUID], vat: VatReader, rows: Iterable[Row]
+    organization: UUID, statements: dict[str | None, UUID], currency: str | None, vat: VatReader, rows: Iterable[Row]
 ) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         found = zip(row["lines"], vat.read(row), strict=True)
@@ -932,7 +1001,7 @@ def _lines(
                 known.rate,
                 known.treatment,
                 known.source,
-                "AED",
+                currency,
                 *_refs(row, "item", "awb", "record"),
                 _safe_sku(_refs(row, "other_sku")[0]),
                 *_refs(row, "shipped_on", "delivered_on"),
@@ -943,7 +1012,9 @@ def _refs(row: Row, *names: str) -> list[str | None]:
     return [(row["refs"] or {}).get(name) for name in names]
 
 
-def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+def _orders(
+    organization: UUID, account_id: UUID, currency: str | None, rows: Iterable[Row]
+) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         if row["order"]:
             order = row["order"]
@@ -960,12 +1031,14 @@ def _orders(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterat
                 _safe_sku(order["other_sku"]),
                 order["shipping"],
                 order["discount"],
-                "AED",
+                currency,
                 *_refs(row, "item", "awb", "delivered_on"),
             )
 
 
-def _side_records(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> Iterator[tuple[Any, ...]]:
+def _side_records(
+    organization: UUID, account_id: UUID, currency: str | None, rows: Iterable[Row]
+) -> Iterator[tuple[Any, ...]]:
     for row in rows:
         if side := row["side"]:
             yield (
@@ -985,7 +1058,7 @@ def _side_records(organization: UUID, account_id: UUID, rows: Iterable[Row]) -> 
                 *(side["period"] or (None, None)),
                 side["amount"],
                 side["vat"],
-                None if side["amount"] is None else "AED",
+                None if side["amount"] is None else currency,
                 side["units"],
             )
 

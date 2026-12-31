@@ -6,7 +6,7 @@ import {
 
 const metric = (amount: unknown, more = {}) => ({ amount, lowest: amount, highest: amount, status: "matched", reasons: [], ...more });
 const overview = (net: unknown) => ({
-  is_sample: false, marketplace: "all", period: { from: "2026-12-01", to: "2026-12-23" }, statements: 1,
+  currency: "AED", is_sample: false, marketplace: "all", period: { from: "2026-12-01", to: "2026-12-23" }, statements: 1,
   latest_statement_on: "2026-12-14", lines_without_vat_facts: 0, held_rows: 0,
   net_sales_ex_vat: net, marketplace_costs: metric("1.00"), contribution_after_marketplace_costs: metric("1.00"),
   expected_payout: metric("1.00"), points: [], points_are_months: false, payout_bridge: [],
@@ -40,8 +40,16 @@ test("codes of a newer server never make a figure look better", () => {
 
 const entry = {
   id: "1", amount: "5.00", vat_amount: null, description: "", date: "2026-12-01", category: "Rent", note: "",
-  treatment: "operating", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
+  treatment: "operating", currency: "AED", created_at: "", is_sample: false, reversal_of: null, is_scheduled: false, version: 1,
 };
+
+test("an amount without a currency, or with something that is none, never reaches the screen", () => {
+  for (const bad of [undefined, null, "", "$", "Dirhams", "aed", 784]) {
+    assert.throws(() => checkExpense({ ...entry, currency: bad }), /expense.currency/, String(bad));
+    assert.throws(() => checkOverview({ ...overview(metric("1.00")), currency: bad }), /currency/, String(bad));
+  }
+  assert.equal(checkExpense({ ...entry, currency: "SAR" }).currency, "SAR");
+});
 
 test("an expense needs a known treatment", () => {
   assert.ok(checkExpense(entry));
@@ -62,11 +70,11 @@ test("the expense list needs its entries and all four totals", () => {
     actual_operating_total: "1.00", actual_excluded_inventory_total: "0.00",
     upcoming_operating_total: "0.00", upcoming_excluded_inventory_total: "0.00",
   };
-  assert.ok(checkExpenseList({ expenses: [entry], totals }));
+  assert.ok(checkExpenseList({ currency: "AED", expenses: [entry], totals }));
   assert.throws(() => checkExpenseList([entry]), /expense list/);
-  assert.throws(() => checkExpenseList({ expenses: [entry] }), /totals/);
+  assert.throws(() => checkExpenseList({ currency: "AED", expenses: [entry] }), /totals/);
   for (const name of Object.keys(totals))
-    assert.throws(() => checkExpenseList({ expenses: [], totals: { ...totals, [name]: 1 } }), new RegExp(name));
+    assert.throws(() => checkExpenseList({ currency: "AED", expenses: [], totals: { ...totals, [name]: 1 } }), new RegExp(name));
 });
 
 test("a session needs known roles and a CSRF token", () => {

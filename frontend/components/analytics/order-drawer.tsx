@@ -3,7 +3,7 @@
 import { PencilLine, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback } from "react";
-import { Money } from "@/components/shared/money";
+import { Currency, Money, useCurrency } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Tag } from "@/components/shared/tag";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,10 @@ export function OrderDrawer({ item, onClose }: OrderDrawerProps) {
 }
 
 function Content({ accountId, orderRef }: { accountId: string; orderRef: string }) {
-  const { data, error, retry } = useAsync(useCallback(() => api.getOrder(accountId, orderRef), [accountId, orderRef]));
+  const currency = useCurrency()!; // the list that this row is from always has one
+  const { data, error, retry } = useAsync(useCallback(
+    () => api.getOrder(accountId, orderRef, currency), [accountId, orderRef, currency],
+  ));
   if (error)
     return (
       <div role="alert" className="p-5 text-sm">
@@ -107,7 +110,7 @@ function Product({ item }: { item: OrderItemDetail }) {
 
       {charged && (
         <div className="mt-4">
-          <Heading>What the buyer was charged (AED), from the {charged.source === "statement" ? "statement" : "orders report"}</Heading>
+          <Heading>What the buyer was charged (<Currency />), from the {charged.source === "statement" ? "statement" : "orders report"}</Heading>
           <dl className="divide-y">
             <Line label="Products"><Money value={charged.products} currency={false} /></Line>
             <Line label="Shipping and gift wrap">{orNone(charged.shipping)}</Line>
@@ -124,7 +127,7 @@ function Product({ item }: { item: OrderItemDetail }) {
       )}
 
       <div className="mt-4">
-        <Heading>What the statements paid (AED)</Heading>
+        <Heading>What the statements paid (<Currency />)</Heading>
         {item.steps.length === 0 ? <p className="text-xs text-muted-foreground">No saved statement has this product yet.</p> : (
           <dl className="divide-y">
             {item.steps.map(({ step, amount, manual_amount: manual }) => (

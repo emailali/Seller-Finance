@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useFilters } from "@/components/layout/filters-provider";
 import { Card } from "@/components/shared/card";
 import { Cell, DataTable, Head, RowHead, Under } from "@/components/shared/data-table";
-import { Money } from "@/components/shared/money";
+import { Currency, InCurrency, Money, useCurrency } from "@/components/shared/money";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useAsync } from "@/hooks/use-async";
 import { formatCount, isZero } from "@/lib/analytics";
@@ -40,9 +40,9 @@ const plural = (count: number, one: string) => `${formatCount(count)} ${one}${co
 
 /** What the saved reports say about each other. It changes no figure, and confirms no payout for a member. */
 export function MonthCheck() {
-  const { period: { from, to }, marketplace } = useFilters();
+  const { period: { from, to }, marketplace, asked } = useFilters();
   const { data, error, retry } = useAsync(
-    useCallback(() => api.getReconciliation({ from, to, marketplace }), [from, to, marketplace]),
+    useCallback(() => api.getReconciliation({ from, to, marketplace, currency: asked }), [from, to, marketplace, asked]),
   );
   if (error)
     return (
@@ -53,18 +53,19 @@ export function MonthCheck() {
       </Card>
     );
   if (!data || data.state === "empty") return null;
-  return <Checks data={data} />;
+  return <InCurrency code={data.currency}><Checks data={data} /></InCurrency>;
 }
 
 function Checks({ data }: { data: Reconciliation }) {
   const { statements, payouts, orders, stock, balances } = data;
+  const currency = useCurrency();
   return (
     <Card aria-labelledby="month-title" className="@container min-w-0 p-0">
       <div className="flex flex-wrap items-start justify-between gap-2 px-5 pt-5 pb-3 @max-xl:px-4">
         <div className="min-w-0">
           <h2 id="month-title" className="font-semibold">Month check</h2>
           <p className="max-w-prose text-xs text-muted-foreground">
-            The saved reports compared with each other, in AED. It changes no figure and confirms no payout.
+            The saved reports compared with each other, in <Currency />. It changes no figure and confirms no payout.
           </p>
         </div>
         <StatusBadge {...STATE[data.state as keyof typeof STATE]} />
@@ -174,7 +175,9 @@ function Checks({ data }: { data: Reconciliation }) {
         {orders ? (
           <div>
             <Check title="Delivered items" outcome={orders.outcome}>
-              {formatCount(orders.on_statements)} of {formatCount(orders.delivered)} are on a statement.
+              {orders.outcome === "cannot_check"
+                ? `${formatCount(orders.delivered)} were delivered. Comparing them needs a statement in ${currency}.`
+                : `${formatCount(orders.on_statements)} of ${formatCount(orders.delivered)} are on a statement.`}
               {orders.not_yet > 0 && ` ${formatCount(orders.not_yet)} came after the last statement.`}
               {orders.missing > 0 && ` ${formatCount(orders.missing)} ${orders.missing === 1 ? "is" : "are"} on none.`}
               {orders.items.length > 0 && (

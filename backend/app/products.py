@@ -20,6 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from app.analytics import Range, check_range
 from app.audit import record
+from app.currencies import AskedCurrency, CurrencyCode, shown_currency
 from app.engine import Figure, calculate
 from app.errors import AppError
 from app.expenses import BusinessDate, not_negative
@@ -88,6 +89,7 @@ class ProductTotals(BaseModel):
 class Products(BaseModel):
     period: Range
     marketplace: MarketplaceFilter
+    currency: str  # of every amount here
     statements: int
     totals: ProductTotals
     products: list[Product]  # those without a cost first, then by contribution
@@ -121,7 +123,8 @@ class Catalog:
         return next((row.unit_cost for row in self.costs_of(code) if day and row.effective_from <= day), None)
 
 
-def load_catalog(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> Catalog:
+def load_catalog(cursor: Cursor[dict[str, Any]], organization_id: UUID, currency: str) -> Catalog:
+    """With the costs in one currency. A cost in another one is as good as none, because nothing is converted."""
     catalog = Catalog()
     for row in cursor.execute(
         """select marketplace_account_id, marketplace_sku, product_id from app.product_listings
@@ -131,8 +134,8 @@ def load_catalog(cursor: Cursor[dict[str, Any]], organization_id: UUID) -> Catal
         catalog.product_of[row["marketplace_account_id"], row["marketplace_sku"]] = row["product_id"]
     for row in cursor.execute(
         """select id, product_id, unit_cost, effective_from from app.product_costs
-           where organization_id = %s and voided_at is null order by effective_from desc""",
-        [organization_id],
+           where organization_id = %s and currency = %s and voided_at is null order by effective_from desc""",
+        [organization_id, currency],
     ):
         catalog.costs.setdefault(row["product_id"], []).append(
             CostRow(row["id"], row["unit_cost"], row["effective_from"])
@@ -302,15 +305,18 @@ def list_products(
     from_date: Annotated[BusinessDate, Query(alias="from")],
     to_date: Annotated[BusinessDate, Query(alias="to")],
     marketplace: MarketplaceFilter = "all",
+    currency: AskedCurrency = None,
 ) -> Products:
     check_range(from_date, to_date)
     with member.transaction() as connection, connection.cursor(row_factory=dict_row) as cursor:
-        orders = orders_of_range(cursor, member.organization_id, marketplace, from_date, to_date, filled=True)
-        catalog = load_catalog(cursor, member.organization_id)
+        shown = shown_currency(cursor, member.organization_id, currency)
+        orders = orders_of_range(cursor, member.organization_id, marketplace, shown, from_date, to_date, filled=True)
+        catalog = load_catalog(cursor, member.organization_id, shown)
     products, totals = build_products(orders, catalog, catalog.product_of)
     return Products(
         period=Range(from_=from_date, to=to_date),
         marketplace=marketplace,
+        currency=shown,
         statements=len(orders.view.in_range),
         totals=totals,
         products=products[:SHOWN],
@@ -336,6 +342,7 @@ class CodeInput(RequestBody):
 
 class NewCost(CodeInput):
     unit_cost: Annotated[MoneyInput, AfterValidator(not_negative)]
+    currency: CurrencyCode
     effective_from: BusinessDate
     replaces: UUID | None = None  # the cost from the same day that the person saw, if there was one
 
@@ -445,8 +452,9 @@ def save_cost(body: NewCost, member: CurrentMember, response: Response) -> Cost:
         product = _product(cursor, member.organization_id, body.code)
         live = cursor.execute(
             """select id, unit_cost, effective_from from app.product_costs
-               where organization_id = %s and product_id = %s and effective_from = %s and voided_at is null""",
-            [member.organization_id, product, body.effective_from],
+               where organization_id = %s and product_id = %s and currency = %s and effective_from = %s
+                 and voided_at is null""",
+            [member.organization_id, product, body.currency, body.effective_from],
         ).fetchone()
         if live and live["unit_cost"] == body.unit_cost:
             response.status_code = 200
@@ -456,9 +464,10 @@ def save_cost(body: NewCost, member: CurrentMember, response: Response) -> Cost:
         if live:
             _void(connection, member, live["id"])
         saved = cursor.execute(
-            """insert into app.product_costs (organization_id, product_id, unit_cost, effective_from, created_by)
-               values (%s, %s, %s, %s, %s) returning id, unit_cost, effective_from""",
-            [member.organization_id, product, body.unit_cost, body.effective_from, member.user_id],
+            """insert into app.product_costs
+                 (organization_id, product_id, unit_cost, currency, effective_from, created_by)
+               values (%s, %s, %s, %s, %s, %s) returning id, unit_cost, effective_from""",
+            [member.organization_id, product, body.unit_cost, body.currency, body.effective_from, member.user_id],
         ).fetchone()
         assert saved
         event = "product.cost_saved"
@@ -482,7 +491,9 @@ def take_cost_back(cost_id: UUID, member: CurrentMember) -> None:
 ALWAYS = date(2000, 1, 1)
 
 
-def save_costs(connection: Connection, member: Member, account_id: UUID, rows: Iterable[dict[str, Any]]) -> None:
+def save_costs(
+    connection: Connection, member: Member, account_id: UUID, currency: str, rows: Iterable[dict[str, Any]]
+) -> None:
     """From a list of costs, which names no day. The first cost of a product applies to all of its sales. A different
     one applies from today, so that the past does not change without anyone saying so."""
     with connection.cursor(row_factory=dict_row) as cursor:
@@ -498,18 +509,20 @@ def save_costs(connection: Connection, member: Member, account_id: UUID, rows: I
             cost = Decimal(row["cost"]["unit_cost"])
             live = cursor.execute(
                 """select id, unit_cost, effective_from from app.product_costs
-                   where organization_id = %s and product_id = %s and voided_at is null and effective_from <= %s
+                   where organization_id = %s and product_id = %s and currency = %s and voided_at is null
+                     and effective_from <= %s
                    order by effective_from desc limit 1""",
-                [organization_id, product, today],
+                [organization_id, product, currency, today],
             ).fetchone()
             if live and live["unit_cost"] == cost:
                 continue
             if live and live["effective_from"] == today:
                 _void(connection, member, live["id"])
             saved = cursor.execute(
-                """insert into app.product_costs (organization_id, product_id, unit_cost, effective_from, created_by)
-                   values (%s, %s, %s, %s, %s) returning id""",
-                [organization_id, product, cost, today if live else ALWAYS, member.user_id],
+                """insert into app.product_costs
+                     (organization_id, product_id, unit_cost, currency, effective_from, created_by)
+                   values (%s, %s, %s, %s, %s, %s) returning id""",
+                [organization_id, product, cost, currency, today if live else ALWAYS, member.user_id],
             ).fetchone()
             assert saved
             event = "product.cost_saved"

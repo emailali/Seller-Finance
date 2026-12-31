@@ -88,6 +88,10 @@ class Upload(BaseModel):
     state: State
     failure_code: str | None
     report_type: ReportType | None  # known from Identify on
+    currency: str | None = None  # of all its amounts. Null before Identify, and for a report without amounts
+    currency_found: str | None = None  # what the files name. Another one than `currency` if a member corrected it
+    currency_note: str | None = None  # what the files say, as printed. Only shown
+    currency_note_is_unread: bool = False  # some of that names no currency
     created_at: UtcTime
     files: list[UploadFile]
 
@@ -158,7 +162,8 @@ _FILE_COLUMNS = "id, file_type, size_bytes, sha256, created_at, raw_expires_at, 
 
 def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID | None = None) -> list[Upload]:
     batches = cursor.execute(
-        """select id, state, failure_code, report_type, created_at from app.upload_batches
+        """select id, state, failure_code, report_type, currency, currency_found, currency_note,
+                  currency_note_is_unread, created_at from app.upload_batches
            where organization_id = %s and (%s::uuid is null or id = %s)
            order by state = any(%s), created_at desc, id limit %s""",
         [organization_id, upload_id, upload_id, FINAL_STATES, SHOWN],

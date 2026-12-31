@@ -376,7 +376,11 @@ def test_in_a_conflict_the_decision_stays_by_default(owner_browser, owner, newer
 def use_report(person, upload, shown, *ids):
     return person.post(
         f"/v1/uploads/{upload}/confirm",
-        json={"preview_fingerprint": shown["preview_fingerprint"], "use_report": list(ids)},
+        json={
+            "preview_fingerprint": shown["preview_fingerprint"],
+            "use_report": list(ids),
+            "currency": shown["currency"],
+        },
         headers={"Idempotency-Key": str(uuid.uuid4())},
     )
 
@@ -410,7 +414,7 @@ def test_a_typed_amount_meets_one_that_can_be_read_now(owner_browser, monkeypatc
     first, _ = saved(owner_browser, FILE)
     done(decide(owner_browser, first, 9, what="sale", amount=typed))
     real = lines.amount
-    monkeypatch.setattr(lines, "amount", lambda cell: D(20) if cell == "n/a" else real(cell))
+    monkeypatch.setattr(lines, "amount", lambda cell, *more: D(20) if cell == "n/a" else real(cell, *more))
     upload, shown = previewed(owner_browser, FILE)
     assert [d["fate"] for d in shown["decisions"]] == [fate]
     done(confirm(owner_browser, upload, shown["preview_fingerprint"]))
