@@ -722,8 +722,13 @@ def month_of_files(a: Person, b: Person) -> None:
     _, figures = a.call("GET", "/v1/analytics?from=2026-11-01&to=2026-11-30&marketplace=noon&currency=AED")
     net = figures["figures"]["net_payout"]["amount"]
     check("sending the same files again changes no total", net == "36569.67", net)
+    # B can have uploaded the same sample files, so the shops are compared and not the names of the statements
+    theirs = {one["id"] for one in b.call("GET", ACCOUNTS)[1]}
+    check("no marketplace account is of both", own not in theirs, (own, theirs))
     _, foreign = b.call("GET", address)
-    check("B sees nothing of it", foreign.get("state") == "empty", foreign)
+    shops = {one["account_id"] for part in ("statements", "payouts", "balances") for one in foreign[part]}
+    check("B sees nothing of it", own not in shops and shops <= theirs, (own, shops, theirs))
+    print(f"      B has {len(foreign['statements'])} statements of its own in that month")
 
 
 def analytics(a: Person, b: Person) -> None:
@@ -938,8 +943,14 @@ def exports(a: Person, b: Person) -> None:
     total = sum((Decimal(row["Amount with VAT (AED)"]) for row in counted), Decimal(0))
     net = a.call("GET", f"/v1/analytics?{span}")[1]["figures"]["net_payout"]["amount"]
     check("the downloaded rows add up to the net payout", bool(counted) and total == Decimal(net), (total, net))
-    theirs = {row["Statement"] for row in lines(b)}
-    check("B's download has nothing of A", not theirs & {row["Statement"] for row in mine}, theirs)
+    # Two shops can upload the same sample file. The order of this check's settlement has a new number each time
+    orders_of_a = {row["Order"] for row in mine if row["Statement"] in ("INVENTED-1", "INVENTED-GBP")} - {""}
+    download = lines(b)
+    check("B's download has no order of A", orders_of_a and not orders_of_a & {row["Order"] for row in download})
+    _, own = b.call("GET", f"/v1/analytics?{span}")
+    refs = {row["statement_ref"] for row in own["statements"]}
+    theirs = {row["Statement"] for row in download if row["Counts in the figures"] == "Yes"}
+    check("and only statements that B has itself", theirs <= refs, theirs - refs)
     status, content = a.call("GET", "/v1/exports/everything")
     names = zipfile.ZipFile(io.BytesIO(content)).namelist() if status == 200 else []
     check(
