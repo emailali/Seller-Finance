@@ -234,8 +234,12 @@ def test_a_correction_moves_the_report_and_counts_nothing_twice(owner_browser, o
     assert before == after, "no saved row is touched"
     done(change(owner_browser, upload, "AED", "USD"))
     assert net(owner_browser) == ("AED", "82.50") and payout(owner_browser)["confirmation"]
-    events = owner.execute("select details from app.audit_events where event_type = 'upload.currency_changed'")
-    assert [row[0] for row in events][-2:] == [{"from": "AED", "to": "USD"}, {"from": "USD", "to": "AED"}]
+    events = owner.execute(
+        "select details from app.audit_events where entity_id = %s"
+        " and event_type = 'upload.currency_changed' order by created_at",
+        [upload],
+    )
+    assert [row[0] for row in events] == [{"from": "AED", "to": "USD"}, {"from": "USD", "to": "AED"}]
 
 
 def test_a_rebuild_in_another_currency_replaces_and_does_not_add(owner_browser):
