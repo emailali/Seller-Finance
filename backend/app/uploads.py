@@ -66,8 +66,9 @@ State = Literal[
     "failed",
     "cancelled",
     "expired",
+    "reset",
 ]
-FINAL_STATES = ["processed", "failed", "cancelled", "expired"]
+FINAL_STATES = ["processed", "failed", "cancelled", "expired", "reset"]
 
 UtcTime = Annotated[datetime, AfterValidator(lambda value: value.astimezone(UTC))]
 
@@ -87,6 +88,7 @@ class Upload(BaseModel):
     id: UUID
     state: State
     failure_code: str | None
+    marketplace_account_id: UUID | None = None  # known from Identify on
     report_type: ReportType | None  # known from Identify on
     currency: str | None = None  # of all its amounts. Null before Identify, and for a report without amounts
     currency_found: str | None = None  # what the files name. Another one than `currency` if a member corrected it
@@ -162,7 +164,7 @@ _FILE_COLUMNS = "id, file_type, size_bytes, sha256, created_at, raw_expires_at, 
 
 def _uploads(cursor: Cursor[dict[str, Any]], organization_id: UUID, upload_id: UUID | None = None) -> list[Upload]:
     batches = cursor.execute(
-        """select id, state, failure_code, report_type, currency, currency_found, currency_note,
+        """select id, state, failure_code, marketplace_account_id, report_type, currency, currency_found, currency_note,
                   currency_note_is_unread, created_at from app.upload_batches
            where organization_id = %s and (%s::uuid is null or id = %s)
            order by state = any(%s), created_at desc, id limit %s""",
@@ -297,7 +299,7 @@ def cancel_upload(upload_id: UUID, member: CurrentMember, store: RawFiles) -> Up
     """Ends the upload and deletes its raw files. Calling it again retries a deletion that was not confirmed."""
     with member.transaction() as connection:
         state = lock_upload(connection, member.organization_id, upload_id)
-        if state in ("confirmed", "processing", "processed", "failed", "expired"):
+        if state in ("confirmed", "processing", "processed", "failed", "expired", "reset"):
             raise AppError("This upload can no longer be cancelled.", 409)
         if state != "cancelled":
             connection.execute(

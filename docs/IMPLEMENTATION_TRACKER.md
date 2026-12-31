@@ -168,6 +168,8 @@ All approved by the product owner on 2026-12-23.
 | D46 | Asked for on 2026-12-31: any ISO 4217 currency with two decimals or none. A report has one currency, on its upload, and a member confirms it before anything is saved |
 | D47 | Every page and export shows one currency. Nothing is converted and two currencies are never added, because no report states an exchange rate |
 | D48 | A currency can be changed after saving. That changes the label of the whole report, no amount and no decision, and is in the audit log |
+| D49 | Asked for on 2026-12-31: a saved report can be reset. Its rows stay as replaced ones and count nowhere. Decisions by hand on it are not carried over, which the page says first. Uploading the file again without a reset still keeps them (D20) |
+| D50 | Asked for on 2026-12-31: an owner can clear the saved history of one account or the workspace. That deletes for good, after the numbers were shown and CLEAR was typed. The page reminds of the UAE record rules and offers the download of all records first |
 
 ## Days 1 to 30
 
@@ -240,6 +242,8 @@ All approved by the product owner on 2026-12-23.
   test in `tests/backend/test_noon_month.py`, and the live check uploads the same files. Migration 25
 - [x] Every currency, asked for on 2026-12-31 (D46 to D48): found in the files, confirmed or asked for, changed later, and never mixed.
   `tests/backend/test_currencies.py`, `frontend/components/uploads/`, and `currencies` in the live check. Migration 26
+- [x] Reset and Clear at the end of Uploads & Rebuild (D49, D50): `tests/backend/test_history.py`, `tests/db/test_clear_saved_history.py`, and
+  `start_over` in the live check. Migration 27
 
 **Release**
 - [x] Day 28: security review, full CSP, load test (`SECURITY_REVIEW.md`)

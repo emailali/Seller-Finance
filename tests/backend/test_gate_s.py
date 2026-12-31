@@ -135,6 +135,17 @@ def attacks(shop: Shop) -> dict[tuple[str, str], list[tuple[str, dict]]]:
             "/confirm", json={"preview_fingerprint": "0" * 64, "currency": "AED"}, headers=key
         ),
         ("PUT", "/v1/uploads/{upload_id}/currency"): each("/currency", json={"currency": "USD", "instead_of": "AED"}),
+        ("POST", "/v1/uploads/{upload_id}/reset"): [
+            request for was_saved in (True, False) for request in each("/reset", json={"was_saved": was_saved})
+        ],
+        ("GET", "/v1/saved-history"): [("/v1/saved-history", {"params": {"marketplace_account_id": shop.account}})],
+        ("POST", "/v1/saved-history/clear"): [
+            (
+                "/v1/saved-history/clear",
+                {"json": {"marketplace_account_id": shop.account, "uploads": uploads, "confirm": "CLEAR"}},
+            )
+            for uploads in (0, 1, 2)
+        ],
         ("GET", "/v1/uploads/{upload_id}/result"): each("/result"),
         ("GET", "/v1/uploads/{upload_id}/held-rows"): each("/held-rows"),
         ("POST", "/v1/uploads/{upload_id}/held-rows/decide"): each(

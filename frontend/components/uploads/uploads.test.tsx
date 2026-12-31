@@ -68,13 +68,14 @@ class Server {
   /** Replaces the answer of a call, once. */
   next: Partial<Record<keyof UploadsApi, () => Promise<unknown>>> = {};
   accounts = [SHOP];
+  history = { uploads: 3, saved_reports: 1, decisions: 2, confirmed_payouts: 1 };
   held: HeldRows = {
     can_change: true, waiting: 4, decided: 0, rows: [heldRow(7), heldRow(8), heldRow(9, { amount: null, action: "adjust", label: "Principal" }),
       heldRow(10, { action: "upload_again", choices: [], label: "Nowhere" })],
   };
 
   upload = (): Upload => ({
-    id: "u1", state: this.state, failure_code: null, report_type: null, created_at: "2026-12-24T12:00:00Z",
+    id: "u1", state: this.state, failure_code: null, report_type: null, marketplace_account_id: null, created_at: "2026-12-24T12:00:00Z",
     currency: this.currency, currency_found: "AED", currency_note: this.note, currency_note_is_unread: this.note !== null,
     files: this.files.map((sha256, index) => ({
       id: `file-${index + 1}`, file_type: "csv", size_bytes: 5, sha256, created_at: "2026-12-24T12:00:00Z",
@@ -156,6 +157,13 @@ class Server {
     reopenHeldRows: (id, ids) => this.answer("reopenHeldRows", [id, ids.join("+")], () => {
       const rows = this.held.rows.map((row) => (ids.includes(row.id) ? { ...row, decision: null } : row));
       return (this.held = { ...this.held, rows, waiting: rows.filter((row) => !row.decision).length });
+    }),
+    resetUpload: (id, wasSaved) => this.answer("resetUpload", [id, wasSaved],
+      this.to(wasSaved ? "reset" : "inspected", this.upload)),
+    savedHistory: (accountId) => this.answer("savedHistory", [accountId], () => ({ marketplace_account_id: accountId, ...this.history })),
+    clearHistory: (accountId, uploads) => this.answer("clearHistory", [accountId, uploads], () => {
+      this.files = [];
+      return { marketplace_account_id: accountId, ...this.history };
     }),
     cancelUpload: (id) => this.answer("cancelUpload", [id], this.to("cancelled", this.upload)),
   };
@@ -1017,4 +1025,98 @@ test("a rebuild in another currency says so, and shows each reading in its own",
   const [before, now] = within(screen.getByRole("table", { name: "Before and after the rebuild" })).getAllByRole("row")[1].querySelectorAll("data");
   assert.match(before.textContent!, /^AED/);
   assert.match(now.textContent!, /^USD/);
+});
+
+// Start over: the two controls at the end of the page
+
+/** The list holds one upload in this state. */
+function listed(state: UploadState) {
+  server.files = ["sha-January.csv"];
+  server.state = state;
+}
+const dialog = () => within(screen.getByRole("dialog"));
+
+test("a saved report is reset only after a yes, and the page says how to save it again", async () => {
+  listed("processed");
+  await open();
+  await press("Reset saved state");
+  dialog().getByRole("heading", { name: "Reset this saved report?" });
+  dialog().getByText(/You need its files again/);
+  await press("Keep it");
+  assert.equal(server.count("resetUpload"), 0);
+
+  await press("Reset saved state");
+  server.next.resetUpload = async () => { throw new ApiError("This upload changed meanwhile.", 409); };
+  await press("Reset report");
+  await dialog().findByText("This upload changed meanwhile.");
+  await press("Reset report");
+  await screen.findByText(/was reset and counts nowhere\. Choose its files again/);
+  assert.deepEqual(server.calls.filter((call) => call.startsWith("reset")), ["resetUpload u1 true", "resetUpload u1 true"]);
+  await screen.findByText("Reset, counts nowhere");
+  screen.getByText("No upload has anything to reset.");
+  assert.equal(screen.getByRole("button", { name: "Reset saved state" }).hasAttribute("disabled"), true);
+
+  // The same file goes the whole way again
+  await choose(csv());
+  await press("Read the files");
+  await press(await screen.findByRole("button", { name: /^Confirm AED and save/ }).then((button) => button.textContent!));
+  await waitFor(() => assert.equal(server.count("confirmUpload"), 1));
+});
+
+test("an upload that is not saved yet goes back to its files", async () => {
+  listed("previewed");
+  await open();
+  await press("Reset saved state");
+  dialog().getByRole("heading", { name: "Reset this upload?" });
+  dialog().getByText(/Nothing of it was saved/);
+  await press("Reset upload");
+  await screen.findByText(/Press Continue under Earlier uploads/);
+  assert.ok(server.calls.includes("resetUpload u1 false"));
+});
+
+test("the history is cleared only after the numbers were seen and the word was typed", async () => {
+  listed("processed");
+  await open();
+  await userEvent.selectOptions(screen.getByLabelText("History to clear"), "shop");
+  await press("Clear saved history");
+  await dialog().findByText(/1 saved report with all rows and figures, and 2 other entries/);
+  dialog().getByText("2 decisions made by hand on held rows");
+  dialog().getByText(/cannot be undone/);
+  dialog().getByText(/5 years for VAT and 7 years for Corporate Tax/);
+  const button = () => dialog().getByRole("button", { name: "Delete for good" });
+  assert.equal(button().hasAttribute("disabled"), true);
+  await userEvent.type(dialog().getByLabelText("Type CLEAR to confirm"), "clear{Enter}");
+  assert.equal(server.count("clearHistory"), 0, "the word is exact");
+
+  // Somebody saved something meanwhile: the new number has to be seen and confirmed again
+  const field = dialog().getByLabelText<HTMLInputElement>("Type CLEAR to confirm");
+  await userEvent.clear(field);
+  await userEvent.type(field, "CLEAR");
+  server.next.clearHistory = async () => { throw new ApiError("The history changed meanwhile. Nothing was deleted.", 409); };
+  server.history = { ...server.history, uploads: 4, saved_reports: 2 };
+  await userEvent.click(button());
+  await dialog().findByText(/2 saved reports/);
+  dialog().getByText(/Nothing was deleted/);
+  assert.equal(field.value, "");
+  await userEvent.type(field, "CLEAR");
+  await userEvent.click(button());
+  await screen.findByText(/was cleared: 2 saved reports deleted\. You can upload the same files again\./);
+  assert.deepEqual(server.calls.filter((call) => call.startsWith("clearHistory")), ["clearHistory shop 3", "clearHistory shop 4"]);
+  await screen.findByText("Nothing was uploaded yet.");
+});
+
+test("an empty history cannot be cleared", async () => {
+  server.history = { uploads: 0, saved_reports: 0, decisions: 0, confirmed_payouts: 0 };
+  await open();
+  await press("Clear saved history");
+  await dialog().findByText("There is no saved history here.");
+  assert.equal(dialog().getByLabelText("Type CLEAR to confirm").hasAttribute("disabled"), true);
+});
+
+test.each([["accountant", true], ["viewer", false]])("an %s cannot clear the history", async (role, mayReset) => {
+  mocks.role = role;
+  listed("processed");
+  await open();
+  assert.equal(screen.queryByRole("button", { name: "Clear saved history" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Reset saved state" }) !== null, mayReset);
 });

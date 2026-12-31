@@ -10,7 +10,7 @@ import type { Upload } from "@/lib/types";
 import { API_URL, Browser, checkError, join, newKey, newOwner, ORIGIN } from "./browser";
 
 const UPLOAD = [
-  "created_at", "currency", "currency_found", "currency_note", "currency_note_is_unread", "failure_code", "files", "id", "report_type", "state",
+  "created_at", "currency", "currency_found", "currency_note", "currency_note_is_unread", "failure_code", "files", "id", "marketplace_account_id", "report_type", "state",
 ];
 const FILE = ["created_at", "file_type", "id", "raw_deleted_at", "raw_expires_at", "refused_code", "sha256", "size_bytes"];
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
@@ -518,4 +518,44 @@ test("the currency of a saved report is changed once, and its money moves to oth
   assert.deepEqual(await person.run((api) => api.getCurrencies()), {
     current: "EUR", saved: [{ currency: "EUR", reports: 1, expenses: 0 }],
   });
+});
+
+test("a saved report is reset, and the history of one account is cleared", async () => {
+  const person = await newOwner();
+  const account = await person.run((api) => api.addMarketplaceAccount("amazon_ae", "Start over"));
+  const cells = ["S-1", "2026-01-01", "2026-01-14", "2026-01-16", "", "AED", "Order", "404-1", "ItemPrice", "Principal", "100.00", "2026-01-05",
+    "", "CUP", ""].join("\t");
+  const january = { from: "2026-01-01", to: "2026-01-31", marketplace: "all" } as const;
+  const payout = async () => (await person.run((api) => api.getAnalytics(january)))?.figures.net_payout.amount;
+  const save = async (isDraft = false) => {
+    const { id } = await person.run((api) => api.startUpload());
+    await person.run((api) => api.addUploadFile(id, csv(`${SETTLEMENT}\n${cells}`), "csv"));
+    await person.run((api) => api.inspectUpload(id));
+    await person.run((api) => api.identifyUpload(id, { accountId: account.id }));
+    if (isDraft) return id;
+    await person.run((api) => api.mapUpload(id));
+    await person.run((api) => api.validateUpload(id));
+    const { preview_fingerprint: print } = await person.run((api) => api.previewUpload(id));
+    await person.run((api) => api.confirmUpload(id, print!, newKey(), { currency: "AED" }));
+    return id;
+  };
+  const first = await save();
+  assert.equal(await payout(), "100.00");
+  assert.equal((await person.run((api) => api.getUpload(first))).marketplace_account_id, account.id);
+  await person.refused(409, /changed meanwhile/, (api) => api.resetUpload(first, false));
+  assert.equal(checkWire(await person.run((api) => api.resetUpload(first, true))).state, "reset");
+  assert.equal(await payout(), "0.00");
+  await save();
+  assert.equal(await payout(), "100.00", "saved again, and counted once");
+
+  const draft = await save(true);
+  assert.equal((await person.run((api) => api.resetUpload(draft, false))).state, "inspected");
+
+  const found = await person.run((api) => api.savedHistory(account.id));
+  assert.deepEqual(found, { marketplace_account_id: account.id, uploads: 2, saved_reports: 1, decisions: 0, confirmed_payouts: 0 });
+  await person.refused(409, /Nothing was deleted/, (api) => api.clearHistory(account.id, 1));
+  assert.deepEqual(await person.run((api) => api.clearHistory(account.id, 2)), found);
+  assert.equal(await payout(), "0.00");
+  assert.deepEqual((await person.run((api) => api.listUploads())).uploads.map(({ id }) => id), [draft]);
+  assert.equal((await person.run((api) => api.savedHistory(null))).uploads, 0);
 });

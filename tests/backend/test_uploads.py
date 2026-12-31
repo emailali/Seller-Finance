@@ -100,6 +100,7 @@ def test_a_file_is_stored_and_described(owner_browser, raw_folder, owner):
         "currency_found": None,
         "currency_note": None,
         "currency_note_is_unread": False,
+        "marketplace_account_id": None,
         "created_at": get(owner_browser, upload)["created_at"],
         "files": [file],
     }

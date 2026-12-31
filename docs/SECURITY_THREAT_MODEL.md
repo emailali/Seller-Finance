@@ -49,10 +49,11 @@ Rules:
 - Policies use the transaction settings, not `auth.uid()`, because the backend does not connect through Supabase's API.
 - The `organization_members` policy depends on `app.user_id` alone, so membership can be checked before an
   organization is chosen.
-- Avoid `SECURITY DEFINER` functions. Where one is needed, fix its `search_path` and test it as an attacker. There are eight:
+- Avoid `SECURITY DEFINER` functions. Where one is needed, fix its `search_path` and test it as an attacker. There are nine:
   `member_role`, `create_organization` and `end_sessions_of_removed_member`, and five for the raw-file cleanup (migration 15). None takes
   a user or organization id, and the schema check fails if another appears. The five give back only ids, storage keys and counts of files
-  that must be deleted. They reach no amount, name or report.
+  that must be deleted. They reach no amount, name or report. The ninth, `clear_saved_history` (migration 27), deletes saved reports. It takes
+  an account id at most, never a workspace, checks that the member is its owner, and is attacked in `tests/db/test_clear_saved_history.py`.
 - The Supabase Data API must not expose the application schema. Revoke rights from `anon` and `authenticated`.
 - The raw-file cleanup works for nobody, so it sees no row of any table. Any other background job takes the organization and the member who started it from the job record, and use the same transaction
   pattern. A job stops working if that member is removed.

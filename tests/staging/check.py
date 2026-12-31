@@ -154,6 +154,7 @@ def run() -> None:
         unknown_layout(a)
         order_amounts(a)
         currencies(a, b)
+        start_over(a, b)
         month_of_files(a, b)
         analytics(a, b)
         orders(a, b)
@@ -647,6 +648,66 @@ def currencies(a: Person, b: Person) -> None:
         check("the money moves over and counts once", moved == (70, 70), (moved, euros))
     finally:
         a.call("POST", f"{path}/cancel")
+
+
+def start_over(a: Person, b: Person) -> None:
+    """A saved report is taken back, saved again and then deleted, in a shop of its own. Nothing else may change."""
+    name = "Start over (check)"
+    _, accounts = a.call("GET", ACCOUNTS)
+    own = next((one["id"] for one in accounts if one["display_name"] == name), None)
+    if own is None:
+        own = a.call("POST", ACCOUNTS, {"marketplace": "amazon_ae", "display_name": name})[1]["id"]
+    row = "INVENTED-AGAIN\t2026-01-01\t2026-01-14\t2026-01-16\t\tAED\tOrder\t404-AGAIN\tItemPrice\tPrincipal\t30.00\t"
+    content = "\n".join(["\t".join(SETTLEMENT), row + "2026-01-05\tCUP\t1\t"]).encode()
+
+    def payout(person: Person) -> Decimal:
+        _, seen = person.call("GET", "/v1/analytics?from=2020-01-01&to=2100-12-31&currency=AED")
+        return Decimal(seen["figures"]["net_payout"]["amount"])
+
+    def saved() -> str:
+        path = f"{UPLOADS}/{a.call('POST', UPLOADS)[1]['id']}"
+        a.call("POST", f"{path}/files?file_type=csv", content)
+        a.call("POST", f"{path}/inspect")
+        a.call("POST", f"{path}/identify", {"marketplace_account_id": own})
+        for step in ("map", "validate"):
+            a.call("POST", f"{path}/{step}")
+        _, shown = a.call("POST", f"{path}/preview")
+        body = {"preview_fingerprint": shown.get("preview_fingerprint"), "currency": "AED"}
+        status, _ = a.call("POST", f"{path}/confirm", body, **{"Idempotency-Key": f"check-{path[-36:]}"})
+        if status != 200:
+            a.call("POST", f"{path}/cancel")
+        return path
+
+    def history(person: Person) -> tuple[int, dict]:
+        return person.call("GET", f"/v1/saved-history?marketplace_account_id={own}")
+
+    def clear(person: Person, uploads: int, word: str = "CLEAR") -> tuple[int, dict]:
+        body = {"marketplace_account_id": own, "uploads": uploads, "confirm": word}
+        return person.call("POST", "/v1/saved-history/clear", body)
+
+    clear(a, history(a)[1]["uploads"])  # of a check that stopped halfway
+    before, others = payout(a), payout(b)
+    path = saved()
+    check("a report for the reset is saved", payout(a) == before + 30, (before, payout(a)))
+    status, _ = b.call("POST", f"{path}/reset", {"was_saved": True})
+    check("B cannot reset it", status == 404, status)
+    status, _ = a.call("POST", f"{path}/reset", {"was_saved": False})
+    check("a reset of something else than A saw is refused", status == 409, status)
+    status, back = a.call("POST", f"{path}/reset", {"was_saved": True})
+    check("A can reset it", (status, back.get("state")) == (200, "reset"), (status, back))
+    check("and it counts nowhere", payout(a) == before, (before, payout(a)))
+    saved()
+    check("saved again, it counts once", payout(a) == before + 30, (before, payout(a)))
+    status, found = history(a)
+    check("the history of its shop is counted", (found.get("uploads"), found.get("saved_reports")) == (2, 1), found)
+    check("B cannot see that history", history(b)[0] == 404)
+    check("B cannot clear it", clear(b, 2)[0] == 404)
+    check("clearing needs the exact word", clear(a, 2, "clear")[0] == 422)
+    check("and the number that A saw", clear(a, 1)[0] == 409)
+    status, gone = clear(a, 2)
+    check("A can clear the history of one shop", (status, gone) == (200, found), (status, gone))
+    check("its uploads are gone", a.call("GET", path)[0] == 404)
+    check("and no other figure changed", (payout(a), payout(b)) == (before, others), (before, others))
 
 
 MONTH = Path(__file__).parents[1] / "fixtures" / "noon_month"

@@ -39,7 +39,7 @@ class Server {
     return this.said.get(id) ?? (named === undefined ? "AED" : named);
   };
   private shown = ({ id, state, names }: Server["uploads"][number]): Upload => ({
-    id, state, failure_code: null, report_type: null, created_at: "2026-12-30T08:00:00Z",
+    id, state, failure_code: null, report_type: null, marketplace_account_id: null, created_at: "2026-12-30T08:00:00Z",
     currency: this.currencyOf(id), currency_found: this.currencyOf(id), currency_note: null, currency_note_is_unread: false,
     files: names.map((name, index) => ({
       id: `${id}-${index}`, file_type: "xlsx", size_bytes: 5, sha256: name, created_at: "2026-12-30T08:00:00Z",

@@ -31,6 +31,7 @@ export const UPLOAD_STATES = [
   "failed",
   "cancelled",
   "expired",
+  "reset",
 ] as const;
 
 export const FILE_PROBLEMS = [

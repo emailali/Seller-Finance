@@ -59,12 +59,13 @@ def batch_at(connection, tenant, state: str):
 ALLOWED = {(a, b) for a, b in pairwise(STEPS)}
 ALLOWED |= {(state, "failed") for state in STEPS[:-1]}
 ALLOWED |= {(state, end) for state in STEPS[: STEPS.index("confirmed")] for end in ("cancelled", "expired")}
-ALL_MOVES = [(a, b) for a in STEPS for b in [*STEPS, "failed", "cancelled", "expired"] if a != b]
+ALLOWED.add(("processed", "reset"))
+ALL_MOVES = [(a, b) for a in STEPS for b in [*STEPS, "failed", "cancelled", "expired", "reset"] if a != b]
 
 
 @pytest.mark.parametrize(("start", "end"), ALL_MOVES)
 def test_batch_moves(as_a, org_a, start, end):
-    """All 99 pairs. Values that the target state needs are set, so only the state rule can refuse."""
+    """Every pair. Values that the target state needs are set, so only the state rule can refuse."""
     batch = batch_at(as_a, org_a, start)
     values = {} if STEPS.index(start) >= STEPS.index("previewed") else step_values(org_a, end)
     if (start, end) in ALLOWED:

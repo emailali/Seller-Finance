@@ -209,6 +209,9 @@ Migration 26 made every currency column take any ISO code. It added `upload_batc
 marked so. The code next to an amount stays what it was when the row was saved: reports ask the upload only. Product costs and payout
 confirmations are live once per currency.
 
+Migration 27 added the state `reset` and `clear_saved_history(only_account)`. That function is the only way to delete a saved report: the backend
+role still has no DELETE right. It takes the workspace from the transaction, works for an owner only, and stops if a raw file is still stored.
+
 The shown result of an import is kept in `calculation_runs` with `engine_version = 'import-1'`. It is not a calculation of a report.
 
 ### Decisions about held rows

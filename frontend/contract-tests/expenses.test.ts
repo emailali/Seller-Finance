@@ -235,7 +235,7 @@ test("no endpoint was added without a decision about its contract test", async (
     "GET /v1/uploads", "POST /v1/uploads", "GET /v1/uploads/{id}", "POST /v1/uploads/{id}/files",
     "POST /v1/uploads/{id}/inspect", "POST /v1/uploads/{id}/cancel",
     "POST /v1/uploads/{id}/identify", "POST /v1/uploads/{id}/map", "POST /v1/uploads/{id}/validate", "POST /v1/uploads/{id}/preview",
-    "POST /v1/uploads/{id}/confirm", "PUT /v1/uploads/{id}/currency", "GET /v1/currencies", "GET /v1/uploads/{id}/result", "GET /v1/marketplace-accounts",
+    "POST /v1/uploads/{id}/confirm", "PUT /v1/uploads/{id}/currency", "POST /v1/uploads/{id}/reset", "GET /v1/saved-history", "POST /v1/saved-history/clear", "GET /v1/currencies", "GET /v1/uploads/{id}/result", "GET /v1/marketplace-accounts",
     "GET /v1/uploads/{id}/held-rows", "POST /v1/uploads/{id}/held-rows/decide", "POST /v1/uploads/{id}/held-rows/reopen",
     "POST /v1/marketplace-accounts",
     "POST /v1/leads", "GET /v1/payouts", "POST /v1/payouts/confirm", "POST /v1/payouts/take-back", "GET /v1/reconciliation", "GET /v1/fees",

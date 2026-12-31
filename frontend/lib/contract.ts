@@ -9,7 +9,7 @@ import {
   EXPENSE_CATEGORIES, type AddedMember, type AdvisorFlag, type Analytics, type Currencies, type Expense, type ExpenseList, type HeldRows, type Identification,
   type ImportResult, type Inspection, type MarketplaceAccount, type Me, type OrderDetail, type OrderPage,
   type OverviewResponse, type PasswordSaved, type Preview, type TeamMember, type Upload,
-  type UploadFile, type UploadList, type Validation,
+  type SavedHistory, type UploadFile, type UploadList, type Validation,
 } from "./types.ts";
 
 /**
@@ -240,6 +240,8 @@ export function checkUpload(value: unknown): Upload {
   known(upload, "state", UPLOAD_STATES, "unknown", "upload.state");
   if (upload.failure_code !== null) text(upload.failure_code, "upload.failure_code");
   if (upload.report_type !== null) known(upload, "report_type", REPORT_TYPES, "unknown", "upload.report_type");
+  upload.marketplace_account_id ??= null;
+  orNull(upload.marketplace_account_id, text, "upload.marketplace_account_id");
   for (const key of ["currency", "currency_found"]) {
     upload[key] ??= null;
     orNull(upload[key], currency, `upload.${key}`);
@@ -250,6 +252,13 @@ export function checkUpload(value: unknown): Upload {
   flag(upload.currency_note_is_unread, "upload.currency_note_is_unread");
   list(upload.files, "upload.files").forEach(checkUploadFile);
   return value as Upload;
+}
+
+export function checkSavedHistory(value: unknown): SavedHistory {
+  const body = object(value, "saved history");
+  if (body.marketplace_account_id !== null) text(body.marketplace_account_id, "history.marketplace_account_id");
+  for (const key of ["uploads", "saved_reports", "decisions", "confirmed_payouts"]) count(body[key], `history.${key}`, 0);
+  return value as SavedHistory;
 }
 
 export function checkUploadList(value: unknown): UploadList {

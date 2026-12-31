@@ -218,6 +218,8 @@ export interface Upload {
   failure_code: string | null;
   /** Known once the report was identified. */
   report_type: ReportType | null;
+  /** Known from then on too. */
+  marketplace_account_id: string | null;
   created_at: string;
   /** Of all its amounts. Null before Identify, and for a report without amounts. */
   currency: CurrencyCode | null;
@@ -228,6 +230,18 @@ export interface Upload {
   /** Some of that names no currency. */
   currency_note_is_unread: boolean;
   files: UploadFile[];
+}
+
+/** What clearing the history would delete, or did delete. */
+export interface SavedHistory {
+  /** Null for the whole workspace. */
+  marketplace_account_id: string | null;
+  /** Every one that has ended, also those that were cancelled or refused. */
+  uploads: number;
+  saved_reports: number;
+  /** Made by hand about held rows. */
+  decisions: number;
+  confirmed_payouts: number;
 }
 
 export interface UploadList {

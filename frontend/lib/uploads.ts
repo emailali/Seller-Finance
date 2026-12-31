@@ -119,8 +119,11 @@ export function fieldLabel(field: string): string {
   return FIELD[field] ?? `${words[0].toUpperCase()}${words.slice(1)}`;
 }
 
-const FINAL: readonly UploadState[] = ["processed", "failed", "cancelled", "expired"];
+const FINAL: readonly UploadState[] = ["processed", "failed", "cancelled", "expired", "reset"];
 export const hasEnded = ({ state }: Upload) => FINAL.includes(state);
+/** Something was saved from it, or read and not saved yet. */
+export const canReset = ({ state }: Upload) =>
+  ["processed", "identified", "mapped", "validated", "previewed"].includes(state);
 /** Only what the file store has confirmed. */
 export const rawFilesDeleted = ({ files }: Upload) => files.every((file) => file.raw_deleted_at !== null);
 

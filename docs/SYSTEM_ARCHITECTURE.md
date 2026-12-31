@@ -145,6 +145,12 @@ UploadList  uploads[], limits { max_file_bytes, max_files, file_types[] }
   `upload_batches.member_currency`. Confirm always needs `currency`, and answers 409 if it is not the one of the preview.
 - **Changing it later:** `PUT /v1/uploads/{id}/currency` with `{ currency, instead_of }` changes one field of the upload and no amount, so the report
   leaves the pages of the old currency and counts once in the new one. The audit log keeps both codes.
+- **Reset** (`backend/app/history.py`): `POST /v1/uploads/{id}/reset` with `{ was_saved }` takes a saved report back. Its rows are marked as
+  replaced and its state is `reset`, so it counts nowhere and its files can be saved again. One that is not saved yet goes back to `inspected`
+  with its files, and what was read or chosen is forgotten.
+- **Clear:** `GET /v1/saved-history` counts and `POST /v1/saved-history/clear` deletes the ended uploads of one account, or of the workspace if
+  `marketplace_account_id` is null, with everything saved from them. For owners only. It needs `confirm: "CLEAR"` and the number of uploads
+  that the person saw. Expenses, product costs, accounts, remembered columns, open uploads and the audit log stay.
 - **Reports:** each takes `currency` and answers with the one it shows. Without it, that is the currency of what was saved last.
   `GET /v1/currencies` lists those in use.
 - **The header row** is the one with at least three known names, or else the fullest of the first rows. Banners above it do not matter.

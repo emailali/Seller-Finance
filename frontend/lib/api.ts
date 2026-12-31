@@ -1,6 +1,6 @@
 import {
   checkAddedMember, checkAnalytics, checkExpense, checkMembers, checkExpenseList, checkFlags, checkIdentification, checkInspection, checkMarketplaceAccount,
-  checkMarketplaceAccounts, checkMe, checkOverview, checkPasswordSaved, checkUpload, checkUploadFile, checkUploadList, checkValidation,
+  checkMarketplaceAccounts, checkMe, checkOverview, checkPasswordSaved, checkUpload, checkUploadFile, checkUploadList, checkSavedHistory, checkValidation,
   checkCurrencies, checkHeldRows, checkImportResult, checkOrder, checkOrders, checkPreview,
 } from "./contract";
 import { checkCost, checkFees, checkPayout, checkPayouts, checkProducts, checkReconciliation } from "./contract-reports";
@@ -9,7 +9,7 @@ import { mockApi } from "./mock-api";
 import type { Period } from "./period";
 import type {
   AddedMember, AdvisorFlag, Analytics, Currencies, CurrencyCode, Expense, ExpenseInput, ExpenseList, Identification, Inspection, Marketplace, MarketplaceAccount, Me, OverviewResponse, PasswordSaved, Upload, UploadFile,
-  ReportType, UploadFileType, UploadList, Validation, ImportResult, Preview,
+  ReportType, SavedHistory, UploadFileType, UploadList, Validation, ImportResult, Preview,
   Classification, ConfirmChoices, HeldRows, SheetChoice, TeamMember, OrderDetail, OrderMatch, OrderPage, OrderStage,
   FeesPage, Payout, PayoutPage, ProductCode, ProductCost, ProductPage, Reconciliation,
 } from "./types";
@@ -131,6 +131,12 @@ export interface UploadsApi {
   /** All of the rows or none. An amount is only for one row, in place of the one that was read. */
   decideHeldRows(id: string, rowIds: string[], classification: Classification, amount: string | null): Promise<HeldRows>;
   reopenHeldRows(id: string, rowIds: string[]): Promise<HeldRows>;
+  /** Takes a saved upload out of every figure, or an open one back to its files. `wasSaved` is what the person saw. */
+  resetUpload(id: string, wasSaved: boolean): Promise<Upload>;
+  /** What `clearHistory` would delete. Null means the whole workspace. */
+  savedHistory(accountId: string | null): Promise<SavedHistory>;
+  /** Deletes it for good. For owners only, and refused if `uploads` is no longer the number that is there. */
+  clearHistory(accountId: string | null, uploads: number): Promise<SavedHistory>;
   /** Ends the upload. Look at `raw_deleted_at` before saying that a file is gone. */
   cancelUpload(id: string): Promise<Upload>;
 }
@@ -337,6 +343,14 @@ export function createHttpApi(baseUrl: string): FinanceApi & SessionApi & Upload
     }),
     reopenHeldRows: (id, rowIds) =>
       request(`${upload(id)}/held-rows/reopen`, checkHeldRows, { method: "POST", body: { row_ids: rowIds } }),
+    resetUpload: (id, wasSaved) =>
+      request(`${upload(id)}/reset`, checkUpload, { method: "POST", body: { was_saved: wasSaved } }),
+    savedHistory: (accountId) => request(
+      `/v1/saved-history${accountId ? `?marketplace_account_id=${encodeURIComponent(accountId)}` : ""}`, checkSavedHistory,
+    ),
+    clearHistory: (accountId, uploads) => request("/v1/saved-history/clear", checkSavedHistory, {
+      method: "POST", body: { marketplace_account_id: accountId, uploads, confirm: "CLEAR" },
+    }),
     cancelUpload: (id) => request(`${upload(id)}/cancel`, checkUpload, { method: "POST" }),
 
     exportTable: (kind, query) => download(`/v1/exports/${kind}?${range(query)}`, "text/csv"),

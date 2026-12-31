@@ -24,6 +24,8 @@ interface Filters {
   saved: Currencies["saved"];
   /** Shows the whole dashboard in this currency. Also for one that was saved in just now. */
   showCurrency: (currency: CurrencyCode) => void;
+  /** After something saved was taken away: the server says again which currency there is to show. */
+  forgetCurrency: () => void;
 }
 
 const FiltersContext = createContext<Filters | null>(null);
@@ -72,6 +74,10 @@ export function FiltersProvider({ children }: { children: React.ReactNode }) {
       saved: currencies?.saved ?? [],
       showCurrency: (next) => {
         setAsked(next);
+        reloadCurrencies();
+      },
+      forgetCurrency: () => {
+        setAsked(undefined);
         reloadCurrencies();
       },
     }),

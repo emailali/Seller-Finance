@@ -23,6 +23,7 @@ import { Folder, isReady, split, unusable, type Part, type PartOutcome } from ".
 import { Progress } from "./progress";
 import { ReplaceQuestion } from "./questions";
 import type { FileActions } from "./reading-report";
+import { StartOver } from "./start-over";
 import { UploadHistory } from "./upload-history";
 import { PreviewView, ResultView } from "./upload-preview";
 import { ViewTitle } from "./view-title";
@@ -84,7 +85,8 @@ async function keyFor(key: string, choices: ConfirmChoices): Promise<string> {
 const isRefusal = (cause: unknown) => cause instanceof ApiError && [413, 415, 422].includes(cause.status);
 
 function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) {
-  const canEdit = useSession()?.organization.role !== "viewer";
+  const role = useSession()?.organization.role;
+  const canEdit = role !== "viewer";
   const load = useCallback(
     async () => {
       const [list, accounts] = await Promise.all([client.listUploads(), client.listMarketplaceAccounts()]);
@@ -94,7 +96,7 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
   );
   const { data, error: loadError, loading, retry: reload } = useAsync(load);
 
-  const { showCurrency } = useFilters();
+  const { showCurrency, forgetCurrency } = useFilters();
   const [view, setView] = useState<View>({ at: "start" });
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [chosenAccount, setAccount] = useState("");
@@ -703,6 +705,15 @@ function LiveUploads({ client, openId }: UploadsProps & { client: UploadsApi }) 
               To rebuild a saved report, upload the same file again. Decisions made by hand
               are kept, and you see every difference before it is saved.
             </p>
+            {canEdit && (
+              <StartOver
+                uploads={uploads} accounts={accounts} accountName={accountName} canClear={role === "owner"} client={client}
+                onDone={(text) => {
+                  forgetCurrency();
+                  backToStart({ text, isError: false });
+                }}
+              />
+            )}
           </div>
         );
     }
@@ -723,7 +734,7 @@ function Ended({ upload, problems, fileName, onDone }: EndedProps) {
   return (
     <Card className="max-w-2xl">
       <ViewTitle>
-        {upload.state === "failed" ? "This upload was refused" : upload.state === "expired" ? "This upload has expired" : "This upload was cancelled"}
+        {upload.state === "failed" ? "This upload was refused" : upload.state === "expired" ? "This upload has expired" : upload.state === "reset" ? "This report was reset" : "This upload was cancelled"}
       </ViewTitle>
       <div role="alert" className="mt-2 text-sm">
         {refused.length > 0 ? (
@@ -737,7 +748,7 @@ function Ended({ upload, problems, fileName, onDone }: EndedProps) {
         )}
       </div>
       <p className="mt-2 text-sm text-muted-foreground">
-        Nothing was saved. {rawFilesDeleted(upload) ? "The raw files were deleted." : "The raw files are not deleted yet. The app keeps trying."}
+        {upload.state === "reset" ? "It counts nowhere. Upload its files again to save it again." : "Nothing was saved."} {rawFilesDeleted(upload) ? "The raw files were deleted." : "The raw files are not deleted yet. The app keeps trying."}
         {refused.length > 0 && others.length > 0 && ` Please upload the other ${others.length === 1 ? "file" : `${others.length} files`} again without this one.`}
       </p>
       <TactileButton className="mt-4 hover:bg-primary-hover" onClick={onDone}>Back to uploads</TactileButton>
